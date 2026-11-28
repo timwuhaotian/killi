@@ -159,6 +159,9 @@ pub struct Agent {
     compact_floor: u64,
     /// Subagents started by swarm calls in this turn.
     swarm_used: usize,
+    /// Whether the model saved a `learned` memory in this turn: one per turn, so noticing
+    /// the user's preferences never turns into a running commentary.
+    learned_this_turn: bool,
     /// The in-flight `agent_swarm` call's finished subagent results, if any, so an
     /// interruption can keep them instead of dropping the whole swarm's work.
     partial_swarm: Option<PartialSwarm>,

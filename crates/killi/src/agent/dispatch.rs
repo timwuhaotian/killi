@@ -275,10 +275,18 @@ impl Agent {
                     "Only the main session changes the user's memory. Read it with `memory` if you need it, and report anything worth keeping to your parent.",
                 )
             }
+            "memory" if crate::memory::learns(&args) && self.learned_this_turn => {
+                tools::Output::error(
+                    "You already learned one note this turn; keep this one until the user shows it again.",
+                )
+            }
             "memory" => {
                 let output = crate::memory::run(&args);
                 if crate::memory::writes(&args) {
                     self.instructions.refresh_memory();
+                }
+                if crate::memory::learns(&args) && output.brief == "learned" {
+                    self.learned_this_turn = true;
                 }
                 output
             }

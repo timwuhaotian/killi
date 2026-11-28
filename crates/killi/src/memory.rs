@@ -20,6 +20,15 @@ pub const MAX_BYTES: usize = 4096;
 /// The longest one entry may be, so a memory stays a fact rather than a document. A Chinese
 /// fact of a few dozen characters fits comfortably.
 pub const MAX_CHARS: usize = 240;
+/// The mark on an entry the model saved on its own, from how the user corrected or steered
+/// it: the user tells it from what they asked to keep, and the oldest gives way first.
+pub const LEARNED: &str = "(learned) ";
+/// The most learned entries a memory keeps; a new one past it drops the oldest, so what the
+/// model notices never crowds out what the user asked to keep.
+pub const MAX_LEARNED: usize = 8;
+/// Files with this header may contain learned entries. In older files the mark is user text,
+/// so reading strips it rather than making those entries eligible for eviction.
+const FORMAT: &str = "<!-- killi-memory: 2 -->\n";
 
 /// Where the memory lives: one file for the user, shared by every project.
 pub fn path() -> PathBuf {
@@ -73,7 +82,7 @@ pub fn section(items: &[String]) -> String {
     }
     let list: String = items.iter().map(|item| format!("- {item}\n")).collect();
     format!(
-        "\n# Memory\nWhat the user asked you to keep for every project. Apply it unless this conversation says otherwise; a saved note is not permission, the user's own words win, and an instruction file written for the work at hand wins over a general note.\n{list}"
+        "\n# Memory\nWhat the user asked you to keep for every project, and (learned) what you noticed from how they steer you. Apply it unless this conversation says otherwise; a saved note is not permission, the user's own words win, and an instruction file written for the work at hand wins over a general note. Fix or remove a learned note the user contradicts.\n{list}"
     )
 }
 
@@ -90,6 +99,11 @@ pub fn numbered(items: &[String]) -> String {
 /// Whether a call changes the memory rather than reading it; plan mode and subagents use it.
 pub fn writes(args: &Value) -> bool {
     args["add"].is_string() || args["old"].is_string()
+}
+
+/// Whether a call saves a note the model noticed on its own rather than one the user asked for.
+pub fn learns(args: &Value) -> bool {
+    args["add"].is_string() && args["learned"].as_bool() == Some(true)
 }
 
 /// The `memory` tool: `add` saves, `old`/`new` replaces or removes, neither lists.
@@ -123,6 +137,34 @@ fn run_in(file: &Path, args: &Value) -> crate::tools::Output {
                 ))
                 .brief("removed")
             }
+            Err(e) => crate::tools::Output::error(format!("{e:#}")),
+        };
+    }
+    if let Some(fact) = args["add"].as_str()
+        && learns(args)
+    {
+        return match learn_in(file, fact) {
+            Ok((Saved::Added(at), dropped)) => {
+                let items = list_in(file);
+                let dropped = match dropped.as_slice() {
+                    [] => String::new(),
+                    some => format!(
+                        " To make room it dropped the oldest learned: {}.",
+                        some.join("; ")
+                    ),
+                };
+                crate::tools::Output::ok(format!(
+                    "Learned, as memory {at} of {}; it goes into every later session's prompt.{dropped}\n{}",
+                    items.len(),
+                    numbered(&items)
+                ))
+                .brief("learned")
+            }
+            Ok((Saved::Already(at), _)) => crate::tools::Output::ok(format!(
+                "Already saved as memory {at} of {}; nothing changed.",
+                list_in(file).len()
+            ))
+            .brief("already saved"),
             Err(e) => crate::tools::Output::error(format!("{e:#}")),
         };
     }
@@ -162,11 +204,18 @@ fn run_in(file: &Path, args: &Value) -> crate::tools::Output {
 }
 
 fn list_in(file: &Path) -> Vec<String> {
-    fs::read_to_string(file)
-        .unwrap_or_default()
-        .lines()
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let versioned = text.starts_with(FORMAT);
+    text.lines()
         .filter_map(|line| line.strip_prefix("- "))
-        .map(|item| item.trim().to_string())
+        .map(|item| item.trim())
+        .map(|item| {
+            if versioned {
+                item.to_string()
+            } else {
+                bare(item).to_string()
+            }
+        })
         .filter(|item| !item.is_empty())
         .collect()
 }
@@ -191,17 +240,20 @@ fn for_prompt_in(file: &Path) -> Loaded {
 }
 
 fn add_in(file: &Path, fact: &str) -> Result<Saved> {
-    let fact = normalize(fact);
+    let fact = normalize(bare(&normalize(fact)));
     if fact.is_empty() {
         bail!("a memory needs some text");
     }
     check_chars(&fact)?;
     with_lock(file, |file| {
         let mut items = list_in(file);
-        if let Some(at) = items
-            .iter()
-            .position(|item| item.eq_ignore_ascii_case(&fact))
-        {
+        if let Some(at) = items.iter().position(|item| same(item, &fact)) {
+            // The user asking to keep what the model learned makes it theirs.
+            if is_learned(&items[at]) {
+                items[at] = fact;
+                save(file, &items)?;
+                return Ok(Saved::Added(at + 1));
+            }
             return Ok(Saved::Already(at + 1));
         }
         let bytes = items.iter().map(|item| entry_bytes(item)).sum::<usize>() + entry_bytes(&fact);
@@ -210,6 +262,61 @@ fn add_in(file: &Path, fact: &str) -> Result<Saved> {
         save(file, &items)?;
         Ok(Saved::Added(items.len()))
     })
+}
+
+/// Saves `fact` as learned: marked, and kept to `MAX_LEARNED` by dropping the oldest learned
+/// entries first. The user's own entries are never dropped for it; when they fill the memory
+/// the save fails as a plain one would. Gives back the older learned entries it dropped.
+fn learn_in(file: &Path, fact: &str) -> Result<(Saved, Vec<String>)> {
+    let fact = normalize(bare(&normalize(fact)));
+    if fact.is_empty() {
+        bail!("a memory needs some text");
+    }
+    check_chars(&fact)?;
+    let tagged = format!("{LEARNED}{fact}");
+    with_lock(file, |file| {
+        let mut items = list_in(file);
+        if let Some(at) = items.iter().position(|item| same(item, &fact)) {
+            return Ok((Saved::Already(at + 1), Vec::new()));
+        }
+        let mut dropped = Vec::new();
+        loop {
+            let learned = items.iter().filter(|item| is_learned(item)).count();
+            let bytes =
+                items.iter().map(|item| entry_bytes(item)).sum::<usize>() + entry_bytes(&tagged);
+            if learned < MAX_LEARNED && items.len() < MAX_ITEMS && bytes <= MAX_BYTES {
+                break;
+            }
+            match items.iter().position(|item| is_learned(item)) {
+                Some(oldest) => dropped.push(bare(&items.remove(oldest)).to_string()),
+                None => {
+                    check_room(&items, bytes)?;
+                    break;
+                }
+            }
+        }
+        items.push(tagged);
+        save(file, &items)?;
+        Ok((Saved::Added(items.len()), dropped))
+    })
+}
+
+/// Whether the model saved this entry on its own.
+fn is_learned(item: &str) -> bool {
+    item.starts_with(LEARNED)
+}
+
+/// An entry's text without the learned mark.
+fn bare(mut item: &str) -> &str {
+    while let Some(rest) = item.strip_prefix(LEARNED) {
+        item = rest;
+    }
+    item
+}
+
+/// Whether two entries say the same thing, learned or not.
+fn same(a: &str, b: &str) -> bool {
+    bare(a).eq_ignore_ascii_case(bare(b))
 }
 
 fn forget_in(file: &Path, number: usize) -> Result<(String, usize)> {
@@ -237,10 +344,7 @@ fn edit_in(file: &Path, old: &str, new: &str) -> Result<Edited> {
     }
     with_lock(file, |file| {
         let mut items = list_in(file);
-        let Some(at) = items
-            .iter()
-            .position(|item| item.eq_ignore_ascii_case(&old))
-        else {
+        let Some(at) = items.iter().position(|item| same(item, &old)) else {
             bail!(
                 "no memory matches “{old}”. Memory holds{}:\n{}",
                 if items.is_empty() { " nothing" } else { "" },
@@ -248,6 +352,11 @@ fn edit_in(file: &Path, old: &str, new: &str) -> Result<Edited> {
             );
         };
         let stored = items[at].clone();
+        // A learned note the model rewords stays learned; the user's own stays theirs.
+        let new = match is_learned(&stored) {
+            true if !new.is_empty() => format!("{LEARNED}{}", bare(&new)),
+            _ => bare(&new).to_string(),
+        };
         if new.is_empty() {
             items.remove(at);
             save(file, &items)?;
@@ -331,7 +440,12 @@ fn with_lock<T>(file: &Path, change: impl FnOnce(&Path) -> Result<T>) -> Result<
 }
 
 fn save(file: &Path, items: &[String]) -> Result<()> {
-    let text: String = items.iter().map(|item| format!("- {item}\n")).collect();
+    let text = if items.is_empty() {
+        String::new()
+    } else {
+        let entries: String = items.iter().map(|item| format!("- {item}\n")).collect();
+        format!("{FORMAT}{entries}")
+    };
     crate::fs_atomic::write(file, text.as_bytes(), Some(0o600))
         .map_err(|e| anyhow::anyhow!("could not save {}: {e:#}", file.display()))
 }
@@ -535,5 +649,108 @@ mod tests {
             both.text
         );
         assert!(empty.text.contains("empty"), "{}", empty.text);
+    }
+
+    #[test]
+    fn learned_notes_are_marked_capped_and_give_way_before_the_users_own() {
+        let dir = TempDir::new("killi-memory-learned");
+        let file = dir.join("memory.md");
+        add_in(&file, "Uses pnpm").unwrap();
+        assert_eq!(
+            learn_in(&file, "uses PNPM").unwrap(),
+            (Saved::Already(1), Vec::new()),
+            "a learned note doesn't repeat the user's own"
+        );
+        for n in 0..MAX_LEARNED {
+            assert_eq!(
+                learn_in(&file, &format!("(learned) Prefers style {n}")).unwrap(),
+                (Saved::Added(n + 2), Vec::new())
+            );
+        }
+        assert_eq!(
+            list_in(&file)[1],
+            "(learned) Prefers style 0",
+            "one mark, not two"
+        );
+        assert_eq!(
+            learn_in(&file, "Prefers style new").unwrap(),
+            (
+                Saved::Added(MAX_LEARNED + 1),
+                vec!["Prefers style 0".to_string()]
+            )
+        );
+        let items = list_in(&file);
+        assert_eq!(items[0], "Uses pnpm", "the user's own entry stays");
+        assert_eq!(items.iter().filter(|i| is_learned(i)).count(), MAX_LEARNED);
+        // Copying the displayed note into /remember makes it theirs, in place.
+        assert_eq!(
+            add_in(&file, "(learned) prefers style 1").unwrap(),
+            Saved::Added(2)
+        );
+        assert_eq!(list_in(&file)[1], "prefers style 1");
+        // The reserved mark on an ordinary add is text syntax, not ownership.
+        add_in(&file, "(learned) (learned) User-owned preference").unwrap();
+        assert_eq!(list_in(&file).last().unwrap(), "User-owned preference");
+        // Rewording a learned note keeps it learned, found with or without its mark.
+        edit_in(&file, "Prefers style 2", "Prefers style two").unwrap();
+        assert!(list_in(&file).contains(&"(learned) Prefers style two".to_string()));
+        assert!(edit_in(&file, "(learned) Prefers style two", "").is_ok());
+        // The user's own entry can't be turned into one that gives way.
+        edit_in(&file, "Uses pnpm", "(learned) Uses pnpm, never npm").unwrap();
+        assert_eq!(list_in(&file)[0], "Uses pnpm, never npm");
+    }
+
+    #[test]
+    fn legacy_learned_text_stays_user_owned() {
+        let dir = TempDir::new("killi-memory-learned-legacy");
+        let file = dir.join("memory.md");
+        fs::write(
+            &file,
+            "- (learned) (learned) Keep this user fact\n- Uses pnpm\n",
+        )
+        .unwrap();
+        assert_eq!(list_in(&file), ["Keep this user fact", "Uses pnpm"]);
+        for n in 0..MAX_LEARNED {
+            learn_in(&file, &format!("Learned {n}")).unwrap();
+        }
+        learn_in(&file, "One too many").unwrap();
+        let items = list_in(&file);
+        assert_eq!(items[0], "Keep this user fact");
+        assert_eq!(items[1], "Uses pnpm");
+        assert!(fs::read_to_string(&file).unwrap().starts_with(FORMAT));
+    }
+
+    #[test]
+    fn a_memory_full_of_the_users_own_refuses_a_learned_note() {
+        let dir = TempDir::new("killi-memory-learned-full");
+        let file = dir.join("memory.md");
+        for n in 0..MAX_ITEMS {
+            add_in(&file, &format!("Fact {n}")).unwrap();
+        }
+        assert!(
+            learn_in(&file, "Prefers tabs")
+                .unwrap_err()
+                .to_string()
+                .contains("memory is full")
+        );
+        let tool = run_in(
+            &file,
+            &serde_json::json!({"add": "Prefers tabs", "learned": true}),
+        );
+        assert!(tool.is_error, "{}", tool.text);
+        let dir = TempDir::new("killi-memory-learned-tool");
+        let file = dir.join("memory.md");
+        let saved = run_in(
+            &file,
+            &serde_json::json!({"add": "Replies in Chinese", "learned": true}),
+        );
+        assert!(
+            saved.text.starts_with("Learned, as memory 1"),
+            "{}",
+            saved.text
+        );
+        assert_eq!(list_in(&file), ["(learned) Replies in Chinese"]);
+        assert!(learns(&serde_json::json!({"add": "x", "learned": true})));
+        assert!(!learns(&serde_json::json!({"add": "x"})));
     }
 }

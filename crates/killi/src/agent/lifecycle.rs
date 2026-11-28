@@ -215,6 +215,7 @@ impl Agent {
             accounted_messages: 0,
             compact_floor: 0,
             swarm_used: 0,
+            learned_this_turn: false,
             partial_swarm: None,
             partial_agents: HashMap::new(),
             reasoning_noted: false,

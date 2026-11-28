@@ -144,7 +144,8 @@ Rust 1.94 or later, on macOS (arm64) or Linux (x64/arm64).
   `AGENTS.md` (or `CLAUDE.md`) files, including ones in subfolders.
 - **Memory that follows you.** `/remember <fact>`, or the agent's `memory` tool, keeps a lasting
   preference or environment fact in `~/.killi/memory.md`; every session's prompt carries it, so
-  it holds in every project. `/memory` lists what is saved and `/memory forget N` drops one.
+  it holds in every project. The agent also learns from your corrections on its own, marked
+  `(learned)` and capped at 8. `/memory` lists what is saved and `/memory forget N` drops one.
 - **Every session on disk**, exactly as sent, so `killi -c` continues where you left off with
   the cache still warm.
 - **Updates itself.** `killi update` installs the latest release after checking its checksum,

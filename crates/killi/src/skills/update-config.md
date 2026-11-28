@@ -20,7 +20,7 @@ first few characters. `~` is `$HOME`; nothing else moves these paths.
 | `~/.killi/mcp-off.json` | servers turned off with `/mcp`, kept for later sessions |
 | `~/.killi/command-guide.json` | that the first-run guide already asked which command name to install killi under |
 | `~/.killi/last-model.json` | the last `/model` pick; new sessions start on it unless `-m` names a model (the effort is per model: `default_effort` in its `[models]` entry, which `/effort` writes) |
-| `~/.killi/memory.md` | the user's memory: one `- fact` per line, sent after the instructions in every session's prompt; `/memory` lists it, `/remember <fact>` adds, `/memory forget N` removes, and the `memory` tool lets the agent add, replace or remove one by its text (20 entries, 4 KB; subagents and plan mode read it only) |
+| `~/.killi/memory.md` | the user's memory: a format comment, then one `- fact` per line, sent after the instructions in every session's prompt; `/memory` lists it, `/remember <fact>` adds, `/memory forget N` removes, and the `memory` tool lets the agent add, replace or remove one by its text, and save a `(learned)` one from your corrections on its own (20 entries, 4 KB, at most 8 learned, the oldest learned dropped first; subagents and plan mode read it only) |
 | `~/.killi/sessions/<folder>/` | session logs (`-c`, `-r`, `/resume`, `/prune`) and `later.md`; `<folder>` is the working directory with `/` as `-` |
 | `~/.killi/snapshots/` | the bare git repositories `/undo` restores from |
 | `~/.agents/skills/`, `<project>/.agents/skills/`, `<project>/.claude/skills/` | skills: folders with a `SKILL.md`; the first with a name wins, and `update-config` is built in |

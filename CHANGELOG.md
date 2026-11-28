@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.20 — 2026-11-28
+
+- killi learns how you like work done. When you correct or redirect it on something that would come up again in other work, the agent saves it to your memory on its own, marked `(learned)`, once as the turn ends. It saves at most one a turn and keeps at most 8; the oldest learned entry gives way first, and your own entries are never dropped for one. `/memory` shows them, `/memory forget N` drops one, and `/remember` with the same text makes it yours.
+
 ## 0.9.19 — 2026-11-28
 
 - A reply that stops where the work was meant to start is sent back twice instead of once, the second time told not to announce the step again but to make the call or say what blocks it. Detection no longer needs the whole reply to be short: a long reply whose last sentence carries a strong signal (a coming phase, a step in progress, "let me…", "now I'll…") counts, as do bare Chinese next actions with no subject ("提交推送，然后部署。", "现在实测一次。"). A plain "I'll …" closing a long summary still ends the turn, as does advice that hands the next step to the user.

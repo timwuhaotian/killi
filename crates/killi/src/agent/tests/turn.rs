@@ -972,6 +972,51 @@ async fn only_the_main_session_changes_the_user_memory() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn the_model_learns_one_note_a_turn() {
+    let dir = crate::test_temp::TempDir::new("killi-memory-learn-turn");
+    let _home = crate::test_temp::Home::set(dir.path());
+    let mut agent = idle_agent("memory-learn", Controls::default(), Rc::new(|_| {}));
+    let call = |id: &str, args: &Value| ToolCall {
+        extra_content: None,
+        id: id.into(),
+        name: "memory".into(),
+        arguments: args.to_string(),
+    };
+    let first = json!({"add": "Verifies with a real run, not only tests", "learned": true});
+    let second = json!({"add": "Replies in Chinese", "learned": true});
+    let saved = agent.dispatch(&call("a", &first), &first).await;
+    assert!(
+        !saved.is_error && saved.brief == "learned",
+        "{}",
+        saved.text
+    );
+    let refused = agent.dispatch(&call("b", &second), &second).await;
+    assert!(
+        refused.is_error && refused.text.contains("already learned one"),
+        "{}",
+        refused.text
+    );
+    // What the user asks to keep is never held back by the limit.
+    let asked = json!({"add": "Uses pnpm"});
+    let kept = agent.dispatch(&call("c", &asked), &asked).await;
+    assert!(!kept.is_error, "{}", kept.text);
+    agent.learned_this_turn = false;
+    let duplicate = agent.dispatch(&call("d", &first), &first).await;
+    assert_eq!(duplicate.brief, "already saved");
+    assert!(!agent.learned_this_turn, "a duplicate saves nothing");
+    let next_turn = agent.dispatch(&call("e", &second), &second).await;
+    assert!(!next_turn.is_error, "{}", next_turn.text);
+    assert_eq!(
+        crate::memory::list(),
+        [
+            "(learned) Verifies with a real run, not only tests",
+            "Uses pnpm",
+            "(learned) Replies in Chinese"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_memory_edited_between_turns_is_pointed_at() {
     let dir = crate::test_temp::TempDir::new("killi-memory-turn");
     let _home = crate::test_temp::Home::set(dir.path());

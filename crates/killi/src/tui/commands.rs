@@ -556,7 +556,7 @@ impl App {
             ));
         } else {
             self.notice(
-                "/memory forget N removes one. Every session starts with them in its prompt.",
+                "/memory forget N removes one. Every session starts with them in its prompt; (learned) ones the agent noticed from how you steer it.",
             );
         }
     }
