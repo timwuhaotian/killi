@@ -529,12 +529,11 @@ impl Agent {
 
     /// `task_output` on a background subagent: its report once it ended, else where it is.
     /// `wait` waits for it to end, as long as the user doesn't send a message and no other
-    /// background task ends meanwhile: that one's report is delivered at the next step, so a
-    /// wait on one task never holds back another's.
+    /// background task's report is waiting: that one is delivered at the next step, so a wait
+    /// on one task never holds back another's.
     pub(super) async fn background_output(&mut self, id: u32, args: &Value) -> tools::Output {
         let wait = tools::uint(args, "wait").unwrap_or(0).min(300);
         let deadline = Instant::now() + Duration::from_secs(wait);
-        let ended_before = self.ended_others(id);
         let mut interrupted = false;
         let mut other = None;
         loop {
@@ -545,10 +544,7 @@ impl Agent {
                 interrupted = true;
                 break;
             }
-            other = self
-                .ended_others(id)
-                .into_iter()
-                .find(|ended| !ended_before.contains(ended));
+            other = self.ended_other(id);
             if other.is_some() {
                 break;
             }
@@ -674,16 +670,16 @@ impl Agent {
         })
     }
 
-    /// Background tasks other than `id` that ended and whose report the model hasn't had.
-    fn ended_others(&self, id: u32) -> Vec<u32> {
+    /// A background task other than `id` that ended and whose report the model hasn't had,
+    /// one that ended before the wait began included: its report waits for the next step too.
+    fn ended_other(&self, id: u32) -> Option<u32> {
         self.controls
             .background
             .borrow()
             .tasks
             .iter()
-            .filter(|(other, task)| **other != id && task.ended() && !task.delivered)
+            .find(|(other, task)| **other != id && task.ended() && !task.delivered)
             .map(|(other, _)| *other)
-            .collect()
     }
 
     fn background_ended(&self, id: u32) -> bool {

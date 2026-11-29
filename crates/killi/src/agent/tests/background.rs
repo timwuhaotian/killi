@@ -596,6 +596,40 @@ async fn a_reply_announcing_background_work_ends_the_turn() {
     assert_eq!(agent.stats.requests, 2, "no extra request to go on");
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn open_task_items_wait_for_background_work_before_the_agent_is_asked_about_them() {
+    let url = stub_replies(vec![
+        sse("The review runs in the background.", "stop"),
+        sse("The review found nothing.", "stop"),
+        sse("Marked it done.", "stop"),
+    ])
+    .await;
+    let (controls, mut rx) = attached();
+    let mut agent = idle_agent("bg-open-tasks", controls.clone(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    agent.todos = vec![Todo {
+        content: "review the change".into(),
+        status: "in_progress".into(),
+    }];
+    agent.launch(
+        running_start("review"),
+        Box::pin(async { (tools::Output::ok("nothing found"), Stats::default()) }),
+    );
+    // The item is the background task's: the turn ends on the reply that says so.
+    agent.run("review it", &[]).await.unwrap();
+    assert_eq!(agent.stats.requests, 1, "not asked to do what still runs");
+    assert_eq!(reminders_with(&agent, "task list still has"), 0);
+    // Once that work has ended, a turn that leaves the item open is asked about it.
+    rx.recv().await.unwrap().await;
+    agent.wake().await.unwrap();
+    assert_eq!(reminders_with(&agent, "nothing found"), 1);
+    assert_eq!(reminders_with(&agent, "task list still has 1 open"), 1);
+    assert_eq!(agent.stats.requests, 3);
+}
+
 /// What a test task starts as: already running, so it needs no slot.
 fn running_start(label: &str) -> BgStart {
     BgStart {
@@ -659,6 +693,24 @@ async fn a_wait_ends_when_another_task_does_and_a_timed_out_one_says_not_to_poll
         !look.text.contains("Rather than waiting again"),
         "{}",
         look.text
+    );
+    // A task that ended before the wait began doesn't sit behind it either.
+    let earlier = agent.launch(
+        running_start("earlier"),
+        Box::pin(async { (tools::Output::ok("earlier report"), Stats::default()) }),
+    );
+    rx.recv().await.unwrap().await;
+    let begun = Instant::now();
+    let waited = agent
+        .background_output(slow, &json!({"id": slow, "wait": 30}))
+        .await;
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    assert!(
+        waited
+            .text
+            .contains(&format!("[Stopped waiting: background task {earlier} ended")),
+        "{}",
+        waited.text
     );
 }
 

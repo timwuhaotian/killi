@@ -250,8 +250,11 @@ impl Agent {
                         continue;
                     }
                 }
+                // Items open while background work runs are that work's: asked to do what is
+                // left, models went back to waiting on it instead of ending the turn.
                 if !truncated
                     && !told_open_tasks
+                    && !self.background_working()
                     && !ends_with_question(&reply.text)
                     && let Some(note) = open_tasks_note(&self.todos)
                 {

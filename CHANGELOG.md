@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.21 — 2026-11-29
+
+- A turn that ends while background subagents still work is no longer sent back for the open items on its task list. Those items are the subagents' work, and the reminder's "if work is left, do it" sent the model back to waiting on them with `task_output` instead of ending the turn, so no report could start a turn of its own. The list is asked about again once that work has ended.
+- A `task_output` wait on one background subagent stops at once when another's report is already waiting, not only when one ends during the wait. A report that landed while the model was still answering used to sit behind the whole wait, up to 300 seconds.
+
 ## 0.9.20 — 2026-11-28
 
 - killi learns how you like work done. When you correct or redirect it on something that would come up again in other work, the agent saves it to your memory on its own, marked `(learned)`, once as the turn ends. It saves at most one a turn and keeps at most 8; the oldest learned entry gives way first, and your own entries are never dropped for one. `/memory` shows them, `/memory forget N` drops one, and `/remember` with the same text makes it yours.
