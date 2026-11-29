@@ -148,6 +148,8 @@ async fn drive_turn(
         Ended::Done(Err(error)) => Some(first_line(&gist(&format!("{error:#}")), 200)),
         _ => None,
     };
+    // Subagents an interrupted turn cut off belong to its cost.
+    agent.count_cut_off();
     let after = Totals::of(agent);
     app.finish_turn(agent, ended, before, after);
     app.live_turn(None);

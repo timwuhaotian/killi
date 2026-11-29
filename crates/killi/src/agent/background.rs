@@ -175,6 +175,13 @@ impl Background {
         );
     }
 
+    /// Task `id`'s work as the terminal's future holds it, for a test to keep it in use the
+    /// way a poll does.
+    #[cfg(test)]
+    pub(super) fn work_slot(&self, id: u32) -> Option<WorkSlot> {
+        self.tasks.get(&id)?.work.upgrade()
+    }
+
     /// Ids of tasks that worked in the tree since `since` (ms since the epoch), or still do.
     pub fn worked_since(&self, since: u64) -> Vec<u32> {
         self.tasks
@@ -224,9 +231,14 @@ impl Drop for Busy {
 }
 
 /// Where a subagent's events go: its parent's sink while it runs in the foreground, the
-/// registry once it moved to the background.
+/// registry once it moved to the background. Its counts go the same way if it is dropped
+/// before its end.
 #[derive(Clone, Default)]
-pub(super) struct Route(Rc<RefCell<Option<Detached>>>);
+pub(super) struct Route {
+    detached: Rc<RefCell<Option<Detached>>>,
+    /// The counts its parent keeps for subagents cut off in the foreground.
+    parent: Option<Rc<RefCell<Stats>>>,
+}
 
 /// The registry a subagent's events go to once it moved there, its task there, and its own
 /// message queue, which the registry forgets when it ends.
@@ -235,7 +247,7 @@ type Detached = (Rc<RefCell<Background>>, u32, Option<Steer>);
 impl Route {
     /// The sink for a subagent labeled `label`: `Sub` events to `parent` until `detach`.
     pub(super) fn sink(&self, parent: Sink, label: String, slot: Option<Slot>) -> Sink {
-        let route = self.0.clone();
+        let route = self.detached.clone();
         Rc::new(move |event| {
             let target = route.borrow().clone();
             match target {
@@ -258,24 +270,42 @@ impl Route {
         id: u32,
         steer: Option<Steer>,
     ) {
-        *self.0.borrow_mut() = Some((background.clone(), id, steer));
+        *self.detached.borrow_mut() = Some((background.clone(), id, steer));
+    }
+
+    /// This route for the subagent itself, started by the agent that keeps `cut_off`.
+    pub(super) fn under(&self, cut_off: &Rc<RefCell<Stats>>) -> Self {
+        Self {
+            detached: self.detached.clone(),
+            parent: Some(cut_off.clone()),
+        }
     }
 
     /// The background task this subagent runs as, once it moved there.
     pub(super) fn id(&self) -> Option<u32> {
-        self.0.borrow().as_ref().map(|(_, id, _)| *id)
+        self.detached.borrow().as_ref().map(|(_, id, _)| *id)
     }
 
-    /// Leaves what a subagent dropped before its end had used with its background task: a
-    /// stopped task brings no report, but its requests were made. Called from a drop, so a
-    /// registry in use loses the counts rather than panicking.
+    /// Leaves what a subagent dropped before its end had used: with its background task
+    /// when it runs as one (a stopped task brings no report, but its requests were made), else
+    /// with the agent that started it, whose interrupted turn dropped it. Called from a drop,
+    /// so a place in use loses the counts rather than panicking.
     pub(super) fn spent(&self, stats: &Stats) {
-        let target = self.0.borrow().clone();
-        if let Some((background, id, _)) = target
-            && let Ok(mut registry) = background.try_borrow_mut()
-            && let Some(task) = registry.tasks.get_mut(&id)
-        {
-            subagent::add_stats(&mut task.stats, stats);
+        let target = self.detached.borrow().clone();
+        match (target, &self.parent) {
+            (Some((background, id, _)), _) => {
+                if let Ok(mut registry) = background.try_borrow_mut()
+                    && let Some(task) = registry.tasks.get_mut(&id)
+                {
+                    subagent::add_stats(&mut task.stats, stats);
+                }
+            }
+            (None, Some(parent)) => {
+                if let Ok(mut cut_off) = parent.try_borrow_mut() {
+                    subagent::add_stats(&mut cut_off, stats);
+                }
+            }
+            (None, None) => {}
         }
     }
 }
@@ -461,11 +491,20 @@ impl Agent {
                     task.ended_ms = Some(live::now());
                 }
             }
-            if let Some(task) = registry.borrow_mut().tasks.get_mut(&id)
-                && !task.ended()
-            {
-                task.state = BgState::Stopped;
-                task.ended_ms = Some(live::now());
+            // A stop that found the work in the middle of a poll left it in its slot. It goes
+            // now, its subagents leaving their counts with the task, and the members that
+            // ended since leave theirs; the session collects both at its next step.
+            let left = work.borrow_mut().take();
+            drop(left);
+            if let Some(task) = registry.borrow_mut().tasks.get_mut(&id) {
+                if !task.ended() {
+                    task.state = BgState::Stopped;
+                    task.ended_ms = Some(live::now());
+                }
+                if let Some(partial) = &task.partial {
+                    let ended = partial.spent.take();
+                    subagent::add_stats(&mut task.stats, &ended);
+                }
             }
             id
         });
@@ -493,6 +532,7 @@ impl Agent {
         if self.depth != 0 {
             return Ok(());
         }
+        self.collect_spent();
         let ready: Vec<u32> = self
             .controls
             .background
@@ -543,6 +583,18 @@ impl Agent {
                 task.label
             ),
         }
+    }
+
+    /// Counts what tasks the model already has the outcome of used since: one stopped in
+    /// the middle of a step leaves its counts only once its work is dropped, after the stop.
+    fn collect_spent(&mut self) {
+        let mut late = Stats::default();
+        let mut registry = self.controls.background.borrow_mut();
+        for task in registry.tasks.values_mut().filter(|task| task.delivered) {
+            subagent::add_stats(&mut late, &std::mem::take(&mut task.stats));
+        }
+        drop(registry);
+        subagent::add_stats(&mut self.stats, &late);
     }
 
     /// The model has task `id`'s report: its usage joins the session's, and the log says the

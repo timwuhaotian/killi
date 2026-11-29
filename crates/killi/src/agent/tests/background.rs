@@ -610,6 +610,97 @@ async fn what_a_stopped_subagent_used_still_counts() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_task_stopped_in_the_middle_of_its_step_still_leaves_its_counts() {
+    let url = one_reply_stub(tool_reply(
+        "t",
+        "todo_write",
+        json!({"todos": [{"content": "look", "status": "in_progress"}]}),
+    ))
+    .await;
+    let (controls, mut rx) = attached();
+    controls.mode.set(crate::mode::Mode::Orchestrate);
+    let mut agent = idle_agent("bg-stop-mid-step", controls.clone(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    let calls = vec![agent_call(
+        "a",
+        json!({"prompt": "go", "description": "kid", "fork": false}),
+    )];
+    agent.execute_calls(calls, false).await.unwrap();
+    let mut work = rx.recv().await.unwrap();
+    while controls.background.borrow().tasks[&1].calls == 0 {
+        let _ = tokio::time::timeout(Duration::from_millis(20), &mut work).await;
+    }
+    // Its work is in use, as it is while the terminal polls it: the stop can't take it out,
+    // and the task goes at its next poll instead.
+    let slot = controls.background.borrow().work_slot(1).unwrap();
+    let in_use = slot.borrow_mut();
+    assert!(agent.background_stop(1).text.contains("Stopped task 1"));
+    assert_eq!(
+        controls.background.borrow().tasks[&1].state,
+        BgState::Running
+    );
+    drop(in_use);
+    drop(slot);
+    assert_eq!(work.await, 1);
+    assert_eq!(
+        controls.background.borrow().tasks[&1].state,
+        BgState::Stopped
+    );
+    // What it used came after the stop was answered; the next step counts it.
+    assert_eq!(agent.stats.requests, 0);
+    agent.deliver_background().unwrap();
+    assert_eq!((agent.stats.requests, agent.stats.tool_calls), (1, 2));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_foreground_subagent_cut_off_by_an_interruption_leaves_its_counts() {
+    let url = one_reply_stub(tool_reply(
+        "t",
+        "todo_write",
+        json!({"todos": [{"content": "look", "status": "in_progress"}]}),
+    ))
+    .await;
+    // No terminal polls background work here: the subagent runs inside its call.
+    let called = Rc::new(Cell::new(false));
+    let sink: Sink = {
+        let called = called.clone();
+        Rc::new(move |event| {
+            if let Event::Sub { event, .. } = event
+                && matches!(*event, Event::ToolStart { .. })
+            {
+                called.set(true);
+            }
+        })
+    };
+    let mut agent = idle_agent("fg-cut-off", Controls::default(), sink);
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    let calls = vec![agent_call(
+        "a",
+        json!({"prompt": "go", "description": "kid", "fork": false}),
+    )];
+    {
+        // Esc: the turn is dropped while the subagent waits for its second reply.
+        let turn = agent.execute_calls(calls, false);
+        tokio::pin!(turn);
+        while !called.get() {
+            let _ = tokio::time::timeout(Duration::from_millis(20), &mut turn).await;
+        }
+    }
+    assert_eq!((agent.stats.requests, agent.stats.tool_calls), (0, 1));
+    agent.count_cut_off();
+    assert_eq!((agent.stats.requests, agent.stats.tool_calls), (1, 2));
+    // Counted once.
+    agent.count_cut_off();
+    assert_eq!((agent.stats.requests, agent.stats.tool_calls), (1, 2));
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn work_the_terminal_lets_go_of_is_dropped_with_it() {
     struct Flag(Rc<Cell<bool>>);
     impl Drop for Flag {

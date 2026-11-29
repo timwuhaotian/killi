@@ -304,6 +304,7 @@ impl Agent {
             failed_on: None,
             depth: self.depth + 1,
             route: Default::default(),
+            cut_off: Rc::default(),
             paused: Default::default(),
             children: 0,
             current_reply: 0,

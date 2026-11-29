@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.24 — 2026-11-29
+
+- Esc on a turn no longer loses what its subagents had used. The requests, tokens and tool calls of subagents still working inside an `agent` or `agent_swarm` call when the turn is interrupted are counted in that turn's cost line and the session's totals.
+- A background task stopped while it was in the middle of a step leaves its counts too; they are added at the session's next step.
+
 ## 0.9.23 — 2026-11-29
 
 - A regression in 0.9.22: quitting with background subagents paused ("Pause them") could leave the commands they were running alive after killi exited. They are ended with the session again.

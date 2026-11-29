@@ -235,6 +235,7 @@ impl Agent {
             hook_notified: RefCell::default(),
             depth: 0,
             route: Default::default(),
+            cut_off: Rc::default(),
             paused: Default::default(),
             children: 0,
             pair: None,

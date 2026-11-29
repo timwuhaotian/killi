@@ -212,6 +212,8 @@ struct Running(Agent);
 
 impl Drop for Running {
     fn drop(&mut self) {
+        // Its own subagents went first, and left theirs with it.
+        self.0.count_cut_off();
         self.0.route.spent(&self.0.stats);
     }
 }

@@ -202,6 +202,9 @@ pub struct Agent {
     depth: u8,
     /// Where this agent's events go, and the background task it runs as once it moved there.
     route: background::Route,
+    /// What its subagents had used when an interrupted turn dropped them, until `count_cut_off`
+    /// adds it to `stats`: they can't reach `stats` from their drop.
+    cut_off: Rc<RefCell<Stats>>,
     /// Background work a resumed log left open, until `resume_background` takes it up.
     paused: std::collections::BTreeMap<u32, crate::session::BgRecord>,
     children: usize,

@@ -473,6 +473,14 @@ impl Agent {
         moved_note(id, by_message)
     }
 
+    /// Adds to this agent's counts what its subagents had used when they were cut off: a turn
+    /// the user interrupts drops the ones still working, and their requests were made all the
+    /// same. For the terminal after such a turn; the next turn does it too.
+    pub fn count_cut_off(&mut self) {
+        let left = self.cut_off.take();
+        add_stats(&mut self.stats, &left);
+    }
+
     fn save_agent_result(&mut self, id: &str, output: &tools::Output) {
         self.partial_agents
             .insert(id.to_string(), (output.text.clone(), output.is_error));
@@ -623,7 +631,8 @@ impl Agent {
             interrupted: false,
             failed_on: None,
             depth: self.depth + 1,
-            route: route.clone(),
+            route: route.under(&self.cut_off),
+            cut_off: Rc::default(),
             paused: Default::default(),
             children: 0,
             pair: None,

@@ -41,6 +41,7 @@ impl Agent {
         self.repeats.clear();
         self.near_repeats.clear();
         self.swarm_used = 0;
+        self.count_cut_off();
         self.learned_this_turn = false;
         self.pending_prompt = None;
         // Only a prompt someone typed into the session itself is the user's: a subagent's,
