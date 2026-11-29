@@ -692,7 +692,8 @@ pub(super) fn swarm_work(
     logs: Vec<String>,
 ) -> (BgWork, Partial) {
     let results = crew.results();
-    let partial: Partial = {
+    let spent: Rc<RefCell<Stats>> = Rc::default();
+    let report: Box<dyn Fn() -> Option<tools::Output>> = {
         let (ctx, items, logs) = (ctx.clone(), items.clone(), logs.clone());
         Box::new(move || {
             let results = results.borrow();
@@ -716,18 +717,21 @@ pub(super) fn swarm_work(
             ))
         })
     };
+    let partial = Partial {
+        report,
+        spent: spent.clone(),
+    };
     let work: BgWork = Box::pin(async move {
-        let mut stats = Stats::default();
         while let Some(done) = crew.next().await {
             if let Some(used) = &done.stats {
-                add_stats(&mut stats, used);
+                add_stats(&mut spent.borrow_mut(), used);
             }
             crew.store(done.index, done.output);
         }
         let children = crew.finish();
         let logs = unrun_logs(logs, &children.unrun);
         let report = swarm::report(&ctx, &items, &children.outputs, &logs, MAX_RESULT_BYTES);
-        (report, stats)
+        (report, spent.take())
     });
     (work, partial)
 }

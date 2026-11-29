@@ -566,10 +566,74 @@ async fn a_stopped_swarm_says_what_its_finished_members_reported() {
         stopped.contains("Stopped with its task before it finished"),
         "{stopped}"
     );
+    assert_eq!(
+        agent.stats.requests, 1,
+        "the finished member's request counts"
+    );
     assert_eq!(work.await, 1);
     let before = agent.messages.len();
     agent.deliver_background().unwrap();
     assert_eq!(agent.messages.len(), before, "nothing more to deliver");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn what_a_stopped_subagent_used_still_counts() {
+    // Its first request is answered with a call; its second never is.
+    let url = one_reply_stub(tool_reply(
+        "t",
+        "todo_write",
+        json!({"todos": [{"content": "look", "status": "in_progress"}]}),
+    ))
+    .await;
+    let (controls, mut rx) = attached();
+    controls.mode.set(crate::mode::Mode::Orchestrate);
+    let mut agent = idle_agent("bg-stop-counts", controls.clone(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    let calls = vec![agent_call(
+        "a",
+        json!({"prompt": "go", "description": "kid", "fork": false}),
+    )];
+    agent.execute_calls(calls, false).await.unwrap();
+    let mut work = rx.recv().await.unwrap();
+    while controls.background.borrow().tasks[&1].calls == 0 {
+        let _ = tokio::time::timeout(Duration::from_millis(20), &mut work).await;
+    }
+    assert_eq!((agent.stats.requests, agent.stats.tool_calls), (0, 1));
+    let stop = vec![tool_call("s", "task_stop", json!({"id": 1}))];
+    agent.execute_calls(stop, false).await.unwrap();
+    // Its one request and one call, beside this agent's own two calls.
+    assert_eq!((agent.stats.requests, agent.stats.tool_calls), (1, 3));
+    assert_eq!(work.await, 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn work_the_terminal_lets_go_of_is_dropped_with_it() {
+    struct Flag(Rc<Cell<bool>>);
+    impl Drop for Flag {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+    let (controls, mut rx) = attached();
+    let mut agent = idle_agent("bg-let-go", controls.clone(), Rc::new(|_| {}));
+    let dropped = Rc::new(Cell::new(false));
+    let flag = Flag(dropped.clone());
+    let id = agent.launch(
+        running_start("held"),
+        Box::pin(async move {
+            let _flag = flag;
+            std::future::pending::<(tools::Output, Stats)>().await
+        }),
+    );
+    // A session that quits with its work paused drops the futures it polled. The registry
+    // must not keep the work alive past them: its subagents hold the registry, and what they
+    // run is ended only when they are dropped.
+    drop(rx.recv().await.unwrap());
+    assert!(dropped.get(), "the registry kept the work alive");
+    assert!(agent.background_stop(id).text.contains("Stopped task"));
 }
 
 #[tokio::test(flavor = "current_thread")]

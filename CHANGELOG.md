@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.23 — 2026-11-29
+
+- A regression in 0.9.22: quitting with background subagents paused ("Pause them") could leave the commands they were running alive after killi exited. They are ended with the session again.
+- What a stopped background task used is counted. The requests, tokens and tool calls of a subagent stopped with `task_stop`, and of a stopped swarm's members, finished or not, now join the session's totals and the turn's cost line; they used to vanish with the task.
+
 ## 0.9.22 — 2026-11-29
 
 - `task_stop` on a background swarm says what the subagents that had already finished reported, with the ones still working marked as stopped. Their finished work used to be dropped with the task.

@@ -206,6 +206,16 @@ impl Crew {
     }
 }
 
+/// A subagent at work. Dropped before its end, as a stopped background task's are, it leaves
+/// what it used with that task; one that ends hands its counts on itself, and leaves none.
+struct Running(Agent);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.route.spent(&self.0.stats);
+    }
+}
+
 /// `job` as a running future with its index.
 pub(in crate::agent) fn tag(index: usize, job: Job, parent: Rc<tools::Context>) -> Tagged {
     Tagged {
@@ -227,9 +237,7 @@ pub(in crate::agent) fn add_stats(total: &mut Stats, stats: &Stats) {
 /// Runs one subagent to its report. What it still runs when it ends moves to `parent`, and
 /// the report says under which ids.
 async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildDone {
-    let Child {
-        mut agent, sent, ..
-    } = match job {
+    let Child { agent, sent, .. } = match job {
         Ok(child) => child,
         Err(output) => {
             return ChildDone {
@@ -240,6 +248,8 @@ async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildD
             };
         }
     };
+    let mut running = Running(agent);
+    let agent = &mut running.0;
     (agent.sink)(Event::Started);
     let limit = agent.settings.subagent_timeout;
     let ran = if limit.is_zero() {
@@ -256,7 +266,7 @@ async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildD
                 limit,
                 agent.stats.requests,
                 agent.stats.tool_calls,
-                log_name(&agent),
+                log_name(agent),
             )),
             None,
         ),

@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
+use std::rc::Weak;
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -76,9 +77,10 @@ pub struct BgTask {
     /// The model has the report, or stopped the task itself.
     pub delivered: bool,
     cancel: Rc<Cell<bool>>,
-    /// Its work until it ends; a stop takes it out, so what it ran is over at once.
-    work: WorkSlot,
-    /// What its members that ended so far reported, for a swarm stopped before the rest.
+    /// Its work until it ends; a stop takes it out, so what it ran is over at once. The
+    /// terminal's future owns it: its subagents hold this registry, which must not hold them.
+    work: Weak<RefCell<Option<BgWork>>>,
+    /// What its members that ended so far left, for a swarm stopped before the rest.
     partial: Option<Partial>,
     /// The message queues of its subagents still working: one for an `agent` call, one per
     /// member for a swarm. A member's leaves here when it ends.
@@ -166,7 +168,7 @@ impl Background {
                 stats: Stats::default(),
                 delivered: false,
                 cancel: Rc::default(),
-                work: Rc::default(),
+                work: Weak::new(),
                 partial: None,
                 steers: Vec::new(),
             },
@@ -263,6 +265,19 @@ impl Route {
     pub(super) fn id(&self) -> Option<u32> {
         self.0.borrow().as_ref().map(|(_, id, _)| *id)
     }
+
+    /// Leaves what a subagent dropped before its end had used with its background task: a
+    /// stopped task brings no report, but its requests were made. Called from a drop, so a
+    /// registry in use loses the counts rather than panicking.
+    pub(super) fn spent(&self, stats: &Stats) {
+        let target = self.0.borrow().clone();
+        if let Some((background, id, _)) = target
+            && let Ok(mut registry) = background.try_borrow_mut()
+            && let Some(task) = registry.tasks.get_mut(&id)
+        {
+            subagent::add_stats(&mut task.stats, stats);
+        }
+    }
 }
 
 /// What a background task's work ends with: its report and what its subagents used.
@@ -272,8 +287,13 @@ pub(super) type BgWork = Pin<Box<dyn Future<Output = (tools::Output, Stats)>>>;
 /// empties it.
 type WorkSlot = Rc<RefCell<Option<BgWork>>>;
 
-/// The report of a swarm's members that have ended so far; none while none has.
-pub(super) type Partial = Box<dyn Fn() -> Option<tools::Output>>;
+/// What the members of a swarm that have ended so far leave if the swarm is stopped.
+pub(super) struct Partial {
+    /// Their reports, with the rest marked as stopped; none while no member has ended.
+    pub(super) report: Box<dyn Fn() -> Option<tools::Output>>,
+    /// What they used, which the work's own end would otherwise have returned.
+    pub(super) spent: Rc<RefCell<Stats>>,
+}
 
 /// Runs the work in `slot` to its end; none once a stop took it out.
 async fn run_slot(slot: &WorkSlot) -> Option<(tools::Output, Stats)> {
@@ -395,7 +415,7 @@ impl Agent {
                     stats: Stats::default(),
                     delivered: false,
                     cancel: cancel.clone(),
-                    work: work.clone(),
+                    work: Rc::downgrade(&work),
                     partial: start.partial,
                     steers: start.steers,
                 },
@@ -539,13 +559,7 @@ impl Agent {
             task.delivered = true;
             std::mem::take(&mut task.stats)
         };
-        let total = &mut self.stats.usage;
-        total.prompt += stats.usage.prompt;
-        total.cached += stats.usage.cached;
-        total.completion += stats.usage.completion;
-        total.reasoning += stats.usage.reasoning;
-        self.stats.requests += stats.requests;
-        self.stats.tool_calls += stats.tool_calls;
+        subagent::add_stats(&mut self.stats, &stats);
         let _ = self.session.record(&json!({"type": "bg_end", "id": id}));
     }
 
@@ -638,7 +652,7 @@ impl Agent {
             .tasks
             .get(&id)
             .and_then(|task| task.partial.as_ref())
-            .and_then(|partial| partial());
+            .and_then(|partial| (partial.report)());
         tools::Output::ok(match partial {
             Some(report) => format!(
                 "Stopped task {id}. Its subagents that had finished reported:\n{}",
@@ -650,7 +664,8 @@ impl Agent {
 
     /// Stops task `id` when it still works, and says whether it did; none when there is no
     /// such task. Its work is dropped here, not at the terminal's next poll, so what it ran is
-    /// over when this returns and the tree is free for the call that follows.
+    /// over when this returns and the tree is free for the call that follows. What its
+    /// subagents used until then joins the session's counts.
     fn cancel_task(&mut self, id: u32) -> Option<bool> {
         let work = {
             let mut registry = self.controls.background.borrow_mut();
@@ -659,20 +674,28 @@ impl Agent {
                 return Some(false);
             }
             task.cancel.set(true);
-            let slot = task.work.clone();
-            // Work in the middle of a poll can't be taken: its future stops it then.
-            let Ok(mut slot) = slot.try_borrow_mut() else {
-                drop(registry);
-                self.mark_delivered(id);
-                return Some(true);
-            };
-            task.state = BgState::Stopped;
-            task.ended_ms = Some(live::now());
-            task.steers.clear();
-            slot.take()
+            // No slot left means the terminal already let go of the work.
+            let slot = task.work.upgrade();
+            match slot.as_ref().map(|slot| slot.try_borrow_mut()) {
+                // Work in the middle of a poll can't be taken: its future stops it then.
+                Some(Err(_)) => None,
+                taken => {
+                    task.state = BgState::Stopped;
+                    task.ended_ms = Some(live::now());
+                    task.steers.clear();
+                    taken.and_then(|slot| slot.ok()).and_then(|mut slot| slot.take())
+                }
+            }
         };
-        // Dropped outside the registry's borrow: its subagents let go of what they held.
+        // Dropped outside the registry's borrow: each subagent still working leaves its
+        // counts with the task as it goes.
         drop(work);
+        if let Some(task) = self.controls.background.borrow_mut().tasks.get_mut(&id)
+            && let Some(partial) = &task.partial
+        {
+            let ended = std::mem::take(&mut *partial.spent.borrow_mut());
+            subagent::add_stats(&mut task.stats, &ended);
+        }
         self.mark_delivered(id);
         Some(true)
     }
