@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.25 — 2026-11-30
+
+- Starting or resuming a session no longer fails with "session is in use" when its log's lock was held only for an instant: by another killi checking whether that session still runs (the `/resume` list, `-c`, pruning old logs), or by a command forked at that moment. The lock is tried for half a second before the log counts as a running session's.
+- Two killis listing sessions at the same moment no longer take each other's check for a running session, which could mark an idle session as running or make `-c` skip the newest one.
+
 ## 0.9.24 — 2026-11-29
 
 - Esc on a turn no longer loses what its subagents had used. The requests, tokens and tool calls of subagents still working inside an `agent` or `agent_swarm` call when the turn is interrupted are counted in that turn's cost line and the session's totals.

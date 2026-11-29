@@ -344,6 +344,51 @@ fn a_log_open_in_one_session_cannot_be_opened_again() {
 }
 
 #[test]
+fn a_lock_held_for_a_moment_does_not_read_as_a_running_session() {
+    let dir = crate::test_temp::TempDir::new("killi-lock-moment");
+    let path = dir.join("1-1.jsonl");
+    fs::write(&path, "x\n").unwrap();
+    // As `is_locked` holds it while it asks, or a command forked meanwhile with a copy of it.
+    let asking = File::open(&path).unwrap();
+    asking.try_lock_shared().unwrap();
+    let asked = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(40));
+        drop(asking);
+    });
+    let opened = Session::open(&path);
+    asked.join().unwrap();
+    assert!(opened.is_ok(), "{:#}", opened.err().unwrap());
+}
+
+#[test]
+fn two_killis_asking_whether_a_log_is_locked_do_not_read_each_other_as_a_session() {
+    let dir = crate::test_temp::TempDir::new("killi-lock-asked");
+    let path = dir.join("1-1.jsonl");
+    fs::write(&path, "x\n").unwrap();
+    let asking = File::open(&path).unwrap();
+    asking.try_lock_shared().unwrap();
+    assert!(!is_locked(&path));
+    drop(asking);
+    let held = Session::open(&path).unwrap();
+    assert!(is_locked(&path));
+    drop(held);
+}
+
+#[test]
+fn a_log_deleted_while_its_lock_was_waited_for_is_refused() {
+    let dir = crate::test_temp::TempDir::new("killi-lock-deleted");
+    let path = dir.join("1-1.jsonl");
+    fs::write(&path, "x\n").unwrap();
+    let file = File::open(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    let refused = lock(&file, &path).err().unwrap();
+    assert!(
+        refused.to_string().starts_with("session is gone"),
+        "{refused:#}"
+    );
+}
+
+#[test]
 fn resume_locks_before_loading_and_holds_the_lock_until_dropped() {
     let dir = crate::test_temp::TempDir::new("killi-resume-lock");
     let path = dir.join("session.jsonl");

@@ -5,9 +5,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -244,16 +244,39 @@ fn name_taken(err: &anyhow::Error) -> bool {
         .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
 }
 
-/// Takes the log's exclusive lock for `file`, held until the `Session` is dropped.
+/// How long a log's lock is tried for before it reads as a running session's. Someone who is
+/// no session can hold it for a moment: another killi asking `is_locked`, or a command just
+/// forked, which keeps a copy of every open file, and its lock, until it execs. Those let go
+/// within 15 ms on a busy machine; a session never does.
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+
+/// Takes the log's exclusive lock for `file`, held until the `Session` is dropped. A log
+/// deleted while its lock was waited for, as `prune` deletes one under that lock, is refused:
+/// a session would go on writing to a file nothing can open again.
 fn lock(file: &File, log_path: &Path) -> Result<()> {
-    match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(TryLockError::WouldBlock) => bail!(
-            "session is in use: {} is held by a session that is still running; continue it there, or start /new",
-            log_path.display()
-        ),
-        Err(err) => Err(err).with_context(|| format!("could not lock {}", log_path.display())),
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => bail!(
+                "session is in use: {} is held by a session that is still running; continue it there, or start /new",
+                log_path.display()
+            ),
+            Err(err) => {
+                return Err(err).with_context(|| format!("could not lock {}", log_path.display()));
+            }
+        }
     }
+    if file.metadata().is_ok_and(|meta| meta.nlink() == 0) {
+        bail!(
+            "session is gone: {} was deleted as it was opened",
+            log_path.display()
+        );
+    }
+    Ok(())
 }
 
 /// A folder for session logs and the files saved beside them, private to this user: they keep
@@ -279,9 +302,11 @@ fn make_private(dir: &Path) {
 }
 
 /// Whether a session that is still running holds this log: each session locks its log for its
-/// life, so a lock that can't be taken belongs to one.
+/// life, so a lock that can't be taken belongs to one. It asks with a shared lock: any number
+/// of killis asking at once all get it, and only a session's exclusive lock refuses it.
 pub fn is_locked(path: &Path) -> bool {
-    File::open(path).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+    File::open(path)
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
 
 /// Appends `line` to the log `file` through `out` (the file itself, outside tests) whole or
