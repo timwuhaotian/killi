@@ -4,7 +4,7 @@ mod crew;
 
 pub(super) use crew::{Child, ChildDone, Crew, Job, Unfinished, add_stats, tag};
 
-use background::{BgStart, BgWork, Route, moved_note};
+use background::{BgStart, BgWork, Partial, Route, moved_note};
 use dispatch::neutralize_in_place;
 
 const MAX_PARALLEL_AGENTS: usize = 4;
@@ -266,6 +266,7 @@ impl Agent {
                 steers: meta.iter().map(|meta| meta.steer.clone()).collect(),
                 started,
                 since,
+                partial: None,
             },
             work,
         );
@@ -447,27 +448,7 @@ impl Agent {
             })
             .collect();
         let done_so_far = crew.done();
-        let ctx = self.ctx.clone();
-        let (report_items, report_logs) = (items.to_vec(), logs.to_vec());
-        let work: BgWork = Box::pin(async move {
-            let mut stats = Stats::default();
-            while let Some(done) = crew.next().await {
-                if let Some(used) = &done.stats {
-                    add_stats(&mut stats, used);
-                }
-                crew.store(done.index, done.output);
-            }
-            let children = crew.finish();
-            let logs = unrun_logs(report_logs, &children.unrun);
-            let report = swarm::report(
-                &ctx,
-                &report_items,
-                &children.outputs,
-                &logs,
-                MAX_RESULT_BYTES,
-            );
-            (report, stats)
-        });
+        let (work, partial) = swarm_work(crew, self.ctx.clone(), items.to_vec(), logs.to_vec());
         let id = self.launch(
             BgStart {
                 label: description.to_string(),
@@ -478,6 +459,7 @@ impl Agent {
                 steers,
                 started: by_message,
                 since,
+                partial: Some(partial),
             },
             work,
         );
@@ -695,6 +677,59 @@ fn unrun_logs(logs: Vec<String>, unrun: &[usize]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// What a member still working says in the report of a swarm stopped under it.
+const STOPPED_MEMBER: &str = "Stopped with its task before it finished.";
+
+/// A swarm's work as one background task: every member run to its end and reported in item
+/// order. With it comes the report of the members that have ended so far, for a task stopped
+/// before the rest did.
+pub(super) fn swarm_work(
+    mut crew: Crew,
+    ctx: Rc<tools::Context>,
+    items: Vec<String>,
+    logs: Vec<String>,
+) -> (BgWork, Partial) {
+    let results = crew.results();
+    let partial: Partial = {
+        let (ctx, items, logs) = (ctx.clone(), items.clone(), logs.clone());
+        Box::new(move || {
+            let results = results.borrow();
+            if results.iter().flatten().count() == 0 {
+                return None;
+            }
+            let outputs: Vec<tools::Output> = results
+                .iter()
+                .map(|result| match result {
+                    Some(output) if output.is_error => tools::Output::error(output.text.clone()),
+                    Some(output) => tools::Output::ok(output.text.clone()),
+                    None => tools::Output::error(STOPPED_MEMBER),
+                })
+                .collect();
+            Some(swarm::report(
+                &ctx,
+                &items,
+                &outputs,
+                &logs,
+                MAX_RESULT_BYTES,
+            ))
+        })
+    };
+    let work: BgWork = Box::pin(async move {
+        let mut stats = Stats::default();
+        while let Some(done) = crew.next().await {
+            if let Some(used) = &done.stats {
+                add_stats(&mut stats, used);
+            }
+            crew.store(done.index, done.output);
+        }
+        let children = crew.finish();
+        let logs = unrun_logs(logs, &children.unrun);
+        let report = swarm::report(&ctx, &items, &children.outputs, &logs, MAX_RESULT_BYTES);
+        (report, stats)
+    });
+    (work, partial)
 }
 
 /// A background member's report and usage, from how it ended.

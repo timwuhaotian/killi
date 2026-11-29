@@ -4,7 +4,7 @@
 
 use super::*;
 
-use crate::agent::subagent::{Child, Crew, Job, add_stats, tag};
+use crate::agent::subagent::{Child, Crew, Job, swarm_work, tag};
 use crate::session::BgRecord;
 
 /// Told to a subagent that goes on after its session stopped and resumed.
@@ -73,32 +73,20 @@ impl Agent {
             .collect();
         let steers = routes.iter().map(|(_, steer)| steer.clone()).collect();
         let ctx = self.ctx.clone();
-        let work: BgWork = if swarm {
-            let limit = self.swarm_parallel.get();
-            let (items, logs) = (record.items.clone(), record.logs.clone());
-            Box::pin(async move {
-                let mut crew = Crew::new(jobs, limit, ctx.clone());
-                let mut stats = Stats::default();
-                while let Some(done) = crew.next().await {
-                    if let Some(used) = &done.stats {
-                        add_stats(&mut stats, used);
-                    }
-                    crew.store(done.index, done.output);
-                }
-                let children = crew.finish();
-                let report =
-                    swarm::report(&ctx, &items, &children.outputs, &logs, MAX_RESULT_BYTES);
-                (report, stats)
-            })
+        let (work, partial): (BgWork, _) = if swarm {
+            let crew = Crew::new(jobs, self.swarm_parallel.get(), ctx.clone());
+            let (work, partial) = swarm_work(crew, ctx, record.items.clone(), record.logs.clone());
+            (work, Some(partial))
         } else {
             let job = jobs
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| Err(tools::Output::error("Its log is gone.")));
-            Box::pin(async move {
+            let work = Box::pin(async move {
                 let done = tag(0, job, ctx).await;
                 (done.output, done.stats.unwrap_or_default())
-            })
+            });
+            (work, None)
         };
         self.launch_as(
             id,
@@ -111,6 +99,7 @@ impl Agent {
                 steers,
                 started: false,
                 since: Instant::now(),
+                partial,
             },
             work,
         );
@@ -128,16 +117,11 @@ impl Agent {
         if log.is_empty() {
             bail!("it never started");
         }
-        let (session, report) = Session::resume(&self.session.dir.join(log))?;
+        let path = self.session.dir.join(log);
+        let got = was_sent(&path, sent);
+        let (session, report) = Session::resume(&path)?;
         let context = report.loaded.context;
         let messages = report.loaded.messages;
-        let got = !sent.is_empty()
-            && messages.iter().any(|message| {
-                message["role"] == "user"
-                    && message["content"]
-                        .as_str()
-                        .is_some_and(|text| text.ends_with(sent))
-            });
         if got
             && let Some(last) = messages.last()
             && last["role"] == "assistant"
@@ -172,4 +156,27 @@ impl Agent {
             route,
         })))
     }
+}
+
+/// Whether the subagent whose log is at `log` was ever sent `sent`, its first prompt. Read
+/// from the log's own lines, not from the history it loads to: a subagent that compacted no
+/// longer has the prompt there, and would be sent it, and do its task, a second time.
+fn was_sent(log: &Path, sent: &str) -> bool {
+    if sent.is_empty() {
+        return false;
+    }
+    std::fs::read(log).is_ok_and(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter(|line| line.contains("\"type\":\"message\""))
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|entry| {
+                let message = &entry["message"];
+                entry["type"] == "message"
+                    && message["role"] == "user"
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|text| text.ends_with(sent))
+            })
+    })
 }

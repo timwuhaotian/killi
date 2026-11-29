@@ -294,6 +294,15 @@ async fn agent_message_reaches_a_background_subagent_and_the_tree_is_guarded() {
         refused.contains("background task 1") && refused.starts_with("Not run"),
         "{refused}"
     );
+    // Stopped, its work is over at once, before anything polls it again: the tree is free
+    // for the call right after the stop.
+    let stop = vec![tool_call("s", "task_stop", json!({"id": 1}))];
+    agent.execute_calls(stop, false).await.unwrap();
+    assert_eq!(
+        controls.background.borrow().tasks[&1].state,
+        BgState::Stopped
+    );
+    assert!(agent.sibling_at_work().is_none());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -498,6 +507,129 @@ async fn a_message_moves_a_running_swarm_to_the_background_as_one_task() {
     );
 }
 
+/// Answers the first request with `reply` and leaves every later one without an answer.
+async fn one_reply_stub(reply: String) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        let mut reply = Some(reply);
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut chunk = [0u8; 65536];
+            let _ = socket.read(&mut chunk).await;
+            if let Some(reply) = reply.take() {
+                let body = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{reply}"
+                );
+                let _ = socket.write_all(body.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            } else {
+                held.push(socket);
+            }
+        }
+    });
+    url
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_stopped_swarm_says_what_its_finished_members_reported() {
+    let url = one_reply_stub(sse("found the leak\\nStatus: ready", "stop")).await;
+    let (controls, mut rx) = attached();
+    controls.mode.set(crate::mode::Mode::Orchestrate);
+    let mut agent = idle_agent("bg-swarm-stop", controls.clone(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    let calls = vec![tool_call(
+        "s",
+        "agent_swarm",
+        json!({"description": "pair", "prompt_template": "do {{item}}", "items": ["a", "b"]}),
+    )];
+    agent.execute_calls(calls, false).await.unwrap();
+    assert!(last_tool(&agent).contains("Running in the background as task 1"));
+    // One member reports; the other never hears back from the provider.
+    let mut work = rx.recv().await.unwrap();
+    while controls.background.borrow().tasks[&1].finished_members == 0 {
+        let _ = tokio::time::timeout(Duration::from_millis(20), &mut work).await;
+    }
+    let stop = vec![tool_call("x", "task_stop", json!({"id": 1}))];
+    agent.execute_calls(stop, false).await.unwrap();
+    let stopped = last_tool(&agent);
+    assert!(stopped.starts_with("Stopped task 1."), "{stopped}");
+    assert!(
+        stopped.contains("found the leak") && stopped.contains("completed: 1, failed: 1"),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains("Stopped with its task before it finished"),
+        "{stopped}"
+    );
+    assert_eq!(work.await, 1);
+    let before = agent.messages.len();
+    agent.deliver_background().unwrap();
+    assert_eq!(agent.messages.len(), before, "nothing more to deliver");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_resumed_subagent_that_compacted_and_reported_is_not_sent_its_task_again() {
+    let url = stub_replies(vec![sse("did it all over again\\nStatus: ready", "stop")]).await;
+    let dir = crate::test_temp::TempDir::new("killi-bg-resume-compacted");
+    let log = dir.join("1-1.jsonl");
+    let folder = dir.join("1-1");
+    std::fs::create_dir_all(&folder).unwrap();
+    let sent = "do it\n\nEnd your final message with one line";
+    let line = |value: Value| value.to_string();
+    // Its history no longer holds the prompt it was sent: the compaction's summary took its
+    // place. The log's own lines still do.
+    std::fs::write(
+        folder.join("agent-1.jsonl"),
+        [
+            line(json!({"type": "compaction", "messages": [{"role": "system", "content": "sys"}]})),
+            line(json!({"type": "message", "message": {"role": "user", "content": sent}})),
+            line(json!({"type": "compaction", "cause": {"context": 9}, "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "Summary of the work so far."},
+            ]})),
+            line(json!({"type": "message", "message": {"role": "assistant", "content": "reported after compacting"}})),
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &log,
+        [
+            line(json!({"type": "message", "message": {"role": "system", "content": "sys"}})),
+            line(json!({"type": "message", "message": {"role": "user", "content": "hi"}})),
+            line(json!({"type": "bg_start", "id": 2, "label": "long one", "items": [], "logs": ["agent-1.jsonl"], "sent": [sent]})),
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let (controls, mut rx) = attached();
+    let (locked, report) = Session::resume(&log).unwrap();
+    let mut agent = Agent::resume_reported(
+        test_client_at("test", &url),
+        None,
+        &dir,
+        locked,
+        report,
+        Vec::new(),
+        Settings::default(),
+        controls.clone(),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    assert_eq!(agent.resume_background(), 1);
+    assert_eq!(rx.recv().await.unwrap().await, 2);
+    agent.deliver_background().unwrap();
+    assert_eq!(reminders_with(&agent, "reported after compacting"), 1);
+    assert_eq!(reminders_with(&agent, "did it all over again"), 0);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_subagent_paused_mid_call_answers_the_call_and_goes_on() {
     let url = stub_replies(vec![sse("went on\\nStatus: ready", "stop")]).await;
@@ -641,6 +773,7 @@ fn running_start(label: &str) -> BgStart {
         steers: Vec::new(),
         started: true,
         since: Instant::now(),
+        partial: None,
     }
 }
 
@@ -706,9 +839,9 @@ async fn a_wait_ends_when_another_task_does_and_a_timed_out_one_says_not_to_poll
         .await;
     assert!(begun.elapsed() < Duration::from_secs(5));
     assert!(
-        waited
-            .text
-            .contains(&format!("[Stopped waiting: background task {earlier} ended")),
+        waited.text.contains(&format!(
+            "[Stopped waiting: background task {earlier} ended"
+        )),
         "{}",
         waited.text
     );

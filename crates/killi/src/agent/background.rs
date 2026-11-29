@@ -13,12 +13,14 @@
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Poll;
 
 use tokio::sync::{Semaphore, mpsc};
 
 use super::*;
 
 mod resume;
+mod wait;
 
 /// A background subagent's work as the terminal polls it; it ends with the task's id.
 pub type BgFuture = Pin<Box<dyn Future<Output = u32>>>;
@@ -74,6 +76,10 @@ pub struct BgTask {
     /// The model has the report, or stopped the task itself.
     pub delivered: bool,
     cancel: Rc<Cell<bool>>,
+    /// Its work until it ends; a stop takes it out, so what it ran is over at once.
+    work: WorkSlot,
+    /// What its members that ended so far reported, for a swarm stopped before the rest.
+    partial: Option<Partial>,
     /// The message queues of its subagents still working: one for an `agent` call, one per
     /// member for a swarm. A member's leaves here when it ends.
     pub(super) steers: Vec<Steer>,
@@ -160,6 +166,8 @@ impl Background {
                 stats: Stats::default(),
                 delivered: false,
                 cancel: Rc::default(),
+                work: Rc::default(),
+                partial: None,
                 steers: Vec::new(),
             },
         );
@@ -260,6 +268,29 @@ impl Route {
 /// What a background task's work ends with: its report and what its subagents used.
 pub(super) type BgWork = Pin<Box<dyn Future<Output = (tools::Output, Stats)>>>;
 
+/// Where a task's work waits and runs: the terminal polls it through here, and a stop
+/// empties it.
+type WorkSlot = Rc<RefCell<Option<BgWork>>>;
+
+/// The report of a swarm's members that have ended so far; none while none has.
+pub(super) type Partial = Box<dyn Fn() -> Option<tools::Output>>;
+
+/// Runs the work in `slot` to its end; none once a stop took it out.
+async fn run_slot(slot: &WorkSlot) -> Option<(tools::Output, Stats)> {
+    std::future::poll_fn(|cx| {
+        let mut slot = slot.borrow_mut();
+        let Some(work) = slot.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let polled = work.as_mut().poll(cx);
+        if polled.is_ready() {
+            *slot = None;
+        }
+        polled.map(Some)
+    })
+    .await
+}
+
 /// What starting a background task needs to know about it.
 pub(super) struct BgStart {
     pub(super) label: String,
@@ -275,6 +306,8 @@ pub(super) struct BgStart {
     pub(super) started: bool,
     /// When its call started, so the clock of work that moved here doesn't start over.
     pub(super) since: Instant,
+    /// A swarm's report of the members that ended so far, for `task_stop`.
+    pub(super) partial: Option<Partial>,
 }
 
 /// The result an `agent` or `agent_swarm` call gets when its work moved to the background.
@@ -337,6 +370,7 @@ impl Agent {
     /// `launch` under an id already taken: a resumed task keeps the id the model knows.
     pub(super) fn launch_as(&mut self, id: u32, start: BgStart, work: BgWork) -> u32 {
         let cancel = Rc::new(Cell::new(false));
+        let work: WorkSlot = Rc::new(RefCell::new(Some(work)));
         let background = self.controls.background.clone();
         let (spawn, slots) = {
             let mut registry = background.borrow_mut();
@@ -361,6 +395,8 @@ impl Agent {
                     stats: Stats::default(),
                     delivered: false,
                     cancel: cancel.clone(),
+                    work: work.clone(),
+                    partial: start.partial,
                     steers: start.steers,
                 },
             );
@@ -393,7 +429,7 @@ impl Agent {
                 }
                 let _awake = awake.hold();
                 let ended = tokio::select! {
-                    ended = work => Some(ended),
+                    ended = run_slot(&work) => ended,
                     () = cancelled(&cancel) => None,
                 };
                 if let Some((output, stats)) = ended
@@ -527,170 +563,6 @@ impl Agent {
             .then_some(id)
     }
 
-    /// `task_output` on a background subagent: its report once it ended, else where it is.
-    /// `wait` waits for it to end, as long as the user doesn't send a message and no other
-    /// background task's report is waiting: that one is delivered at the next step, so a wait
-    /// on one task never holds back another's.
-    pub(super) async fn background_output(&mut self, id: u32, args: &Value) -> tools::Output {
-        let wait = tools::uint(args, "wait").unwrap_or(0).min(300);
-        let deadline = Instant::now() + Duration::from_secs(wait);
-        let mut interrupted = false;
-        let mut other = None;
-        loop {
-            if self.background_ended(id) || Instant::now() >= deadline {
-                break;
-            }
-            if self.pending_steer() {
-                interrupted = true;
-                break;
-            }
-            other = self.ended_other(id);
-            if other.is_some() {
-                break;
-            }
-            tokio::time::sleep(POLL).await;
-        }
-        if self.background_ended(id) {
-            let text = self.report_text(id);
-            let failed = self
-                .controls
-                .background
-                .borrow()
-                .tasks
-                .get(&id)
-                .is_some_and(|task| !matches!(task.report, Some((_, false))));
-            let delivered = self
-                .controls
-                .background
-                .borrow()
-                .tasks
-                .get(&id)
-                .is_some_and(|task| task.delivered);
-            self.mark_delivered(id);
-            let text = if delivered {
-                format!("{text}\n[You already had this report.]")
-            } else {
-                text
-            };
-            return if failed {
-                tools::Output::error(text)
-            } else {
-                tools::Output::ok(text)
-            }
-            .brief(format!("task {id} ended"));
-        }
-        let registry = self.controls.background.borrow();
-        let Some(task) = registry.tasks.get(&id) else {
-            return tools::Output::error(format!("No background task {id}."));
-        };
-        let mut text = match task.state {
-            BgState::Queued => format!(
-                "Task {id} (“{}”) is waiting for a free slot ({}s): {MAX_BACKGROUND} background subagents run at once.",
-                task.label,
-                task.secs()
-            ),
-            _ => {
-                let members = if task.members > 1 {
-                    format!(
-                        "{} of {} subagents done, ",
-                        task.finished_members, task.members
-                    )
-                } else {
-                    String::new()
-                };
-                let last = task
-                    .last
-                    .as_deref()
-                    .map(|last| format!("; last: {}", truncate(last, 100)))
-                    .unwrap_or_default();
-                format!(
-                    "Task {id} (“{}”) is still running ({}s; {members}{} tool calls so far{last}).",
-                    task.label,
-                    task.secs(),
-                    task.calls
-                )
-            }
-        };
-        if interrupted {
-            text.push_str("\n[Stopped waiting: a message from the user is waiting. Read it first; reply to it, then task_output with `wait` picks the wait up again.]");
-        } else if let Some(other) = other {
-            text.push_str(&format!(
-                "\n[Stopped waiting: background task {other} ended, and its report follows.]"
-            ));
-        } else if wait > 0 && task.state != BgState::Queued {
-            // Models told not to wait polled anyway, one 300 s wait after another for hours,
-            // which kept the turn open so no report could start one of its own.
-            text.push_str("\n[Its report comes to you by itself when it ends, and starts a turn of its own if you are idle then. Rather than waiting again, tell the user what is still running and end your turn.]");
-        }
-        tools::Output::ok(text).brief(format!("task {id} running"))
-    }
-
-    /// `task_output` with a `wait`, made right after a wait that stopped for a message from
-    /// the user: not run, since the model has yet to say anything back. Models re-waited
-    /// without answering, once per message the user typed meanwhile. The refusal holds for the
-    /// rest of that reply's calls; a reply that says something counts as answered, and a plain
-    /// look, with no `wait`, always runs.
-    pub(super) fn unanswered_wait(&self, call: &ToolCall, args: &Value) -> Option<tools::Output> {
-        if call.name != "task_output" || tools::uint(args, "wait").unwrap_or(0) == 0 {
-            return None;
-        }
-        let reply_at = self
-            .messages
-            .iter()
-            .rposition(|message| message["role"] == "assistant")?;
-        let reply = &self.messages[reply_at];
-        let at = self.messages[..=reply_at]
-            .iter()
-            .rposition(|message| message["role"] == "tool")?;
-        let text = self.messages[at]["content"].as_str().unwrap_or_default();
-        let in_reply = |id: &str| {
-            reply["tool_calls"]
-                .as_array()
-                .is_some_and(|calls| calls.iter().any(|made| made["id"] == id))
-        };
-        let stopped = text.contains(STOPPED_FOR_MESSAGE)
-            && !in_reply(
-                self.messages[at]["tool_call_id"]
-                    .as_str()
-                    .unwrap_or_default(),
-            )
-            && self.messages[at + 1..reply_at]
-                .iter()
-                .any(|message| message["role"] == "user")
-            && !reply["content"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty());
-        // A refusal earlier in this same reply: nothing was answered since either.
-        let refused_again = text.contains(UNANSWERED_MESSAGE) && in_reply(&call.id);
-        (stopped || refused_again).then(|| {
-            tools::Output::error(format!(
-                "{UNANSWERED_MESSAGE} Reply to it in text first; then task_output with `wait` picks the wait up again.]"
-            ))
-            .brief("not waited: the user's message is unanswered".to_string())
-        })
-    }
-
-    /// A background task other than `id` that ended and whose report the model hasn't had,
-    /// one that ended before the wait began included: its report waits for the next step too.
-    fn ended_other(&self, id: u32) -> Option<u32> {
-        self.controls
-            .background
-            .borrow()
-            .tasks
-            .iter()
-            .find(|(other, task)| **other != id && task.ended() && !task.delivered)
-            .map(|(other, _)| *other)
-    }
-
-    fn background_ended(&self, id: u32) -> bool {
-        self.controls
-            .background
-            .borrow()
-            .tasks
-            .get(&id)
-            .is_none_or(BgTask::ended)
-    }
-
     /// `agent_message`: queues `message` for each subagent of a background task still working
     /// (every member of a swarm) before its next step, marked as coming from the agent that
     /// started them.
@@ -747,31 +619,62 @@ impl Agent {
             .map(|(id, _)| *id)
             .collect();
         for id in &ids {
-            self.background_stop(*id);
+            self.cancel_task(*id);
         }
         ids.len()
     }
 
     /// `task_stop` on a background subagent. What it started stops with it, and the model,
-    /// having stopped it, gets no report for it later.
+    /// having stopped it, gets no report for it later. A swarm says here what the members
+    /// that had finished reported, since their work is done and would be lost otherwise.
     pub(super) fn background_stop(&mut self, id: u32) -> tools::Output {
-        let running = {
-            let registry = self.controls.background.borrow();
-            match registry.tasks.get(&id) {
-                Some(task) if !task.ended() => {
-                    task.cancel.set(true);
-                    true
-                }
-                Some(_) => false,
-                None => return tools::Output::error(format!("No background task {id}.")),
-            }
-        };
-        if running {
-            self.mark_delivered(id);
-            tools::Output::ok(format!("Stopped task {id}."))
-        } else {
-            tools::Output::ok(format!("Task {id} had already finished."))
+        match self.cancel_task(id) {
+            None => return tools::Output::error(format!("No background task {id}.")),
+            Some(false) => return tools::Output::ok(format!("Task {id} had already finished.")),
+            Some(true) => {}
         }
+        let registry = self.controls.background.borrow();
+        let partial = registry
+            .tasks
+            .get(&id)
+            .and_then(|task| task.partial.as_ref())
+            .and_then(|partial| partial());
+        tools::Output::ok(match partial {
+            Some(report) => format!(
+                "Stopped task {id}. Its subagents that had finished reported:\n{}",
+                report.text
+            ),
+            None => format!("Stopped task {id}."),
+        })
+    }
+
+    /// Stops task `id` when it still works, and says whether it did; none when there is no
+    /// such task. Its work is dropped here, not at the terminal's next poll, so what it ran is
+    /// over when this returns and the tree is free for the call that follows.
+    fn cancel_task(&mut self, id: u32) -> Option<bool> {
+        let work = {
+            let mut registry = self.controls.background.borrow_mut();
+            let task = registry.tasks.get_mut(&id)?;
+            if task.ended() {
+                return Some(false);
+            }
+            task.cancel.set(true);
+            let slot = task.work.clone();
+            // Work in the middle of a poll can't be taken: its future stops it then.
+            let Ok(mut slot) = slot.try_borrow_mut() else {
+                drop(registry);
+                self.mark_delivered(id);
+                return Some(true);
+            };
+            task.state = BgState::Stopped;
+            task.ended_ms = Some(live::now());
+            task.steers.clear();
+            slot.take()
+        };
+        // Dropped outside the registry's borrow: its subagents let go of what they held.
+        drop(work);
+        self.mark_delivered(id);
+        Some(true)
     }
 }
 

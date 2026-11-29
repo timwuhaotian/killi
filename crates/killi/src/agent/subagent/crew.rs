@@ -67,12 +67,16 @@ pub(in crate::agent) struct Meta {
     pub(in crate::agent) sent: String,
 }
 
+/// A group's results so far, one place per member. Shared, so a group stopped in the
+/// background can still say what its finished members reported.
+pub(in crate::agent) type Results = Rc<RefCell<Vec<Option<tools::Output>>>>;
+
 pub(in crate::agent) struct Crew {
     pending: VecDeque<(usize, Job)>,
     running: FuturesUnordered<Tagged>,
     limit: usize,
     limited: Option<(usize, ErrorKind)>,
-    outputs: Vec<Option<tools::Output>>,
+    outputs: Results,
     pub(in crate::agent) meta: Vec<Option<Meta>>,
     /// The context of the agent that started the group: a member that ends leaves what it
     /// still runs to it.
@@ -94,7 +98,7 @@ impl Crew {
             })
             .collect();
         let mut crew = Self {
-            outputs: (0..jobs.len()).map(|_| None).collect(),
+            outputs: Rc::new(RefCell::new((0..jobs.len()).map(|_| None).collect())),
             pending: jobs.into_iter().enumerate().collect(),
             running: FuturesUnordered::new(),
             limit: limit.max(1),
@@ -132,22 +136,24 @@ impl Crew {
 
     /// Members that ended so far.
     pub(in crate::agent) fn done(&self) -> usize {
-        self.outputs
-            .iter()
-            .filter(|output| output.is_some())
-            .count()
+        self.outputs.borrow().iter().flatten().count()
+    }
+
+    /// The results as they come in, for a reader that outlives the group's own future.
+    pub(in crate::agent) fn results(&self) -> Results {
+        self.outputs.clone()
     }
 
     /// Keeps member `index`'s result.
     pub(in crate::agent) fn store(&mut self, index: usize, output: tools::Output) {
-        if let Some(slot) = self.outputs.get_mut(index) {
+        if let Some(slot) = self.outputs.borrow_mut().get_mut(index) {
             *slot = Some(output);
         }
     }
 
     /// Every result in order; members a provider limit kept from starting say so.
     pub(in crate::agent) fn finish(self) -> Children {
-        let mut outputs = self.outputs;
+        let mut outputs = self.outputs.take();
         let mut unrun = Vec::new();
         if let Some((hit, kind)) = self.limited {
             let note = not_run_note(hit, kind);
@@ -181,7 +187,7 @@ impl Crew {
                 .map(|(index, job)| (index, Unfinished::Waiting(Box::new(job)))),
         );
         unfinished.sort_by_key(|(index, _)| *index);
-        (self.outputs, unfinished)
+        (self.outputs.take(), unfinished)
     }
 
     /// The message queues of the members not ended yet, for `agent_message` to the group.

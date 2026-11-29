@@ -5,6 +5,12 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.22 — 2026-11-29
+
+- `task_stop` on a background swarm says what the subagents that had already finished reported, with the ones still working marked as stopped. Their finished work used to be dropped with the task.
+- A background subagent is stopped the moment `task_stop` returns, not up to a tenth of a second later, so a `git` command in the same reply is no longer refused because that task "works in this tree right now".
+- A resumed session no longer sends a background subagent its task a second time when that subagent had compacted its conversation before the session stopped; one that had already finished delivers its report instead of starting over.
+
 ## 0.9.21 — 2026-11-29
 
 - A turn that ends while background subagents still work is no longer sent back for the open items on its task list. Those items are the subagents' work, and the reminder's "if work is left, do it" sent the model back to waiting on them with `task_output` instead of ending the turn, so no report could start a turn of its own. The list is asked about again once that work has ended.
