@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.28 — 2026-11-30
+
+- A new icon: the one-stroke K and its coral dot in grains, lit from above in iced-coffee's blues with a few embers drifting off, on a night plate — the same construction as Tap's and Kil's icons.
+
 ## 0.9.27 — 2026-11-30
 
 - The working row no longer shows its ice-cube spinner in front of the action word. In its place embers rise in a strip of braille dots on each side of the word (`tui/banner/embers.rs`), after the motes round tap's wordmark: each in its own time, swaying, fading in and out once a trip, in the logo's gradient. The word keeps its fade-in and two sparkles.
