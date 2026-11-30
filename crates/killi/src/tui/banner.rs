@@ -3,6 +3,7 @@
 
 use super::text::{self, BOLD, DIM, FAINT, RESET, SELECT, is_light, truecolor, width};
 
+pub(crate) mod embers;
 mod mark;
 pub use mark::{Click, Place, mark, place};
 
@@ -110,47 +111,6 @@ fn flow(frame: usize, across: f32, shift: f32, fade: f32) -> String {
     color(r * fade, g * fade, b * fade, truecolor())
 }
 
-/// The icon's frames, a tenth of a second each, four columns wide so the island keeps its
-/// width. Like Kimi's moon through its phases, one wide emoji changes every frame and the
-/// loop closes on itself: water drips to a drop, the drop freezes through a blue crystal into
-/// ice (snowflakes drifting past), the ice glints, then thaws back to a drop, a splash and the
-/// sea.
-const THAW: [&str; 11] = [
-    " 🌊 ",
-    " 💧 ",
-    "·🔹·",
-    "❅💠❆",
-    "❆🧊❅",
-    "✦🧊✧",
-    "✧🧊✦",
-    "❅🧊❆",
-    "·🧊·",
-    "˙💧˙",
-    " 💦 ",
-];
-/// Frames (a tenth of a second each) for the working icon's full bright-to-bright cycle.
-const WAX_CYCLE: f32 = 24.0;
-
-/// The default skin's icon: an ice cube's life: water freezes to ice, glints and thaws, a step a frame. `frame`
-/// is tenths of a second; every frame is four columns wide.
-pub fn ice_cube(frame: usize) -> String {
-    format!(
-        "{BOLD}{}{}{RESET}",
-        ink(frame, 0.9),
-        THAW[frame % THAW.len()]
-    )
-}
-
-/// The logo's ink `frame` tenths of a second in, `lit` of its brightness: its hue drifts across
-/// the gradient while its light waxes and wanes, so the icon glows as it works.
-fn ink(frame: usize, lit: f32) -> String {
-    let wax = (1.0 - (std::f32::consts::TAU * frame as f32 / WAX_CYCLE).cos()) / 2.0;
-    let fade = lit * (0.55 + 0.45 * wax);
-    let across = (0.5 + frame as f32 * 0.012) % 2.0;
-    let (r, g, b) = gradient(if across > 1.0 { 2.0 - across } else { across });
-    color(r * fade, g * fade, b * fade, truecolor())
-}
-
 /// The working line's island: `inner` on the selection ground with a space of it on each
 /// side. The ground is reapplied after every reset inside, since a reset would end it.
 fn island(inner: String) -> String {
@@ -162,26 +122,37 @@ fn island(inner: String) -> String {
 }
 
 /// The spinner `frame` tenths of a second in, as the session's working line shows it and
-/// `killi update` mirrors it: the island of the ice cube and the action word fading in
-/// beside it. Always the cube, a space and the word, with a space of ground each side.
+/// `killi update` mirrors it: the island of the action word fading in, with embers rising in
+/// a strip of cells on each side of it and a space of ground each side.
 pub fn working_island(frame: usize, word: &str) -> String {
-    island(format!("{} {}", ice_cube(frame), action_word(frame, word)))
+    island(format!(
+        "{}{}{}",
+        embers::field(frame, 0),
+        action_word(frame, word),
+        embers::field(frame, 1)
+    ))
 }
 
-/// The same island with the word shown whole at once, for work too brief to fade in.
+/// The same island with the word shown whole at once, for work too brief to fade in, its
+/// embers the same.
 pub fn steady_island(frame: usize, word: &str) -> String {
-    island(format!("{} {}", ice_cube(frame), steady_word(frame, word)))
+    island(format!(
+        "{}{}{}",
+        embers::field(frame, 0),
+        steady_word(frame, word),
+        embers::field(frame, 1)
+    ))
 }
 
 /// An island of `word` alone, shown whole and shimmering: the prompt's sign that the model is
-/// working out what it could become, quieter than the working line's cube.
+/// working out what it could become.
 pub fn word_island(frame: usize, word: &str) -> String {
     island(steady_word(frame, word))
 }
 
-/// `word` fading in letter by letter beside the icon, each letter taking the logo's
-/// gradient as it flows with `frame`; letters not yet there are dim dots. Two sparkles
-/// travel across the letters against each other, so the word shimmers while it works.
+/// `word` fading in letter by letter, each letter taking the logo's gradient as it flows with
+/// `frame`; letters not yet there are dim dots. Two sparkles travel across the letters against
+/// each other, so the word shimmers while it works.
 pub fn action_word(frame: usize, word: &str) -> String {
     let chars: Vec<char> = word.chars().collect();
     let lit = sparkles(frame, chars.len());
@@ -209,7 +180,7 @@ pub fn action_word(frame: usize, word: &str) -> String {
     out
 }
 
-/// `word` shown whole at once beside the icon, in the logo's gradient flowing with
+/// `word` shown whole at once, in the logo's gradient flowing with
 /// `frame`, with the same two sparkles traveling across it as `action_word`.
 pub fn steady_word(frame: usize, word: &str) -> String {
     let chars: Vec<char> = word.chars().collect();
@@ -358,17 +329,33 @@ mod tests {
         assert!(LOGO.iter().all(|row| width(row) == LOGO_WIDTH));
     }
 
+    /// The island with its embers as dots, so the word and its strips can be read off it.
+    fn with_dots(line: &str) -> String {
+        unstyled(line)
+            .chars()
+            .map(|c| match c {
+                '\u{2800}'..='\u{28ff}' => '·',
+                _ => c,
+            })
+            .collect()
+    }
+
+    /// Whether `cells` is an ember strip: dots and spaces only, with a dot in it.
+    fn strip(cells: &[char]) -> bool {
+        cells.iter().all(|c| matches!(c, ' ' | '·')) && cells.contains(&'·')
+    }
+
     #[test]
     fn the_islands_are_always_the_same_width_and_carry_their_ground() {
         for frame in 0..200 {
             assert_eq!(
                 width(&working_island(frame, "downloading")),
-                1 + 4 + 1 + 11 + 1,
+                1 + 2 * embers::FIELD + 11 + 1,
                 "frame {frame}"
             );
             assert_eq!(
                 width(&steady_island(frame, "contrapposto")),
-                1 + 4 + 1 + 12 + 1,
+                1 + 2 * embers::FIELD + 12 + 1,
                 "frame {frame}"
             );
         }
@@ -382,8 +369,22 @@ mod tests {
             island.matches(&ground).count() > 1,
             "the ground is reapplied inside: {island:?}"
         );
-        assert_eq!(unstyled(&working_island(48, "checking")), " ❆🧊❅ checking ");
-        assert_eq!(unstyled(&steady_island(0, "checking")), "  🌊  checking ");
+        let field = embers::FIELD;
+        for island in [
+            with_dots(&working_island(48, "checking")),
+            with_dots(&steady_island(0, "checking")),
+        ] {
+            let cells: Vec<char> = island.chars().collect();
+            assert_eq!(cells.first(), Some(&' '), "{island:?}");
+            assert_eq!(cells.last(), Some(&' '), "{island:?}");
+            assert!(strip(&cells[1..1 + field]), "{island:?}");
+            assert!(
+                strip(&cells[1 + field + "checking".len()..1 + field + "checking".len() + field]),
+                "{island:?}"
+            );
+            assert!(island.contains("checking"), "{island:?}");
+        }
+        assert_eq!(unstyled(&word_island(0, "checking")), " checking ");
     }
 
     #[test]
@@ -402,28 +403,6 @@ mod tests {
             !steady_word(0, "chiaroscuro").contains('·'),
             "the whole word shows at once"
         );
-    }
-
-    #[test]
-    fn water_freezes_to_ice_glints_and_thaws_a_step_at_a_time() {
-        for (frame, shown) in THAW.iter().enumerate() {
-            assert_eq!(width(shown), 4, "frame {frame}: {shown:?}");
-            assert_eq!(unstyled(&ice_cube(frame)), *shown);
-            assert_ne!(
-                shown,
-                &THAW[(frame + 1) % THAW.len()],
-                "frame {frame} repeats"
-            );
-        }
-        assert_eq!(
-            unstyled(&ice_cube(3)),
-            unstyled(&ice_cube(3 + THAW.len())),
-            "the cycle repeats"
-        );
-        let story = THAW.concat();
-        for part in ["🌊", "💧", "🔹", "💠", "🧊", "💦", "❅", "❆", "✦", "✧"] {
-            assert!(story.contains(part), "the story lacks {part}");
-        }
     }
 
     #[test]

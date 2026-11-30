@@ -289,7 +289,7 @@ fn a_download_shows_bar_sizes_and_speed_until_the_terminal_is_too_narrow() {
             && wide.contains('━')
             && wide.contains('─')
     );
-    let narrow = at(55);
+    let narrow = at(58);
     assert!(
         narrow.contains("4.1 MB / 6.7 MB") && !narrow.contains("MB/s") && narrow.contains('━'),
         "{narrow:?}"
@@ -320,5 +320,13 @@ fn before_the_download_starts_there_is_only_the_island_and_its_detail() {
         line.ends_with("for updates") && !line.contains("MB"),
         "{line:?}"
     );
-    assert!(line.contains('🧊'), "the ice-cube spinner: {line:?}");
+    let plain = crate::tui::text::plain(&line);
+    assert!(
+        plain.contains('c') && plain.ends_with("for updates"),
+        "the action word: {plain:?}"
+    );
+    assert!(
+        plain.chars().any(|c| matches!(c, '\u{2800}'..='\u{28ff}')),
+        "embers round the word: {plain:?}"
+    );
 }

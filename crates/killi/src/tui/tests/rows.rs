@@ -457,6 +457,25 @@ fn a_queued_message_says_ctrl_s_sends_it_now() {
     );
 }
 
+/// A working row with its escapes off and its embers as dots, split at `word`: the cells
+/// before it, and what follows its right-hand ember strip.
+fn around_word(row: &str, word: &str) -> (String, String) {
+    let dots: String = unstyled(row)
+        .chars()
+        .map(|c| match c {
+            '\u{2800}'..='\u{28ff}' => '·',
+            _ => c,
+        })
+        .collect();
+    let (before, after) = dots
+        .split_once(word)
+        .unwrap_or_else(|| panic!("no {word} in {dots:?}"));
+    (
+        before.to_string(),
+        after.chars().skip(banner::embers::FIELD).collect(),
+    )
+}
+
 #[test]
 fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
     let secs = Duration::from_secs;
@@ -468,14 +487,17 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
         "~128 out",
         118,
     );
-    let rows: Vec<String> = styled.iter().map(|row| unstyled(row)).collect();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        rows[0], " ·🧊· thinking  The internal § references · ~128 out · 45s · Esc to interrupt",
-        "{}",
-        rows[0]
+    let (before, after) = around_word(&styled[0], "thinking");
+    assert!(
+        before.starts_with(' ') && before.chars().skip(1).all(|c| matches!(c, ' ' | '·')),
+        "an ember strip before the word: {before:?}"
     );
-    // The island carries its ground across the resets inside it, padding included.
+    assert!(before.contains('·'), "embers before the word: {before:?}");
+    assert_eq!(
+        after,
+        "  The internal § references · ~128 out · 45s · Esc to interrupt"
+    );
+    // The island carries its ground across the resets inside it, padding and embers included.
     let ground = SELECT.to_string();
     assert!(styled[0].starts_with(&ground), "{:?}", styled[0]);
     let island = styled[0].split("The internal").next().unwrap();
@@ -549,16 +571,11 @@ fn the_snapshot_rows_show_the_whole_word_at_once() {
 #[test]
 fn the_working_rows_leave_out_an_empty_detail() {
     let secs = Duration::from_secs;
-    let rows: Vec<String> = working_rows(30, secs(45), "writing", "", "5 out", 118)
-        .iter()
-        .map(|row| unstyled(row))
-        .collect();
+    let rows = working_rows(30, secs(45), "writing", "", "5 out", 118);
     assert_eq!(rows.len(), 1);
-    assert!(
-        rows[0].ends_with("writing  · 5 out · 45s · Esc to interrupt"),
-        "{}",
-        rows[0]
-    );
+    let (before, after) = around_word(&rows[0], "writing");
+    assert!(before.contains('·'), "embers before the word: {before:?}");
+    assert_eq!(after, "  · 5 out · 45s · Esc to interrupt");
 }
 
 #[test]

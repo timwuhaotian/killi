@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.27 — 2026-11-30
+
+- The working row no longer shows its ice-cube spinner in front of the action word. In its place embers rise in a strip of braille dots on each side of the word (`tui/banner/embers.rs`), after the motes round tap's wordmark: each in its own time, swaying, fading in and out once a trip, in the logo's gradient. The word keeps its fade-in and two sparkles.
+
 ## 0.9.26 — 2026-11-30
 
 - A model with a `display_name` is looked up by its alias again. Its effort list comes from its own `support_efforts` instead of the common levels a nameless model gets, the model picker marks the active model, and a first pair session defaults to the model's alias instead of its shown name, which the config does not know.
@@ -54,6 +58,7 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 - A reply that hits the output limit while the model is still thinking is no longer kept in the conversation (one such thought was 500,000 characters), and the model is told to settle the next step and act instead of to "continue".
 - A subagent, `killi -p --json` or a task from another session returns its report even when the open-task reminder made its last reply a one-line pointer to it.
 - A request cut at 4,000 characters by a compaction is saved whole beside the session, the note says where, and a later compaction no longer shortens the note to a count of its own characters.
+||||||| Stash base
 
 ## 0.9.17 — 2026-11-27
 
