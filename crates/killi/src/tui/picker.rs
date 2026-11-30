@@ -475,7 +475,7 @@ impl App {
         }
         self.menu_text = self.editor.text().to_string();
         let (model, thinking, skin) = (
-            self.status.model.clone(),
+            self.status.model_alias.clone(),
             self.status.thinking.clone(),
             text::skin_name(),
         );
@@ -584,8 +584,8 @@ impl App {
 
     pub(super) fn open_model_picker(&mut self, config: &Config, pick: ModelPick) {
         let chosen = match pick {
-            ModelPick::Session => self.status.model.clone(),
-            ModelPick::Backup => self.status.backup.clone().unwrap_or_default(),
+            ModelPick::Session => self.status.model_alias.clone(),
+            ModelPick::Backup => self.status.backup_alias.clone().unwrap_or_default(),
             ModelPick::Advisor => config.advisor_model.clone().unwrap_or_default(),
         };
         let mut options: Vec<_> = config
@@ -1127,7 +1127,7 @@ impl App {
 
     pub(super) fn open_effort_picker(&mut self, config: &Config) {
         let options: Vec<_> = config
-            .efforts(&self.status.model)
+            .efforts(&self.status.model_alias)
             .into_iter()
             .map(|effort| {
                 let current = if effort == self.status.thinking {

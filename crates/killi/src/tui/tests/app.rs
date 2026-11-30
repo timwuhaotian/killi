@@ -368,6 +368,34 @@ fn the_model_picker_hides_models_the_filter_excludes() {
     assert_eq!(values, ["b/keep"]);
 }
 
+/// A model with a `display_name` is looked up by its alias: the effort list comes from
+/// the model's own `support_efforts`, not from the common levels a nameless model gets.
+#[test]
+fn the_effort_list_of_a_model_with_a_display_name_comes_from_its_alias() {
+    let mut app = test_app();
+    let config: Config = toml::from_str(
+        "default_model = \"kimi/k3.1-pro\"\n\n[providers.kimi]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"kimi/k3.1-pro\"]\nprovider = \"kimi\"\nmodel = \"k3.1-pro\"\ndisplay_name = \"k3.1-pro\"\nsupport_efforts = [\"low\", \"high\", \"max\"]\n",
+    )
+    .unwrap();
+    app.status.model = "k3.1-pro".into();
+    app.status.model_alias = "kimi/k3.1-pro".into();
+    app.refresh_choices(&config);
+    let values: Vec<&str> = app
+        .effort_choices
+        .iter()
+        .map(|item| item.value.as_str())
+        .collect();
+    assert_eq!(values, ["off", "low", "high", "max"]);
+    app.open_effort_picker(&config);
+    let picker = app.picker.as_ref().expect("a picker");
+    let values: Vec<&str> = picker
+        .options
+        .iter()
+        .map(|(name, _, _)| name.as_str())
+        .collect();
+    assert_eq!(values, ["off", "low", "high", "max"]);
+}
+
 #[test]
 fn the_model_picker_explains_when_the_filter_hides_every_keyed_model() {
     let mut app = test_app();

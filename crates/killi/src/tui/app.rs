@@ -62,6 +62,7 @@ impl App {
             ctrl_o_taught: false,
             status: Status {
                 model: agent.model_display().to_string(),
+                model_alias: agent.model_alias().to_string(),
                 thinking: agent.thinking().label().to_string(),
                 window: agent.context_window(),
                 context: agent.stats.context,
@@ -330,10 +331,12 @@ impl App {
     pub(super) fn show_model(&mut self, agent: &Agent, config: &Config) {
         self.sees_images = agent.sees_images();
         self.status.model = agent.model_display().to_string();
+        self.status.model_alias = agent.model_alias().to_string();
         self.status.backup = agent
             .backup_display()
             .or_else(|| agent.backup_alias())
             .map(str::to_string);
+        self.status.backup_alias = agent.backup_alias().map(str::to_string);
         self.status.thinking = agent.thinking().label().to_string();
         self.status.window = agent.context_window();
         self.needs_provider =
@@ -365,11 +368,11 @@ impl App {
             .filter(|(alias, _)| config.model_allowed(alias) && !config.missing_key(Some(alias)))
             .map(|(alias, model)| Item {
                 value: alias.clone(),
-                description: mark(&model.provider, *alias == self.status.model),
+                description: mark(&model.provider, *alias == self.status.model_alias),
             })
             .collect();
         self.effort_choices = config
-            .efforts(&self.status.model)
+            .efforts(&self.status.model_alias)
             .into_iter()
             .map(|effort| {
                 let about = match effort.as_str() {

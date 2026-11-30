@@ -83,7 +83,7 @@ fn pair_status(app: &mut App, agent: &Agent) {
 fn pair_setup_start(app: &mut App, config: &Config, config_only: Option<Role>) {
     let role = config_only.unwrap_or(Role::Mentor);
     let remembered = app.pair_cfg.clone();
-    let current = app.status.model.clone();
+    let current = app.status.model_alias.clone();
     let model = match role {
         Role::Mentor => pair_default_model(&remembered.mentor_model, &current),
         Role::Executor => pair_default_model(&remembered.executor_model, &current),
@@ -183,7 +183,7 @@ pub(super) fn pair_pick(app: &mut App, config: &Config, role: Role, pick: &str, 
             app.open_pair_effort_picker(config, role, &alias, &current);
         }
         Some(Next::Model(role, remembered)) => {
-            let current = pair_default_model(&remembered, &app.status.model);
+            let current = pair_default_model(&remembered, &app.status.model_alias);
             app.open_pair_model_picker(config, role, &current);
         }
         Some(Next::Task) => {

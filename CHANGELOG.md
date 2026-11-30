@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.26 — 2026-11-30
+
+- A model with a `display_name` is looked up by its alias again. Its effort list comes from its own `support_efforts` instead of the common levels a nameless model gets, the model picker marks the active model, and a first pair session defaults to the model's alias instead of its shown name, which the config does not know.
+
 ## 0.9.25 — 2026-11-30
 
 - Starting or resuming a session no longer fails with "session is in use" when its log's lock was held only for an instant: by another killi checking whether that session still runs (the `/resume` list, `-c`, pruning old logs), or by a command forked at that moment. The lock is tried for half a second before the log counts as a running session's.

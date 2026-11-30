@@ -161,9 +161,16 @@ pub(super) struct PastAsk {
 
 #[derive(Default)]
 pub(super) struct Status {
+    /// The model as the UI shows it: its `display_name` when set, else its alias.
     pub(super) model: String,
+    /// The model's alias, as the config keys it. The name the UI shows is the alias only
+    /// when the model has no `display_name`, so anything that looks a model up in the
+    /// config uses this one.
+    pub(super) model_alias: String,
     /// The model this session falls back to when the primary keeps failing, if one is set.
     pub(super) backup: Option<String>,
+    /// The fallback's alias, as the config keys it.
+    pub(super) backup_alias: Option<String>,
     /// The thinking effort, as `Thinking::label` names it.
     pub(super) thinking: String,
     pub(super) window: Option<u64>,
