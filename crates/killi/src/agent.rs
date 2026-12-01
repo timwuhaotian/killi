@@ -90,7 +90,7 @@ use dispatch::{
 #[cfg(test)]
 use ending::{ends_with_colon, ends_with_intent};
 #[cfg(test)]
-use request::hides_reasoning;
+use request::{all_output_counted_as_reasoning, hides_reasoning};
 #[cfg(test)]
 use subagent::{MAX_SWARM_AGENTS_PER_TURN, reserve_swarm};
 #[cfg(test)]

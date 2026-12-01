@@ -228,9 +228,8 @@ impl Agent {
     }
 
     /// `reasoning_kept` says whether this reply's reasoning came back in a form the log holds;
-    /// billed but not kept is the dialect-agnostic mark of a provider hiding it on this API.
-    /// `reasoning_seen` carries the evidence: which field the stream used and which fields it
-    /// sent that no adapter reads, beside the message (history stays byte-identical).
+    /// `reasoning_hidden` says whether billing proves it was withheld. `reasoning_seen` carries
+    /// the evidence beside the message (history stays byte-identical).
     pub(super) fn account(
         &mut self,
         usage: &Usage,
@@ -253,6 +252,9 @@ impl Agent {
         total.completion += usage.completion;
         total.reasoning += usage.reasoning;
         (self.sink)(Event::Usage(usage.clone()));
+        let reasoning_hidden = usage.reasoning > 0
+            && !reasoning_kept
+            && !all_output_count(usage.reasoning, usage.completion);
         let mut record = json!({
             "type": "usage",
             "model": self.client.model.alias,
@@ -261,6 +263,7 @@ impl Agent {
             "completion": usage.completion,
             "reasoning": usage.reasoning,
             "reasoning_kept": reasoning_kept,
+            "reasoning_hidden": reasoning_hidden,
             "finish_reason": finish_reason.cloned().flatten(),
             "ms": took.map(millis),
             "first_token_ms": first_token.map(millis),
@@ -308,22 +311,40 @@ impl Agent {
     }
 }
 
-/// Whether a reply was billed for reasoning that never came back, on either channel.
+/// Whether a reply was billed for reasoning that never came back, on either channel. A count
+/// that covers the whole output is unreliable billing metadata, not evidence of hidden reasoning.
 pub(super) fn hides_reasoning(reply: &Reply) -> bool {
-    reply.usage.reasoning > 0 && !reply.reasoning_kept()
+    reply.usage.reasoning > 0 && !reply.reasoning_kept() && !all_output_counted_as_reasoning(reply)
+}
+
+/// Some providers count every output token as reasoning, plus one framing token. With no
+/// reasoning returned, that says nothing about whether reasoning was hidden.
+pub(super) fn all_output_counted_as_reasoning(reply: &Reply) -> bool {
+    all_output_count(reply.usage.reasoning, reply.usage.completion)
+}
+
+fn all_output_count(reasoning: u64, completion: u64) -> bool {
+    reasoning > 0 && completion > 0 && reasoning == completion - 1
 }
 
 /// What the stream carried on a reply whose reasoning was billed but not kept, or that sent
-/// fields no adapter reads: the field the provider used for reasoning (present but empty) and
-/// the unread field names. `None` when there is nothing to say.
+/// fields no adapter reads: the field the provider used for reasoning (present but empty), the
+/// unread field names, and whether the billing count covered the whole output.
 pub(super) fn reasoning_evidence(reply: &Reply) -> Option<Value> {
-    if !hides_reasoning(reply) && reply.unread_fields.is_empty() {
+    if !hides_reasoning(reply)
+        && reply.unread_fields.is_empty()
+        && !(all_output_counted_as_reasoning(reply) && !reply.reasoning_kept())
+    {
         return None;
     }
-    Some(json!({
+    let mut evidence = json!({
         "field": reply.reasoning_key,
         "unread": reply.unread_fields,
-    }))
+    });
+    if all_output_counted_as_reasoning(reply) && !reply.reasoning_kept() {
+        evidence["all_output"] = json!(true);
+    }
+    Some(evidence)
 }
 
 /// Whether a provider error says the provider is limiting this session's requests: a rate

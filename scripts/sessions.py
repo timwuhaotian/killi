@@ -183,13 +183,27 @@ def analyze(path, child=False):
             awaiting = None
             if entry.get("reasoning", 0) > 0:
                 stats["billed_reasoning"] += 1
-                # `reasoning_kept` (logged with the usage since 0.4.12) settles it at once; older
-                # logs wait for the assistant message that follows and pair by dialect fields.
+                # `reasoning_hidden` (since 0.9.33) is the verdict; `reasoning_kept` alone
+                # (since 0.4.12) only says whether reasoning arrived. Older logs exclude the
+                # whole-output billing shape here, the same exclusion the agent now records.
                 # `reasoning_seen` (since 0.6.8) says what the stream carried on a lost turn:
                 # which field the provider used, and fields killi doesn't read.
                 if "reasoning_kept" in entry:
                     lost = not entry["reasoning_kept"]
+                    # New logs carry the verdict. Old logs use the same whole-output
+                    # exclusion: reasoning == completion - 1 is unreliable billing metadata.
+                    hidden = entry.get("reasoning_hidden")
+                    all_output = (
+                        not entry["reasoning_kept"]
+                        and entry.get("reasoning", 0) > 0
+                        and entry.get("completion", 0) > 0
+                        and entry.get("reasoning") == entry.get("completion", 0) - 1
+                    )
+                    if hidden is None:
+                        lost = lost and not all_output
+                    lost = lost and hidden is True
                     stats["reasoning_lost"] += lost
+                    stats["reasoning_all_output"] += all_output
                     if lost:
                         seen = entry.get("reasoning_seen") or {}
                         if seen.get("field"):
@@ -386,8 +400,9 @@ def main():
                   f"{s['max_context']:,}", f"{s['completion']:,}", s["prompts"], s["ended"], children_cell(s)) for s in sessions]))
     print("\nThe session columns count its own requests; `subagents` counts the requests of its subagents and tasks.")
     print("\n## By model (subagents included)\n")
-    print(table(["model", "turns", "cached", "reasoning billed", "…and kept", "median first token"],
+    print(table(["model", "turns", "cached", "reasoning billed", "…and kept", "whole-output counts", "median first token"],
                 [(m, c["turns"], pct(c["cached"], c["prompt"]), c["billed_reasoning"], c["billed_reasoning"] - c["reasoning_lost"],
+                  c["reasoning_all_output"],
                   f"{statistics.median(models_first[m]) / 1000:.1f} s" if models_first.get(m) else "–")
                  for m, c in sorted(models.items(), key=lambda kv: -kv[1]["turns"])]))
     by_version = collections.defaultdict(lambda: [0, 0, 0])

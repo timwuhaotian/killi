@@ -31,6 +31,19 @@ fn reasoning_that_was_billed_but_never_sent_is_noticed() {
     reply.reasoning.clear();
     reply.reasoning_items.push(json!({"type": "reasoning"}));
     assert!(!hides_reasoning(&reply));
+    reply.reasoning_items.clear();
+    reply.usage.completion = 41;
+    assert!(
+        !hides_reasoning(&reply),
+        "whole-output billing is not proof"
+    );
+    assert!(all_output_counted_as_reasoning(&reply));
+    reply.usage.completion = 42;
+    assert!(hides_reasoning(&reply), "nearby counts still prove loss");
+    reply.usage.completion = 40;
+    assert!(hides_reasoning(&reply), "equal counts still prove loss");
+    reply.usage.completion = 0;
+    assert!(!all_output_counted_as_reasoning(&reply));
 }
 
 #[test]
@@ -41,6 +54,12 @@ fn reasoning_evidence_says_what_the_stream_carried() {
         "nothing billed and nothing unread"
     );
     reply.usage.reasoning = 40;
+    reply.usage.completion = 41;
+    assert_eq!(
+        reasoning_evidence(&reply).unwrap(),
+        json!({"field": null, "unread": [], "all_output": true})
+    );
+    reply.usage.completion = 0;
     assert_eq!(
         reasoning_evidence(&reply).unwrap(),
         json!({"field": null, "unread": []})
@@ -114,6 +133,7 @@ fn hidden_reasoning_is_recorded_with_evidence_and_worded_by_case() {
     let log = records(&agent);
     let usage = last_usage(&log);
     assert_eq!(usage["reasoning_kept"], json!(false));
+    assert_eq!(usage["reasoning_hidden"], json!(true));
     assert_eq!(usage["reasoning_seen"]["field"], json!(null));
     assert_eq!(usage["reasoning_seen"]["unread"], json!([]));
     let warns = warn_of(&log);
@@ -178,6 +198,35 @@ fn hidden_reasoning_is_recorded_with_evidence_and_worded_by_case() {
         warns[0].contains("fields killi doesn't read: `deep_thought`"),
         "{}",
         warns[0]
+    );
+
+    let mut agent = idle_agent(
+        "reasoning-whole-output",
+        Controls::default(),
+        Rc::new(|_| {}),
+    );
+    let mut reply = Reply::default();
+    reply.usage.reasoning = 40;
+    reply.usage.completion = 41;
+    agent
+        .account(
+            &reply.usage,
+            None,
+            None,
+            None,
+            reply.reasoning_kept(),
+            reasoning_evidence(&reply),
+        )
+        .unwrap();
+    agent.note_hidden_reasoning(&reply).unwrap();
+    let log = records(&agent);
+    let usage = last_usage(&log);
+    assert_eq!(usage["reasoning_kept"], json!(false));
+    assert_eq!(usage["reasoning_hidden"], json!(false));
+    assert_eq!(usage["reasoning_seen"]["all_output"], json!(true));
+    assert!(
+        warn_of(&log).is_empty(),
+        "unreliable billing is not a warning"
     );
 
     let mut agent = idle_agent("reasoning-other-api", Controls::default(), Rc::new(|_| {}));
