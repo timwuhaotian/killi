@@ -9,6 +9,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 - A provider that counts its whole output as reasoning (`reasoning == completion - 1`) no longer produces a false "reasoning was hidden" warning or loss count. The log keeps whether reasoning actually arrived separate from whether billing proves it was withheld; `scripts/sessions.py` applies the same exclusion to older logs.
 
+## 0.9.33 — 2026-12-01
+
+- The status line shows the thinking effort as its value alone (`high`) and the swarm chip as `swarm`, dropping the `effort` word and the `mode` suffix.
+
 ## 0.9.32 — 2026-12-01
 
 - A `/btw` question on its way to the model now reads as the user's own question in the live area (`❯ btw <question> · 2s`, the question in bold) instead of looking like one more of killi's running tool calls.

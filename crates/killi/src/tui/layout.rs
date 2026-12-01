@@ -702,8 +702,8 @@ impl App {
 
     /// The status line for `width` columns. Parts drop out from the least to the most useful as
     /// the terminal narrows: the cache and token detail, the context bar, the branch, and last
-    /// the context figure, so the model and mode stay on screen at any width. `swarm mode`,
-    /// then `concise`, yield before the context figure does.
+    /// the context figure, so the model and mode stay on screen at any width. `swarm`, then
+    /// `concise`, yield before the context figure does.
     pub(super) fn status_line(&self, width: usize) -> String {
         if self.needs_provider {
             let mut head = vec!["no provider".to_string()];
@@ -711,7 +711,7 @@ impl App {
                 head.push(format!("{LAGOON}plan mode{RESET}{DIM}"));
             }
             if self.controls.swarm.get() {
-                head.push(format!("{LAGOON}swarm mode{RESET}{DIM}"));
+                head.push(format!("{LAGOON}swarm{RESET}{DIM}"));
             }
             if self.controls.mode.get() == Mode::Orchestrate {
                 head.push(format!("{LAGOON}orchestrate{RESET}{DIM}"));
@@ -723,7 +723,12 @@ impl App {
         }
         let mut head = vec![self.status.model.clone()];
         if let Some((word, value)) = thinking_parts(&self.status.thinking) {
-            head.push(format!("{word} {}", tint(EFFORT, value)));
+            let value = tint(EFFORT, value);
+            head.push(if word.is_empty() {
+                value
+            } else {
+                format!("{word} {value}")
+            });
         }
         if let Some(backup) = self
             .status
@@ -741,7 +746,7 @@ impl App {
             self.controls
                 .swarm
                 .get()
-                .then(|| format!("{LAGOON}swarm mode{RESET}{DIM}")),
+                .then(|| format!("{LAGOON}swarm{RESET}{DIM}")),
             (self.controls.mode.get() == Mode::Orchestrate)
                 .then(|| format!("{LAGOON}orchestrate{RESET}{DIM}")),
             (self.controls.verbosity.get() == Verbosity::UltraConcise)

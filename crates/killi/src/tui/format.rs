@@ -45,13 +45,13 @@ pub(super) fn clip(text: &str, max: usize) -> String {
     out + "…"
 }
 
-/// The effort as a label and its value, as the banner and status line show them; nothing for
-/// the provider's default.
+/// The label and value of the effort, as the banner and status line show them: the effort
+/// itself stands alone, nothing for the provider's default, and `thinking off` keeps its word.
 pub(super) fn thinking_parts(thinking: &str) -> Option<(&'static str, &str)> {
     match thinking {
         "on" => None,
         "off" => Some(("thinking", "off")),
-        effort => Some(("effort", effort)),
+        effort => Some(("", effort)),
     }
 }
 

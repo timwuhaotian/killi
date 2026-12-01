@@ -158,6 +158,7 @@ impl App {
             format!("{}{BOLD}none yet{RESET}", label("model"))
         } else {
             let thinking = match thinking_parts(agent.thinking().label()) {
+                Some(("", value)) => format!(" {DIM}·{RESET} {EFFORT}{value}{RESET}"),
                 Some((word, value)) => format!(" {DIM}· {word}{RESET} {EFFORT}{value}{RESET}"),
                 None => String::new(),
             };
