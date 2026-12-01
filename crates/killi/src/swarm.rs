@@ -22,10 +22,12 @@ pub const OFF: &str = "<system-reminder>Swarm mode is off. Use agent_swarm only 
 
 /// The swarm mode reminder, with the number of subagents a swarm runs at once. The cap is the
 /// user's, and the model needs it to size a swarm: without it the model splits the work into
-/// as many parts as it likes, and a swarm the user allowed 32 of at a time runs five.
+/// as many parts as it likes, and a swarm the user allowed 32 of at a time runs five. It also
+/// says to bring every part to one call: a 10-PR review that allowed 32 at once ran two 5-item
+/// swarms one after the other, because nothing stopped it from batching.
 pub fn on(limit: usize) -> String {
     format!(
-        "<system-reminder>Swarm mode is on. When a task splits into independent parts (several files, PRs, modules, questions), explore only as much as you need to split it, then hand the parts to agent_swarm: a prompt_template with {{item}} and one item per part, with no two subagents touching the same thing. Give each only the background it needs, and don't hold back on the number of subagents (up to {MAX_ITEMS}) unless the user sets a limit; the user lets {limit} run at once, so a swarm can have that many items. A task with one part, or a small one, you do yourself.</system-reminder>"
+        "<system-reminder>Swarm mode is on. When a task splits into independent parts (several files, PRs, modules, questions), explore only as much as you need to split it, then hand the parts to agent_swarm: a prompt_template with {{item}} and one item per part, with no two subagents touching the same thing. Give each only the background it needs, and don't hold back on the number of subagents (up to {MAX_ITEMS}) unless the user sets a limit; the user lets {limit} run at once, so a swarm can have that many items. Put every part in one call and let the items past that number queue their turn: one swarm of {limit} beats several smaller batches one after another, so never run the same template in sequential batches. A task with one part, or a small one, you do yourself.</system-reminder>"
     )
 }
 
@@ -220,6 +222,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_reminder_names_the_cap_and_asks_for_one_call_with_every_part() {
+        let reminder = on(32);
+        assert!(
+            reminder.contains("the user lets 32 run at once"),
+            "{reminder}"
+        );
+        assert!(reminder.contains("Put every part in one call"), "{reminder}");
+        assert!(
+            reminder.contains("never run the same template in sequential batches"),
+            "{reminder}"
+        );
+        let logged = [json!({"role": "user", "content": reminder})];
+        assert_eq!(last_swarm_cap(&logged), Some(32));
+        assert!(last_swarm_state(&logged));
+    }
+
+    #[test]
     fn prompts_fill_the_template_and_reject_bad_calls() {
         let args = json!({"prompt_template": "Review {{item}}.", "items": ["a.rs", " b.rs "]});
         assert_eq!(
@@ -263,7 +282,7 @@ mod tests {
 
     #[test]
     fn report_lists_every_item_and_cuts_long_reports_to_fit() {
-        let dir = std::env::temp_dir().join(format!("killi-swarm-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("killi-swarm-report-{}", std::process::id()));
         let ctx = tools::Context::new(dir.clone(), dir.clone());
         let items = vec!["a\"1".to_string(), "b".to_string()];
         let outputs = vec![Output::ok("fine"), Output::error("broke")];

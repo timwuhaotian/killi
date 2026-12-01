@@ -1277,3 +1277,24 @@ async fn a_rate_limit_mid_stream_sets_the_shared_cooldown() {
         "a clone sees the rate limit the stream named"
     );
 }
+
+#[test]
+fn wire_ids_fit_the_strict_shape_and_never_merge_two_ids() {
+    assert_eq!(history::wire_id("toolu_01AbC-9"), "toolu_01AbC-9");
+    let a = format!("{}+a", "x".repeat(80));
+    let b = format!("{}+b", "x".repeat(80));
+    for id in [a.as_str(), b.as_str(), "functions.read:0", ""] {
+        let wire = history::wire_id(id);
+        assert!((1..=64).contains(&wire.len()), "{wire}");
+        assert!(
+            wire.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        );
+        assert_eq!(wire, history::wire_id(id), "the same every time");
+    }
+    assert_ne!(history::wire_id(&a), history::wire_id(&b));
+    assert_ne!(
+        history::wire_id("functions.read:0"),
+        history::wire_id("functions_read_0")
+    );
+}

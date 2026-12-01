@@ -392,3 +392,27 @@ fn stop_reasons_past_the_window_or_refused_are_classified() {
         (ErrorKind::Refused, false)
     );
 }
+
+#[test]
+fn an_id_the_api_refuses_is_mapped_alike_on_the_call_and_its_result() {
+    let long = format!("call_1__thought__{}+/=", "A".repeat(200));
+    let history = vec![
+        json!({"role": "user", "content": "hi"}),
+        json!({"role": "assistant", "tool_calls": [
+            {"id": long, "type": "function", "function": {"name": "read", "arguments": "{}"}},
+            {"id": "toolu_ok", "type": "function", "function": {"name": "read", "arguments": "{}"}}]}),
+        json!({"role": "tool", "tool_call_id": long, "content": "one"}),
+        json!({"role": "tool", "tool_call_id": "toolu_ok", "content": "two"}),
+    ];
+    let out = convert_messages(&history, true, true, &Default::default());
+    let sent = out[1]["content"][0]["id"].as_str().unwrap();
+    assert_ne!(sent, long);
+    assert!(sent.len() <= 64);
+    assert!(
+        sent.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    );
+    assert_eq!(out[2]["content"][0]["tool_use_id"], sent);
+    assert_eq!(out[1]["content"][1]["id"], "toolu_ok");
+    assert_eq!(out[2]["content"][1]["tool_use_id"], "toolu_ok");
+}

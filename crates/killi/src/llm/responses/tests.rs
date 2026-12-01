@@ -489,3 +489,16 @@ fn the_output_cap_never_goes_below_what_the_api_accepts() {
     let body: Value = serde_json::from_slice(&prepared.body).unwrap();
     assert_eq!(body["max_output_tokens"], 16);
 }
+
+#[test]
+fn an_id_the_api_refuses_is_mapped_alike_on_the_call_and_its_output() {
+    let long = format!("functions.read:0/{}", "x".repeat(100));
+    let history = vec![
+        json!({"role": "assistant", "tool_calls": [{"id": long, "type": "function", "function": {"name": "read", "arguments": "{}"}}]}),
+        json!({"role": "tool", "tool_call_id": long, "content": "data"}),
+    ];
+    let input = convert_input(&history, true, &Default::default(), "m");
+    let sent = input[0]["call_id"].as_str().unwrap();
+    assert_ne!(sent, long);
+    assert_eq!(input[1]["call_id"], sent);
+}

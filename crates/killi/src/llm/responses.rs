@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Delta, ErrorKind, Failure, IMAGE_OMITTED, Prepared, Reply, StreamParser, ToolCall, cap_output,
-    classify_stream_error, content_text, json_arguments, system_text, truncate,
+    classify_stream_error, content_text, json_arguments, system_text, truncate, wire_id_value,
 };
 use crate::config::{Plan, ResolvedModel, Thinking};
 
@@ -127,14 +127,14 @@ fn convert_input(
                     let arguments = call["function"]["arguments"].as_str().unwrap_or_default();
                     input.push(json!({
                         "type": "function_call",
-                        "call_id": call["id"],
+                        "call_id": wire_id_value(&call["id"]),
                         "name": wire(&call["function"]["name"]),
                         "arguments": json_arguments(arguments),
                     }));
                 }
             }
             Some("tool") => {
-                input.push(json!({"type": "function_call_output", "call_id": message["tool_call_id"], "output": content_text(message)}));
+                input.push(json!({"type": "function_call_output", "call_id": wire_id_value(&message["tool_call_id"]), "output": content_text(message)}));
             }
             Some(role) => match &message["content"] {
                 Value::Array(parts) => {

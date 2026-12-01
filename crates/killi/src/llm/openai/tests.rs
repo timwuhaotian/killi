@@ -699,14 +699,21 @@ fn geminis_thought_signature_is_kept_per_call_and_sent_back_only_to_gemini() {
         serde_json::from_slice(&prepare(&model, &stored, &[], "cache-key").unwrap().body).unwrap()
     };
     let gemini = sent("https://generativelanguage.googleapis.com/v1beta/openai");
-    assert!(gemini.get("prompt_cache_key").is_none(), "Gemini refuses the field: {gemini}");
+    assert!(
+        gemini.get("prompt_cache_key").is_none(),
+        "Gemini refuses the field: {gemini}"
+    );
     assert_eq!(
         gemini["messages"][0]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
         "sig-a"
     );
     let other = sent("https://api.example.com/v1");
     assert_eq!(other["prompt_cache_key"], "cache-key");
-    assert!(other["messages"][0]["tool_calls"][0].get("extra_content").is_none());
+    assert!(
+        other["messages"][0]["tool_calls"][0]
+            .get("extra_content")
+            .is_none()
+    );
 }
 
 #[test]
@@ -732,5 +739,27 @@ fn parallel_calls_that_share_an_index_stay_apart() {
         .iter()
         .map(|call| (call.id.as_str(), call.arguments.as_str()))
         .collect();
-    assert_eq!(calls, [("c1", r#"{"path":"a"}"#), ("c2", r#"{"path":"b"}"#)]);
+    assert_eq!(
+        calls,
+        [("c1", r#"{"path":"a"}"#), ("c2", r#"{"path":"b"}"#)]
+    );
+}
+
+#[test]
+fn a_calls_id_goes_back_to_the_chat_api_exactly_as_it_came() {
+    let carried = format!("call_1__thought__{}+/=", "A".repeat(200));
+    let stored = vec![
+        json!({"role": "assistant", "tool_calls": [
+            {"id": carried, "type": "function", "function": {"name": "read", "arguments": "{}"}}]}),
+        json!({"role": "tool", "tool_call_id": carried, "content": "data"}),
+    ];
+    let model = ResolvedModel {
+        base_url: "https://gateway.example.com/v1".into(),
+        model: "m".into(),
+        ..ResolvedModel::unconfigured()
+    };
+    let body: Value =
+        serde_json::from_slice(&prepare(&model, &stored, &[], "cache-key").unwrap().body).unwrap();
+    assert_eq!(body["messages"][0]["tool_calls"][0]["id"], carried.as_str());
+    assert_eq!(body["messages"][1]["tool_call_id"], carried.as_str());
 }

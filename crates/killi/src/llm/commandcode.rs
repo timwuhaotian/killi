@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use super::{
     Delta, ErrorKind, Failure, IMAGE_OMITTED, Prepared, Reply, StreamParser, ToolCall,
     arguments_object, cap_output, classify_stream_status, content_text, system_text, truncate,
+    wire_id,
 };
 use crate::config::{ResolvedModel, Thinking};
 
@@ -56,7 +57,7 @@ pub(super) fn prepare(
                     content.push(json!({"type": "text", "text": text}));
                 }
                 for call in message["tool_calls"].as_array().into_iter().flatten() {
-                    let id = call["id"].as_str().unwrap_or_default();
+                    let id = &wire_id(call["id"].as_str().unwrap_or_default());
                     let name = call["function"]["name"].as_str().unwrap_or("unknown");
                     let wire_name = model
                         .tool_names
@@ -74,7 +75,7 @@ pub(super) fn prepare(
                 wire.push(json!({"role": "assistant", "content": content}));
             }
             Some("tool") => {
-                let id = message["tool_call_id"].as_str().unwrap_or_default();
+                let id = &wire_id(message["tool_call_id"].as_str().unwrap_or_default());
                 let text = content_text(message);
                 wire.push(json!({
                     "role": "tool",

@@ -1564,10 +1564,19 @@ fn a_short_reply_ending_on_a_next_step_announces_what_never_came() {
     }
     // A long reply still stops short when its last sentence carries a strong signal.
     for stop in [
-        format!("{} Next: start the WireGuard clients, then re-run the healthcheck.", "Checked the peers. ".repeat(12)),
-        format!("{} Let me check the logs.", "All peers are accounted for. ".repeat(8)),
+        format!(
+            "{} Next: start the WireGuard clients, then re-run the healthcheck.",
+            "Checked the peers. ".repeat(12)
+        ),
+        format!(
+            "{} Let me check the logs.",
+            "All peers are accounted for. ".repeat(8)
+        ),
         format!("{}现在实测一次。", "配置已确认，".repeat(30)),
-        format!("{} Now verifying the edge cases.", "Core paths are mapped. ".repeat(10)),
+        format!(
+            "{} Now verifying the edge cases.",
+            "Core paths are mapped. ".repeat(10)
+        ),
     ] {
         assert!(ends_with_intent(&stop), "{stop}");
     }
@@ -2083,4 +2092,32 @@ fn a_calls_provider_data_is_stored_with_it() {
     let calls = &agent.messages.last().unwrap()["tool_calls"];
     assert_eq!(calls[0]["extra_content"], signed);
     assert!(calls[1].get("extra_content").is_none());
+}
+
+#[test]
+fn a_calls_id_is_stored_as_sent_and_only_a_repeat_or_empty_one_is_renamed() {
+    let mut agent = idle_agent("call-ids", Controls::default(), Rc::new(|_| {}));
+    let carried = format!("call_1__thought__{}+/=", "A".repeat(200));
+    let mut reply = Reply::default();
+    for id in [carried.as_str(), "functions.read:0", "functions.read:0", ""] {
+        reply.tool_calls.push(ToolCall {
+            id: id.into(),
+            name: "read".into(),
+            arguments: "{}".into(),
+            extra_content: None,
+        });
+    }
+    let calls = agent.record_reply(&reply).unwrap();
+    let ids: Vec<&str> = calls.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            carried.as_str(),
+            "functions.read:0",
+            "functions.read:0__2",
+            "call_4"
+        ]
+    );
+    let stored = &agent.messages.last().unwrap()["tool_calls"];
+    assert_eq!(stored[0]["id"], carried.as_str());
 }

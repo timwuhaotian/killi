@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.30 — 2026-12-01
+
+- A model behind a gateway that carries state in its tool-call ids (Gemini's thought signature, for one) no longer fails with a 400 on the request after its first tool call. Ids are kept exactly as the provider sent them, and only Anthropic, Responses and CommandCode requests map an id their API wouldn't accept, the same way on every request.
+- The swarm mode reminder now tells the model to hand every part of a task to one `agent_swarm` call, where items past `swarm_parallel` queue their turn, instead of running the same template as sequential batches: a 32-allowed session reviewed 10 PRs as two 5-item swarms one after the other.
+
 ## 0.9.29 — 2026-12-01
 
 - A piped command whose `grep` matched nothing (`grep x f | head`) is no longer reported as failed: a stage that exits 1 counts as an answer when it runs grep, egrep, fgrep, zgrep, rg, ag, ack, diff or cmp. One glm-5.4 session showed 66 such false "tool errors". Exit 2 or more, or any other failed stage, still fails the command.

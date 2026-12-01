@@ -25,7 +25,10 @@ use error::{
     LONGEST_WAIT, backoff, body_excerpt, classify, classify_stream_error, classify_stream_status,
     excerpt, transport_failure,
 };
-use history::{arguments_object, arguments_valid, content_text, json_arguments, system_text};
+use history::{
+    arguments_object, arguments_valid, content_text, json_arguments, system_text, wire_id,
+    wire_id_value,
+};
 use tokens::cap_output;
 
 pub(crate) use commandcode::CLI_VERSION;

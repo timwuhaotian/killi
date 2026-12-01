@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use super::{
     Delta, ErrorKind, Failure, IMAGE_OMITTED, Prepared, Reply, StreamParser, ToolCall,
     arguments_object, cap_output, classify_stream_error, content_text, system_text, truncate,
+    wire_id_value,
 };
 use crate::config::{ResolvedModel, Thinking};
 
@@ -235,7 +236,7 @@ fn convert_messages(
                 let text = content_text(message);
                 let block = json!({
                     "type": "tool_result",
-                    "tool_use_id": message["tool_call_id"],
+                    "tool_use_id": wire_id_value(&message["tool_call_id"]),
                     "content": if text.is_empty() { "(empty)".to_string() } else { text },
                 });
                 push_user(&mut out, vec![block], true);
@@ -351,7 +352,7 @@ fn assistant_blocks(
         let name = call["function"]["name"].as_str().unwrap_or_default();
         blocks.push(json!({
             "type": "tool_use",
-            "id": call["id"],
+            "id": wire_id_value(&call["id"]),
             "name": tool_names.get(name).unwrap_or(&name.to_string()),
             "input": arguments_object(call["function"]["arguments"].as_str().unwrap_or_default()),
         }));

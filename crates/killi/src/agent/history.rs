@@ -118,23 +118,16 @@ impl Agent {
         )
     }
 
-    /// Tool-call IDs limited to `[A-Za-z0-9_-]` and 64 characters, unique in the session.
+    /// A tool-call ID unique in the session, kept exactly as the provider sent it: some carry
+    /// state in it that must come back intact, and an adapter whose API restricts IDs maps
+    /// them on the way out (`llm::history::wire_id`). Only an empty or repeated ID is renamed.
     pub(super) fn unique_id(&mut self, raw: &str) -> String {
-        let mut id: String = raw
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .take(64)
-            .collect();
-        if id.is_empty() {
-            id = format!("call_{}", self.ids.len() + 1);
-        }
-        let base = id.chars().take(58).collect::<String>();
+        let mut id = if raw.is_empty() {
+            format!("call_{}", self.ids.len() + 1)
+        } else {
+            raw.to_string()
+        };
+        let base = id.clone();
         let mut n = 2;
         while !self.ids.insert(id.clone()) {
             id = format!("{base}__{n}");
