@@ -442,7 +442,7 @@ fn the_model_picker_skips_models_whose_provider_has_no_key() {
 }
 
 #[test]
-fn the_status_line_keeps_the_context_figure_before_swarm_mode() {
+fn the_status_line_keeps_the_context_figure_before_swarm() {
     let mut app = test_app();
     app.controls.swarm.set(true);
     app.status = Status {
@@ -455,8 +455,22 @@ fn the_status_line_keeps_the_context_figure_before_swarm_mode() {
         completion: 2_000,
         ..Status::default()
     };
-    let line = unstyled(&app.status_line(48));
+    let line = unstyled(&app.status_line(30));
     assert!(line.contains("ctx") && !line.contains("swarm"), "{line}");
+}
+
+#[test]
+fn the_status_line_shows_the_effort_without_a_word_and_thinking_off_with_one() {
+    let mut app = test_app();
+    app.status = Status {
+        model: "qwen3.7-plus".into(),
+        thinking: "high".into(),
+        ..Status::default()
+    };
+    assert!(!unstyled(&app.status_line(80)).contains("effort"));
+    app.status.thinking = "off".into();
+    let line = unstyled(&app.status_line(80));
+    assert!(line.contains("thinking off"), "{line}");
 }
 
 #[test]
