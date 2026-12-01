@@ -185,9 +185,12 @@ impl App {
                     width.saturating_sub(14),
                 );
                 shrink_head.push(rows.len());
+                // The question is the human's own and waits on the model, so the row wears
+                // the human's mark and reads as the head of the block it becomes: the
+                // question in bold, not a tool call's summary.
                 rows.push(fit(
                     &format!(
-                        "{BOLD}{LAGOON}{frame}{RESET} {BOLD}{FIN}btw{RESET} {question}{DIM} · {}{RESET}",
+                        "{BOLD}{FIN}❯{RESET} {BOLD}{FIN}btw{RESET} {BOLD}{question}{RESET}{DIM} · {}{RESET}",
                         clock(since.elapsed())
                     ),
                     width,

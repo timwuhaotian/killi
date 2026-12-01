@@ -26,7 +26,8 @@ token: the prompt back in the editor), suggest (the next-prompt suggestion the m
 Tab filling it into the prompt, the model then continuing it), draft (a typed draft, paused, its continuation faint after it),
 suggesting and completing (the island the prompt carries while those two are on their way), shell (a local command being typed),
 snapshot-wait (a quick reply outrunning a slow undo snapshot: the row that waits for it) and
-snapshot-skipped (Esc giving it up), and cancelled (Esc on a slow `/btw` still out) and btw-queued
+snapshot-skipped (Esc giving it up), and cancelled (Esc on a slow `/btw` still out), btw-pending (that
+`/btw` question on its way to the model) and btw-queued
 (a message typed while that `/btw` ran, back in the prompt), advisor (an `advisor` call and the
 advice drawn under it, with `advisor_model` set) and advisor-picker (`/advisor`'s picker, its Off
 row last). Three scenes feed the
@@ -119,6 +120,9 @@ SCENES = {
     "snapshot-wait": dict(keys=["hi\r", "WAITFOR:Esc skips it"], settle=0.3, slow_snapshot=True),
     "snapshot-skipped": dict(keys=["hi\r", "WAITFOR:Esc skips it", "\x1b"], settle=0.5, slow_snapshot=True),
     "cancelled": dict(keys=["SLOW hi\r", "IDLE", "/btw why?\r", "WAIT:1", "\x1b"], settle=0.5),
+    # The /btw question on its way to the model: the row it waits in. The question says SLOW,
+    # so the side request takes three seconds and the row is still on the screen.
+    "btw-pending": dict(keys=["SLOW hi\r", "IDLE", "/btw SLOW why?\r", "WAIT:1"], settle=0.2),
     "btw-queued": dict(keys=["SLOW hi\r", "IDLE", "/btw why?\r", "WAIT:0.5", "keep it short\r"], until="back in the prompt", settle=0.3),
     "advisor": dict(keys=["ADVISE how should slugify treat unicode titles?\r"], until="Following the advice", advisor=True),
     "advisor-picker": dict(keys=["/advisor\r"], advisor=True),

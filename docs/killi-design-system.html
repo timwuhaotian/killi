@@ -498,7 +498,7 @@ pre.dts { background: var(--bg-sunken); padding: var(--row-half) var(--cell-2); 
 <li>Do keep prose <code>fg</code>. Inline code sits on a <code>bg-chip</code> (lagoon text where the terminal has no 24-bit color); <code>lagoon</code> is for commands and links; h1–h2 are <code>lagoon</code> bold, smaller headings bold.</li>
 <li>Do show a thought that took two seconds or more as one <code>fg-muted</code> row, <code>∴ Thought for 5s: </code> and its first sentence; the full text is behind <code>Ctrl+O</code>.</li>
 <li>Do end a turn that took a while with one <code>fg-muted</code> row: <code>1m06s · 6 requests · 18.8k in · 78% cached · 922 out</code>.</li>
-<li>Do print a <code>/btw</code> answer as one block: a bold <code>fin</code> <code>btw</code> and the question, the answer hung off the <code>│</code> gutter, and a last muted row, <code>Not kept in the conversation · 4.2k in · 92% cached</code>. While it is answered it is a running row, <code>◐ btw question · 2s</code>; if the model is mid-paragraph the block waits for the paragraph's end.</li>
+<li>Do print a <code>/btw</code> answer as one block: a bold <code>fin</code> <code>btw</code> and the question, the answer hung off the <code>│</code> gutter, and a last muted row, <code>Not kept in the conversation · 4.2k in · 92% cached</code>. While it is answered it is a running row, <code>❯ btw question · 2s</code>, marked like the user's own question and bold; if the model is mid-paragraph the block waits for the paragraph's end.</li>
 <li>Don't put cards, bubbles or labels around Killi's prose.</li>
 </ul></div>
 </section>

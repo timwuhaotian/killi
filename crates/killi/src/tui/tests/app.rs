@@ -875,6 +875,28 @@ fn esc_on_a_plan_with_a_correction_pending_dismisses_it_and_keeps_the_correction
 }
 
 #[test]
+fn a_pending_btw_reads_as_the_question_it_is() {
+    let mut app = test_app();
+    app.busy = Some(Instant::now());
+    app.width = 80;
+    app.aside = Some(("what now?".into(), Instant::now()));
+    let (rows, _, _) = app.live();
+    let row = rows
+        .iter()
+        .find(|row| unstyled(row).contains("btw"))
+        .expect("the pending question has a row");
+    assert!(
+        unstyled(row).starts_with("❯ btw what now?"),
+        "{}",
+        unstyled(row)
+    );
+    assert!(
+        row.contains("\u{1b}[1mwhat now?"),
+        "the question is bold: {row:?}"
+    );
+}
+
+#[test]
 fn the_live_area_merges_the_thought_into_the_action_row() {
     let mut app = test_app();
     app.busy = Some(Instant::now());

@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.32 — 2026-12-01
+
+- A `/btw` question on its way to the model now reads as the user's own question in the live area (`❯ btw <question> · 2s`, the question in bold) instead of looking like one more of killi's running tool calls.
+
 ## 0.9.31 — 2026-12-01
 
 - The "you have made this similar call" reminder no longer fires when the model pages through a long file or searches one folder for different things. Of 143 such reminders in past sessions, 124 were for exactly that, and models answered them by switching tools or planning reads around the warning. A read now counts only when it mostly returns lines already read in the turn, and a grep or glob only when it runs the same pattern again; the reminder comes at the third such repeat and says what was repeated.
