@@ -66,7 +66,9 @@ use ending::{
     ANNOUNCED_AGAIN, CUT_THINKING, MAX_UNFINISHED, answer, bookkeeping, ends_with_question,
     interrupted_note, thought_only, unfinished,
 };
-use near::{NEAR_BASH_WARN_AT, NEAR_REPEAT_WARN_AT, near_key};
+#[cfg(test)]
+use near::near_key;
+use near::{NEAR_BASH_WARN_AT, NEAR_REPEAT_WARN_AT, NearRepeats};
 use request::{is_media, is_overflow, provider_limit, reasoning_evidence};
 use todos::{STALE_TASKS_AFTER, open_tasks_note, stale_tasks_note, tasks_note};
 use types::{
@@ -144,10 +146,9 @@ pub struct Agent {
     ids: HashSet<String>,
     /// Identical tool calls made in the current turn, by a hash of the call.
     repeats: HashMap<u64, Repeat>,
-    /// Calls made in the current turn against one read/search target or bash command, by a
-    /// hash of the tool and its target; calls that differ only in tuning arguments or
-    /// output filters share it.
-    near_repeats: HashMap<u64, u32>,
+    /// Reads of lines already read, and searches or commands run again with only their
+    /// output retuned, in the current turn.
+    near_repeats: NearRepeats,
     /// User messages pushed while the last reply's calls still await results. They enter the
     /// history once the last result is recorded: between a call and its result they read as a
     /// missing result to providers.

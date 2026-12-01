@@ -101,6 +101,20 @@ pub async fn read(ctx: &Context, args: &Value) -> Output {
     Output::ok(out).brief(brief)
 }
 
+/// The first and last line a text `read` returned, from the brief it wrote above; None for
+/// anything else (an error, an image, an empty file).
+pub fn read_span(brief: &str) -> Option<(usize, usize)> {
+    if brief == "1 line" {
+        return Some((1, 1));
+    }
+    if let Some(total) = brief.strip_suffix(" lines") {
+        return Some((1, total.parse().ok()?));
+    }
+    let (range, _) = brief.strip_prefix("lines ")?.split_once(" of ")?;
+    let (first, last) = range.split_once('-')?;
+    Some((first.parse().ok()?, last.parse().ok()?))
+}
+
 pub fn write(ctx: &Context, args: &Value) -> Output {
     let (Some(path), Some(content)) = (
         args.get("path").and_then(Value::as_str),
@@ -381,6 +395,25 @@ mod tests {
             out.text,
             "2\tline 2\n3\tline 3\n[Showing lines 2-3 of 5. Use offset=4 to continue.]"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn read_span_reads_back_every_brief_read_writes() {
+        let dir = crate::test_temp::TempDir::new("killi-read-span");
+        fs::write(dir.join("a.txt"), "a\nb\nc\n").unwrap();
+        fs::write(dir.join("one.txt"), "a\n").unwrap();
+        let span = async |args: Value| read_span(&read(&ctx(&dir), &args).await.brief);
+        assert_eq!(span(json!({"path": "a.txt"})).await, Some((1, 3)));
+        assert_eq!(span(json!({"path": "one.txt"})).await, Some((1, 1)));
+        assert_eq!(
+            span(json!({"path": "a.txt", "offset": 2, "limit": 1})).await,
+            Some((2, 2))
+        );
+        assert_eq!(
+            span(json!({"path": "a.txt", "offset": 2})).await,
+            Some((2, 3))
+        );
+        assert_eq!(span(json!({"path": "missing.txt"})).await, None);
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -4,10 +4,75 @@
 
 use super::*;
 
-/// Read/search calls against one target in a turn at which the model is warned once, however
-/// their tuning arguments differ. A warning only: paging through a long file or narrowing a
-/// search legitimately retunes the call, so near-duplicates are never blocked or stopped.
-pub(super) const NEAR_REPEAT_WARN_AT: u32 = 5;
+/// Repeats in a turn at which the model is warned once: reads that mostly return lines it
+/// already read, or one search run again with only its context, limit or output retuned.
+/// Paging to new lines and searching for something else are never counted, so the warning
+/// only names what is already in view. A warning only: nothing is blocked or stopped.
+pub(super) const NEAR_REPEAT_WARN_AT: u32 = 3;
+
+/// What the turn has read and run, for the near-duplicate warning.
+#[derive(Default)]
+pub(super) struct NearRepeats {
+    /// Runs of one search or bash command, by `near_key`.
+    counts: HashMap<u64, u32>,
+    /// Per path: the line spans its reads returned, and how many of them were mostly lines
+    /// already read. Forgotten when a call may have changed a file.
+    reads: HashMap<String, (Vec<(usize, usize)>, u32)>,
+}
+
+impl NearRepeats {
+    pub(super) fn clear(&mut self) {
+        self.counts.clear();
+        self.reads.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.counts.is_empty() && self.reads.is_empty()
+    }
+
+    /// After a call that may have changed files: a read of the same lines is a new look.
+    pub(super) fn forget_reads(&mut self) {
+        self.reads.clear();
+    }
+
+    /// Counts a call that ran; true when it is the one that reaches its warning threshold.
+    pub(super) fn note(&mut self, call: &ToolCall, output: &tools::Output) -> bool {
+        if call.name == "read" {
+            let Some(path) = parse_args(call)
+                .ok()
+                .and_then(|args| args["path"].as_str().map(str::to_string))
+            else {
+                return false;
+            };
+            let Some((first, last)) = tools::files::read_span(&output.brief) else {
+                return false;
+            };
+            let (spans, count) = self.reads.entry(path).or_default();
+            let seen: usize = spans
+                .iter()
+                .map(|&(a, b)| (b.min(last) + 1).saturating_sub(a.max(first)))
+                .sum();
+            spans.push((first, last));
+            if seen * 2 < last + 1 - first {
+                return false;
+            }
+            *count += 1;
+            return *count == NEAR_REPEAT_WARN_AT;
+        }
+        let Some(key) = near_key(call) else {
+            return false;
+        };
+        let threshold = if call.name == "bash" {
+            NEAR_BASH_WARN_AT
+        } else {
+            NEAR_REPEAT_WARN_AT
+        };
+        let count = self.counts.entry(key).or_insert(0);
+        *count += 1;
+        *count == threshold
+    }
+}
 /// Bash runs of one command in a turn at which the model is warned once, however their
 /// output filters differ. Lower than for reads: a rerun pays the command's whole cost
 /// again, and a long output it already produced is saved to a file the model can read.
@@ -20,23 +85,23 @@ const OUTPUT_FILTERS: [&str; 12] = [
     "tail", "head", "grep", "rg", "awk", "sed", "wc", "sort", "uniq", "cat", "less", "more",
 ];
 
-/// Identifies a call by its tool and target alone, so a call that only retunes its output
-/// shares the key. `read`, `grep` and `glob` count by path, with offset, pattern and limit
-/// dropped by construction; a grep/glob without a path searches the working directory, so
-/// it counts against `.`. `bash` counts by its command with output-filter pipes and
-/// redirects stripped.
+/// Identifies a search or command by what it looks for, so a call that only retunes its
+/// output shares the key. `grep` counts by path, pattern and file filter, `glob` by path and
+/// pattern, with context, limit and output mode dropped by construction; one without a path
+/// searches the working directory, so it counts against `.`. `bash` counts by its command
+/// with output-filter pipes and redirects stripped. `read` counts by lines, in
+/// `NearRepeats::note`.
 pub(super) fn near_key(call: &ToolCall) -> Option<u64> {
     let args = parse_args(call).ok()?;
     let target: Cow<str> = match call.name.as_str() {
-        "read" => args["path"]
-            .as_str()
-            .filter(|path| !path.is_empty())?
-            .into(),
-        "grep" | "glob" => args["path"]
-            .as_str()
-            .filter(|path| !path.is_empty())
-            .unwrap_or(".")
-            .into(),
+        "grep" | "glob" => {
+            let path = args["path"]
+                .as_str()
+                .filter(|path| !path.is_empty())
+                .unwrap_or(".");
+            let text = |key: &str| args[key].as_str().unwrap_or_default().to_string();
+            format!("{path}\0{}\0{}", text("pattern"), text("glob")).into()
+        }
         "bash" => base_command(args["command"].as_str()?)?.into(),
         _ => return None,
     };

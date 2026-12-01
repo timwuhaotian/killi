@@ -210,7 +210,7 @@ impl Agent {
             ids: HashSet::new(),
             repeats: HashMap::new(),
             awake: Default::default(),
-            near_repeats: HashMap::new(),
+            near_repeats: NearRepeats::default(),
             deferred_messages: Vec::new(),
             accounted_messages: 0,
             compact_floor: 0,

@@ -508,7 +508,17 @@ impl Agent {
                 let kind = key & REPEAT_KIND_MASK;
                 kind != REPEAT_READ && (call.name == "bash" || kind != REPEAT_BASH)
             });
+            self.near_repeats.forget_reads();
         }
+        // Near-duplicates: lines read again, or a search or command run again with only its
+        // output retuned. A successful write or edit may have changed what the target holds,
+        // so it clears the count and reading after it is verification, not churn.
+        let near_warning = if matches!(call.name.as_str(), "write" | "edit") && !output.is_error {
+            self.near_repeats.clear();
+            false
+        } else {
+            self.near_repeats.note(call, &output)
+        };
         let key = repeat_key(call, result);
         // A blocked repeat keeps the tail of the earlier result, so a further repeat still
         // points at the hint that should have changed the call.
@@ -546,35 +556,19 @@ impl Agent {
                 call.name
             )}))?;
         }
-        // Near-duplicates: the same target or command, tuning arguments and output filters
-        // aside. A successful write or edit may have changed what the target holds, so it
-        // clears the count and reading after it is verification, not churn.
-        if matches!(call.name.as_str(), "write" | "edit") && !output.is_error {
-            self.near_repeats.clear();
-        } else if let Some(key) = near_key(call) {
-            let threshold = if call.name == "bash" {
-                NEAR_BASH_WARN_AT
-            } else {
-                NEAR_REPEAT_WARN_AT
+        if near_warning {
+            let note = match call.name.as_str() {
+                "bash" => format!(
+                    "<system-reminder>You have run this same bash command {NEAR_BASH_WARN_AT} times in this turn, differing only in output filters (tail/grep/head) or redirects. When an earlier run's output was too long to show, its full output was saved to a file named in the result; read that file instead of running the command again.</system-reminder>"
+                ),
+                "read" => format!(
+                    "<system-reminder>You have read lines of this file that you had already read in this turn {NEAR_REPEAT_WARN_AT} times, with nothing changed in between. The earlier results are still above; work from them instead of reading the same lines again. Reading other lines is fine.</system-reminder>"
+                ),
+                name => format!(
+                    "<system-reminder>You have run this same {name} search {NEAR_REPEAT_WARN_AT} times in this turn, differing only in context, limit or output options. The earlier results are still above; work from them instead of running it again. Searching for something else is fine.</system-reminder>"
+                ),
             };
-            let warned = {
-                let count = self.near_repeats.entry(key).or_insert(0);
-                *count += 1;
-                *count == threshold
-            };
-            if warned {
-                let note = if call.name == "bash" {
-                    format!(
-                        "<system-reminder>You have run this same bash command {threshold} times in this turn, differing only in output filters (tail/grep/head) or redirects. When an earlier run's output was too long to show, its full output was saved to a file named in the result; read that file instead of running the command again.</system-reminder>"
-                    )
-                } else {
-                    format!(
-                        "<system-reminder>You have made this similar {} call {threshold} times against the same target in this turn, differing only in offset, pattern, limit or other tuning arguments. Similar calls slip past the exact repeat breaker; if you have what you need, change the call or reply in text instead of reading or searching the same target again.</system-reminder>",
-                        call.name
-                    )
-                };
-                self.push(json!({"role": "user", "content": note}))?;
-            }
+            self.push(json!({"role": "user", "content": note}))?;
         }
         // A call the breaker refused to run again is close to a loop: one "Not run again"
         // result is the chance to change the call or reply, and sending it again after that

@@ -3,7 +3,7 @@
 
 mod bash;
 mod edit;
-mod files;
+pub(crate) mod files;
 mod search;
 mod web;
 

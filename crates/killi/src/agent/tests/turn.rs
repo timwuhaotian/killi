@@ -62,7 +62,7 @@ async fn a_reminder_raised_mid_batch_follows_the_last_result() {
         extra_content: None,
         id: id.into(),
         name: "grep".into(),
-        arguments: json!({"pattern": format!("p{n}"), "path": "."}).to_string(),
+        arguments: json!({"pattern": "p", "path": ".", "limit": n + 1}).to_string(),
     };
     for n in 0..NEAR_REPEAT_WARN_AT - 1 {
         agent
@@ -106,7 +106,7 @@ async fn a_reminder_raised_mid_batch_follows_the_last_result() {
         batch[3]["content"]
             .as_str()
             .unwrap()
-            .contains("similar grep call"),
+            .contains("same grep search"),
         "{}",
         batch[3]
     );
@@ -1474,7 +1474,9 @@ async fn a_reply_announcing_a_next_step_is_asked_to_go_on_once() {
         .messages
         .iter()
         .filter(|m| {
-            m["content"] == ANNOUNCED || m["content"] == UNFINISHED || m["content"] == ANNOUNCED_AGAIN
+            m["content"] == ANNOUNCED
+                || m["content"] == UNFINISHED
+                || m["content"] == ANNOUNCED_AGAIN
         })
         .count();
     assert_eq!(reminded, 2);

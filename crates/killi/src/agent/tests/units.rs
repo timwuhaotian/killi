@@ -893,7 +893,7 @@ fn identical_calls_share_a_key_and_others_do_not() {
 }
 
 #[test]
-fn near_keys_share_a_target_not_tuning() {
+fn near_keys_share_a_search_not_its_tuning() {
     let named = |name: &str, arguments: &str| ToolCall {
         extra_content: None,
         id: "c".into(),
@@ -901,51 +901,116 @@ fn near_keys_share_a_target_not_tuning() {
         arguments: arguments.into(),
     };
     assert_eq!(
-        near_key(&call(r#"{"path":"a","offset":1}"#)),
-        near_key(&call(r#"{"path":"a","offset":100,"limit":5}"#))
+        near_key(&named("grep", r#"{"pattern":"x"}"#)),
+        near_key(&named(
+            "grep",
+            r#"{"pattern":"x","path":".","context":3,"limit":5}"#
+        )),
+        "context and limit retune one search"
     );
     assert_ne!(
-        near_key(&call(r#"{"path":"a"}"#)),
-        near_key(&call(r#"{"path":"b"}"#))
-    );
-    assert_eq!(
         near_key(&named("grep", r#"{"pattern":"x"}"#)),
-        near_key(&named("grep", r#"{"pattern":"y","path":"."}"#)),
-        "different patterns against the default target share a key"
+        near_key(&named("grep", r#"{"pattern":"y"}"#)),
+        "another pattern is another search"
+    );
+    assert_ne!(
+        near_key(&named("grep", r#"{"pattern":"x","glob":"*.rs"}"#)),
+        near_key(&named("grep", r#"{"pattern":"x","glob":"*.ts"}"#))
     );
     assert_ne!(
         near_key(&named("grep", r#"{"pattern":"x","path":"src"}"#)),
         near_key(&named("grep", r#"{"pattern":"x"}"#))
     );
+    assert_ne!(
+        near_key(&named("glob", r#"{"pattern":"*.rs"}"#)),
+        near_key(&named("glob", r#"{"pattern":"*.ts"}"#))
+    );
     assert!(near_key(&named("bash", r#"{"command":"ls"}"#)).is_some());
-    assert_eq!(near_key(&call(r#"{"offset":1}"#)), None);
+    assert_eq!(
+        near_key(&call(r#"{"path":"a"}"#)),
+        None,
+        "reads count by lines"
+    );
 }
 
-#[test]
-fn near_duplicate_reads_warn_once_and_never_block() {
-    let mut agent = idle_agent("near-warn", Controls::default(), Rc::new(|_| {}));
-    for n in 0..=NEAR_REPEAT_WARN_AT {
-        let read = call(&format!(r#"{{"path":"a","offset":{n}}}"#));
-        agent
-            .finish_call(
-                &format!("c{n}"),
-                &read,
-                tools::Output::ok(format!("result {n}")),
-                Duration::ZERO,
-                None,
-            )
-            .unwrap();
-    }
-    let warnings = agent
+/// Records a `read` of `path` that returned lines `first..=last`, as the tool's brief says.
+fn finish_read(agent: &mut Agent, id: &str, path: &str, first: usize, last: usize) {
+    let read = call(&json!({"path": path, "offset": first, "limit": last + 1 - first}).to_string());
+    agent
+        .finish_call(
+            id,
+            &read,
+            tools::Output::ok(format!("{id} {first}-{last}"))
+                .brief(format!("lines {first}-{last} of 9000")),
+            Duration::ZERO,
+            None,
+        )
+        .unwrap();
+}
+
+fn near_warnings(agent: &Agent, text: &str) -> usize {
+    agent
         .messages
         .iter()
         .filter(|message| {
             message["content"]
                 .as_str()
-                .is_some_and(|text| text.contains("similar read call"))
+                .is_some_and(|c| c.contains(text))
         })
-        .count();
-    assert_eq!(warnings, 1, "warned once, at the threshold");
+        .count()
+}
+
+#[test]
+fn paging_through_a_file_is_never_a_near_duplicate() {
+    let mut agent = idle_agent("near-paging", Controls::default(), Rc::new(|_| {}));
+    for n in 0..10 {
+        finish_read(
+            &mut agent,
+            &format!("c{n}"),
+            "a",
+            n * 900 + 1,
+            n * 900 + 900,
+        );
+    }
+    for n in 0..10 {
+        let grep = ToolCall {
+            extra_content: None,
+            id: format!("g{n}"),
+            name: "grep".into(),
+            arguments: json!({"pattern": format!("p{n}"), "path": "src"}).to_string(),
+        };
+        agent
+            .finish_call(
+                &format!("g{n}"),
+                &grep,
+                tools::Output::ok("x"),
+                Duration::ZERO,
+                None,
+            )
+            .unwrap();
+    }
+    assert_eq!(near_warnings(&agent, "<system-reminder>You have"), 0);
+}
+
+#[test]
+fn rereading_the_same_lines_warns_once_and_never_blocks() {
+    let mut agent = idle_agent("near-warn", Controls::default(), Rc::new(|_| {}));
+    finish_read(&mut agent, "c0", "a", 1, 400);
+    for n in 1..=NEAR_REPEAT_WARN_AT + 1 {
+        // Mostly inside lines 1-400, never the exact same call.
+        finish_read(
+            &mut agent,
+            &format!("c{n}"),
+            "a",
+            n as usize * 10,
+            300 + n as usize,
+        );
+    }
+    assert_eq!(
+        near_warnings(&agent, "already read in this turn"),
+        1,
+        "warned once, at the threshold"
+    );
     assert!(
         agent
             .repeat_block(&call(r#"{"path":"a","offset":99}"#))
@@ -955,26 +1020,39 @@ fn near_duplicate_reads_warn_once_and_never_block() {
 }
 
 #[test]
-fn a_successful_edit_clears_the_near_count() {
+fn a_command_or_an_edit_makes_the_same_lines_new() {
     let mut agent = idle_agent("near-clear", Controls::default(), Rc::new(|_| {}));
-    let read = |n: u32| call(&format!(r#"{{"path":"a","offset":{n}}}"#));
-    for n in 0..NEAR_REPEAT_WARN_AT - 1 {
+    let bash = ToolCall {
+        extra_content: None,
+        id: "b".into(),
+        name: "bash".into(),
+        arguments: r#"{"command":"cargo fmt"}"#.into(),
+    };
+    for n in 0..=NEAR_REPEAT_WARN_AT {
+        finish_read(&mut agent, &format!("c{n}"), "a", 1, 100);
         agent
             .finish_call(
-                &format!("c{n}"),
-                &read(n),
-                tools::Output::ok(format!("result {n}")),
+                &format!("b{n}"),
+                &bash,
+                tools::Output::ok(format!("{n}")),
                 Duration::ZERO,
                 None,
             )
             .unwrap();
     }
+    assert_eq!(
+        near_warnings(&agent, "already read"),
+        0,
+        "a command may have changed the file"
+    );
     let edit = ToolCall {
         extra_content: None,
         id: "e".into(),
         name: "edit".into(),
         arguments: r#"{"path":"a","edits":[]}"#.into(),
     };
+    finish_read(&mut agent, "d0", "a", 1, 100);
+    finish_read(&mut agent, "d1", "a", 1, 100);
     agent
         .finish_call(
             "e",
@@ -984,46 +1062,20 @@ fn a_successful_edit_clears_the_near_count() {
             None,
         )
         .unwrap();
-    for n in 0..NEAR_REPEAT_WARN_AT - 1 {
-        agent
-            .finish_call(
-                &format!("d{n}"),
-                &read(n),
-                tools::Output::ok(format!("after {n}")),
-                Duration::ZERO,
-                None,
-            )
-            .unwrap();
+    for n in 2..=NEAR_REPEAT_WARN_AT + 1 {
+        finish_read(&mut agent, &format!("d{n}"), "a", 1, 100);
     }
-    let warnings = agent
-        .messages
-        .iter()
-        .filter(|message| {
-            message["content"]
-                .as_str()
-                .is_some_and(|text| text.contains("similar read call"))
-        })
-        .count();
-    assert_eq!(warnings, 0, "re-reading after an edit is verification");
-    agent
-        .finish_call(
-            "d9",
-            &read(9),
-            tools::Output::ok("after 9"),
-            Duration::ZERO,
-            None,
-        )
-        .unwrap();
-    let warnings = agent
-        .messages
-        .iter()
-        .filter(|message| {
-            message["content"]
-                .as_str()
-                .is_some_and(|text| text.contains("similar read call"))
-        })
-        .count();
-    assert_eq!(warnings, 1, "the fifth read after the edit warns");
+    assert_eq!(
+        near_warnings(&agent, "already read"),
+        0,
+        "re-reading after an edit is verification"
+    );
+    finish_read(&mut agent, "d9", "a", 1, 100);
+    assert_eq!(
+        near_warnings(&agent, "already read"),
+        1,
+        "the third re-read after the edit warns"
+    );
 }
 
 #[test]
