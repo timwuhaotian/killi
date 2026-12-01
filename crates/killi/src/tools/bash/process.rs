@@ -130,13 +130,18 @@ impl Exit {
 
 /// Where the EXIT trap of a piped command leaves `PIPESTATUS`; no two commands share one.
 /// The file is created here, so no one else can hold that name and have the shell write to
-/// it: the name is only used when this process could take it.
+/// it: the name is only used when this process could take it. A counter keeps two commands
+/// started within one clock tick (macOS counts microseconds) from asking for the same name.
 fn status_file() -> Option<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let path =
-        std::env::temp_dir().join(format!("killi-pipestatus-{}-{nanos}", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "killi-pipestatus-{}-{nanos}-{n}",
+        std::process::id()
+    ));
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -156,8 +161,10 @@ fn quoted(path: &Path) -> String {
 
 /// How a shell that ended with `code` exited, given the `PIPESTATUS` its EXIT trap wrote to
 /// `path`, which is removed. `pipefail` would do this job, but it also fails `| head` on the
-/// SIGPIPE its first stage dies of, so a stage killed that way doesn't count here.
-fn shell_exit(code: Option<i32>, path: Option<&Path>) -> Exit {
+/// SIGPIPE its first stage dies of, so a stage killed that way doesn't count here. Nor does
+/// a `grep` that matched nothing or a `diff` that found a difference (exit 1), when `command`'s
+/// last pipeline has as many stages as `PIPESTATUS` and so says which program each one ran.
+fn shell_exit(code: Option<i32>, path: Option<&Path>, command: &str) -> Exit {
     let failed_stage = path.and_then(|path| {
         let statuses = std::fs::read_to_string(path).ok();
         let _ = std::fs::remove_file(path);
@@ -170,10 +177,19 @@ fn shell_exit(code: Option<i32>, path: Option<&Path>) -> Exit {
             if *last != 0 {
                 return None;
             }
+            let programs = super::pipeline::last_pipeline(command);
+            let programs = (programs.len() == codes.len()).then_some(programs);
             earlier
                 .iter()
-                .copied()
-                .find(|&code| code != 0 && code != SIGPIPE)
+                .enumerate()
+                .find(|&(stage, &code)| {
+                    code != 0
+                        && code != SIGPIPE
+                        && !programs
+                            .as_ref()
+                            .is_some_and(|p| super::pipeline::answered(&p[stage], code))
+                })
+                .map(|(_, &code)| code)
         })
     });
     match (code, failed_stage) {
@@ -298,6 +314,7 @@ impl Process {
         let output = Arc::new(Mutex::new(Captured::default()));
         let (tx, exit) = watch::channel(None);
         let sink = output.clone();
+        let command = command.to_string();
         // One task reads and waits, so the exit is known when the shell ends even if a job it
         // started keeps the pipe open (`server &`), and that job's output is still captured.
         tokio::spawn(async move {
@@ -324,6 +341,7 @@ impl Process {
                         let _ = tx.send(Some(shell_exit(
                             status.ok().and_then(|s| s.code()),
                             status_file.as_deref(),
+                            &command,
                         )));
                     }
                 }

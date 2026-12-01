@@ -5,6 +5,7 @@
 //! A call that waits stops waiting when the user sends a message, so a long wait never keeps
 //! the model from reading it.
 
+mod pipeline;
 mod process;
 mod running;
 mod tasks;

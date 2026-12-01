@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.9.29 — 2026-12-01
+
+- A piped command whose `grep` matched nothing (`grep x f | head`) is no longer reported as failed: a stage that exits 1 counts as an answer when it runs grep, egrep, fgrep, zgrep, rg, ag, ack, diff or cmp. One glm-5.4 session showed 66 such false "tool errors". Exit 2 or more, or any other failed stage, still fails the command.
+- Two piped commands started in the same microsecond no longer share a status file, which let the second one's failed stage pass as success.
+
 ## 0.9.28 — 2026-11-30
 
 - A new icon: the one-stroke K and its coral dot in grains, lit from above in iced-coffee's blues with a few embers drifting off, on a night plate — the same construction as Tap's and Kil's icons.

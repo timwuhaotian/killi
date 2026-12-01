@@ -171,6 +171,24 @@ async fn a_failed_stage_of_the_last_pipeline_fails_the_command() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_grep_that_matched_nothing_does_not_fail_its_pipeline() {
+    for (command, fails) in [
+        ("printf 'a\\n' | grep zzz | head -3", false),
+        ("echo x; grep -n zzz /dev/null | head", false),
+        (
+            "printf 'a\\n' > l; printf 'b\\n' > r; diff l r | head -1; rm l r",
+            false,
+        ),
+        ("grep -n x /no/such/file | head", true),
+        ("(echo out; exit 1) | grep out | head", true),
+        ("printf 'a\\n' | grep zzz | head; true", false),
+    ] {
+        let out = bash(&ctx(), &json!({"command": command}), &never).await;
+        assert_eq!(out.is_error, fails, "{command}: {}", out.text);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_failed_pipeline_stage_fails_a_background_task() {
     let ctx = ctx();
     bash(
