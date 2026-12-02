@@ -8,6 +8,9 @@ pub struct Listed {
     pub path: PathBuf,
     pub modified: SystemTime,
     pub first_prompt: String,
+    /// The newest typed prompt: where the conversation was left, the line that tells apart
+    /// sessions of one folder that began alike.
+    pub last_prompt: String,
     pub prompts: usize,
 }
 
@@ -23,11 +26,12 @@ pub fn list(cwd: &Path) -> Vec<Listed> {
         .filter(|path| path.extension().is_some_and(|e| e == "jsonl"))
         .filter_map(|path| {
             let modified = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-            let (first_prompt, prompts) = scan_prompts(&path)?;
+            let (first_prompt, last_prompt, prompts) = scan_prompts(&path)?;
             Some(Listed {
                 path,
                 modified,
                 first_prompt,
+                last_prompt,
                 prompts,
             })
         })
@@ -45,9 +49,10 @@ fn contains(line: &[u8], needle: &[u8]) -> bool {
 /// message or a compaction are parsed as entries, and the rest are skipped as bytes —
 /// tool results and usage lines are never touched. A compaction's summary replaces the
 /// prompts before it, the way `load` replays them, and a log whose first replayed
-/// message isn't the system prompt stays out, the way `load` refuses it. `None` when
-/// the log holds no typed prompt, or can't be read.
-pub(super) fn scan_prompts(path: &Path) -> Option<(String, usize)> {
+/// message isn't the system prompt stays out, the way `load` refuses it. Returns the first
+/// line of the first and of the newest prompt, and the prompt count; `None` when the log
+/// holds no typed prompt, or can't be read.
+pub(super) fn scan_prompts(path: &Path) -> Option<(String, String, usize)> {
     let file = File::open(path).ok()?;
     let mut prompts: Vec<String> = Vec::new();
     let mut anchored: Option<bool> = None;
@@ -102,9 +107,10 @@ pub(super) fn scan_prompts(path: &Path) -> Option<(String, usize)> {
     if anchored != Some(true) {
         return None;
     }
-    let first = prompts.first()?;
+    let first_line = |prompt: &String| prompt.lines().next().unwrap_or_default().to_string();
     Some((
-        first.lines().next().unwrap_or_default().to_string(),
+        first_line(prompts.first()?),
+        first_line(prompts.last()?),
         prompts.len(),
     ))
 }

@@ -38,6 +38,25 @@ pub(super) struct Picker {
     pub(super) ticked: std::collections::BTreeSet<usize>,
 }
 
+/// A session's row in the resume list: how it began and, once it has moved on, where it
+/// was left, so sessions of one folder that began alike (five tabs, one task shape) still
+/// read differently.
+pub(super) fn session_prompts(first: &str, last: &str) -> String {
+    let (first, last) = (one_line(first), one_line(last));
+    if first == last {
+        return crate::llm::truncate(&first, 70).to_string();
+    }
+    format!(
+        "{} → {}",
+        crate::llm::truncate(&first, 32),
+        crate::llm::truncate(&last, 36)
+    )
+}
+
+fn one_line(prompt: &str) -> String {
+    prompt.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// What `/swarm ` offers: its two modes and a few subagent counts, each chosen into the prompt.
 fn swarm_choices() -> Vec<Item> {
     [
@@ -521,11 +540,7 @@ impl App {
             .take(20)
             .map(|s| {
                 let age = s.modified.elapsed().map(ago).unwrap_or_default();
-                let prompt = s
-                    .first_prompt
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let prompt = session_prompts(&s.first_prompt, &s.last_prompt);
                 let counts = format!(
                     "{} prompt{}",
                     s.prompts,
@@ -537,13 +552,13 @@ impl App {
                         None => "running".to_string(),
                     };
                     (
-                        format!("{age:>8}  {}", crate::llm::truncate(&prompt, 70)),
+                        format!("{age:>8}  {prompt}"),
                         format!("{state} · {counts}"),
                         PickerChoice::Session(s.path),
                     )
                 } else {
                     (
-                        format!("{age:>8}  {}", crate::llm::truncate(&prompt, 70)),
+                        format!("{age:>8}  {prompt}"),
                         counts,
                         PickerChoice::Session(s.path),
                     )

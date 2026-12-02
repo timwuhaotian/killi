@@ -246,7 +246,10 @@ fn scan_prompts_matches_a_full_load_without_parsing_tool_results() {
     let loaded = load(&path).unwrap();
     let prompts = user_prompts(&loaded.messages);
     assert_eq!(prompts, ["before", "after\nmore"]);
-    assert_eq!(scan_prompts(&path), Some(("before".to_string(), 2)));
+    assert_eq!(
+        scan_prompts(&path),
+        Some(("before".to_string(), "after".to_string(), 2))
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
