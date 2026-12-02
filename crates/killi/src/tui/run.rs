@@ -370,8 +370,10 @@ pub(super) async fn handle_command(
                     app.reset_conversation(snapshots, cwd);
                     let saved = !agent.user_prompts().is_empty();
                     let stopped = agent.stop_tasks();
+                    agent.session.mark_exit();
                     agent.discard_if_unused();
                     *agent = fresh;
+                    agent.session.mark_open();
                     app.show_model(agent, session.config());
                     app.wipe_screen();
                     app.banner(agent, session, snapshots, false);

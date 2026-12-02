@@ -46,15 +46,25 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     // The log parses once: the items below replay from the same load the resume moves.
     let mut start_replayed = Vec::new();
     let mut start_recap = None;
-    let mut agent = match &start.resume {
-        Some(log) => {
-            let (locked, report) = crate::session::Session::resume(log)?;
+    let resumed = match &start.resume {
+        Some(log) => match crate::session::Session::resume(log) {
+            Ok(opened) => Some(opened),
+            // Another killi in this folder took the cut-off session first.
+            Err(_) if start.cut_off => None,
+            Err(e) => return Err(e),
+        },
+        None => None,
+    };
+    let resuming = resumed.is_some();
+    let mut agent = match resumed {
+        Some((locked, report)) => {
             start_replayed = crate::session::replay(&report.loaded, &cwd, REPLAY_PROMPTS);
             start_recap = report.loaded.recap.clone();
             session.resume_loaded(locked, report, controls.clone(), sink.clone())?
         }
         None => session.start(controls.clone(), sink.clone())?,
     };
+    agent.session.mark_open();
     let mut snapshots = Snapshots::new(&cwd);
     let mut app = App::new(&agent, controls.clone(), &cwd, session.skills().clone());
     app.live = live;
@@ -82,11 +92,11 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     if !fullscreen {
         app.locate();
     }
-    app.banner(&agent, &session, &snapshots, start.resume.is_some());
+    app.banner(&agent, &session, &snapshots, resuming);
     if app.needs_provider {
         app.onboarding();
     }
-    if start.resume.is_some() {
+    if resuming {
         app.replay_items(start_replayed);
         if let Some(saved) = start_recap.filter(|t| !t.trim().is_empty()) {
             app.show_saved_recap(&saved);
@@ -94,6 +104,9 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
         app.resume_background(&mut agent);
         // What the resume itself noted, such as a different folder or skipped log lines.
         show_events(&mut app, &mut rx);
+        if start.cut_off {
+            app.notice("Continued the session that ended without /exit; /new starts a fresh one.");
+        }
     }
     if start.pick_session {
         app.open_session_picker(&cwd);
@@ -289,8 +302,10 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                             app.pause_background();
                             app.reset_conversation(&mut snapshots, &cwd);
                             let stopped = agent.stop_tasks();
+                            agent.session.mark_exit();
                             agent.discard_if_unused();
                             agent = resumed;
+                            agent.session.mark_open();
                             app.resume_background(&mut agent);
                             app.show_model(&agent, session.config());
                             app.status.context = agent.stats.context;
@@ -541,6 +556,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     }
     app.finish_screen()?;
     let stopped = agent.stop_tasks();
+    agent.session.mark_exit();
     agent.session_end("exit").await;
     drop(terminal);
     // A terminal closed under killi takes stdout with it: these lines are a courtesy, so a

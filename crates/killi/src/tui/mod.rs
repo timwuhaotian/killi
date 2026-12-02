@@ -164,6 +164,9 @@ pub struct Start {
     pub model: Option<String>,
     /// A session log to continue.
     pub resume: Option<PathBuf>,
+    /// `resume` is the session a closed terminal, a restart or a crash cut off, found by a bare
+    /// `killi` rather than asked for: if another killi takes it first, a new session starts.
+    pub cut_off: bool,
     /// Open the session picker first.
     pub pick_session: bool,
     /// A prompt to send as the first turn, from `killi "<prompt>"`.

@@ -347,6 +347,10 @@ Agent managers that launch killi (for example Orca, which detects a `killi` bina
 PATH and runs it in a terminal): a positional prompt starts the interactive session with that
 prompt already sent. The terminal title shows the folder, model and working/idle state.
 
+A bare `killi` continues the session in its folder that was cut off rather than quit — its
+terminal closed, the agent manager or the computer restarted, or killi crashed — so a restored
+tab picks up where it was. `/new` starts a fresh one.
+
 | Key | |
 |---|---|
 | / | the command menu: ↑↓ choose, Tab completes, Enter runs, Esc closes |

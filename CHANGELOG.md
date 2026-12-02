@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.11.0 — 2026-12-02
+
+- A bare `killi` continues the session in this folder that ended without being quit: a closed terminal or tab, an agent manager such as Orca restarting, a kill, a crash or the computer restarting. killi notes in the log when it takes a session up and when the user leaves it (`/exit`, Ctrl+D, `/new`, `/resume`), so only a session cut off that way is continued, and only when no session the user quit since is newer. `/new` starts a fresh one; `killi "<prompt>"`, `-c` and `-r` are unchanged.
+
 ## 0.10.0 — 2026-12-02
 
 - A request a provider rejects for its shape (roles that must alternate, a tool result that doesn't follow its call, an empty text block, a duplicate or orphan tool-call id) is now sent once more in a stricter shape before the turn ends. Only the copy is reshaped — the stored history and the prompt-cache prefix stay as they were — and a request the provider still refuses ends the turn with the same message it always did.

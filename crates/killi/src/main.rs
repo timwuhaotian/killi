@@ -166,11 +166,18 @@ async fn dispatch(args: Vec<String>) -> Result<ExitCode> {
                 }
                 None => {
                     let pick_session = matches!(options.resume, Some(None));
+                    // A bare `killi` takes up the session its terminal or computer cut off,
+                    // the way a restored tab expects to find it.
+                    let bare = resume.is_none()
+                        && !pick_session
+                        && options.initial_prompt.is_none();
+                    let cut_off = bare.then(|| session::cut_off_latest(&cwd)).flatten();
                     tui::run(
                         config,
                         tui::Start {
                             model: options.model,
-                            resume,
+                            resume: resume.or_else(|| cut_off.clone()),
+                            cut_off: cut_off.is_some(),
                             pick_session,
                             initial_prompt: options.initial_prompt,
                         },
