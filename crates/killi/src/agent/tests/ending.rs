@@ -41,7 +41,12 @@ fn reminders(agent: &Agent, text: &str) -> usize {
 async fn a_reply_cut_off_while_still_thinking_is_not_kept() {
     let mut agent = agent_answering(
         "cut-thought",
-        vec![cut_thought("round and round"), sse("Done.", "stop")],
+        // The short zero-tool "Done." is sent back once (`UNSTARTED`) and confirmed.
+        vec![
+            cut_thought("round and round"),
+            sse("Done.", "stop"),
+            sse("Done.", "stop"),
+        ],
     )
     .await;
     let (text, stop) = agent.run("fix it", &[]).await.unwrap();
@@ -54,7 +59,7 @@ async fn a_reply_cut_off_while_still_thinking_is_not_kept() {
         .iter()
         .filter(|m| m["role"] == "assistant")
         .count();
-    assert_eq!(assistants, 1, "only the reply that said something");
+    assert_eq!(assistants, 2, "only the replies that said something");
     let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
     assert!(
         log.contains("hit the output token limit while still thinking (15 characters"),
@@ -105,6 +110,8 @@ async fn work_after_the_reminder_makes_the_last_reply_the_answer() {
             sse("Draft: one finding so far.", "stop"),
             tool_call("glob", json!({"pattern": "*.none"})),
             sse("Final: two findings.", "stop"),
+            // The still-open list sends the final reply back once; it stands.
+            sse("Final: two findings.", "stop"),
         ],
     )
     .await;
@@ -132,6 +139,8 @@ fn an_answer_that_repeats_the_held_reply_is_not_doubled() {
 async fn a_session_the_user_watches_keeps_its_last_reply_as_the_answer() {
     let url = stub_replies(vec![
         sse("REPORT: two findings.", "stop"),
+        sse("The list waits on your call.", "stop"),
+        // The still-open list sends that reply back once; it stands.
         sse("The list waits on your call.", "stop"),
     ])
     .await;

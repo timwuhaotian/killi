@@ -206,11 +206,13 @@ fn finished(child: Child) -> (ExitStatus, String, String) {
 fn a_backup_after_a_cut_reply_prints_only_the_backup_reply() {
     let scratch = Scratch::new("discard-backup");
     let primary = provider(cut("The primary began to"));
-    let backup = provider(answer("The backup's whole answer."));
+    // Long, so the turn isn't sent back for ending before a tool ran.
+    let whole = format!("The backup's whole answer. {}", "All of it. ".repeat(20));
+    let backup = provider(answer(&whole));
     let child = one_shot(&scratch.0, &primary, Some(&backup));
     let (status, stdout, stderr) = finished(child);
     assert!(status.success(), "{status:?}: {stderr}");
-    assert_eq!(stdout, "The backup's whole answer.\n", "{stderr}");
+    assert_eq!(stdout, format!("{whole}\n"), "{stderr}");
     assert!(
         stderr.contains("the partial reply was discarded"),
         "{stderr}"
