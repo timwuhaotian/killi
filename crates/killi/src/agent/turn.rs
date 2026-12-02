@@ -142,8 +142,9 @@ impl Agent {
         // Calls a message typed meanwhile skipped, not yet re-checked at a would-be end
         // of the turn: the work they were for may still be standing.
         let mut skipped_unchecked = false;
-        // A skill's turn that ends before any tool call is asked to go on (`unfinished`).
-        let skill = crate::skills::typed(user).is_some();
+        // A turn that ends before any tool call is asked to go on once (`unfinished`):
+        // the reminder licenses a one-sentence confirmation, so it isn't sent twice.
+        let mut told_unstarted = false;
         let mut called = false;
         let (cap, _) = self.step_limit();
         let mut steps: u32 = 0;
@@ -222,10 +223,12 @@ impl Agent {
                 if !truncated
                     && told_unfinished < MAX_UNFINISHED
                     && !self.background_working()
-                    && let Some((notice, note)) = unfinished(&reply.text, skill && !called)
+                    && let Some((notice, note)) =
+                        unfinished(&reply.text, !called && !told_unstarted)
                 {
                     let again = told_unfinished > 0;
                     told_unfinished += 1;
+                    told_unstarted |= note == UNSTARTED;
                     (self.sink)(Event::Notice(
                         if again {
                             "The reply stopped short again. Asked the agent to go on once more."

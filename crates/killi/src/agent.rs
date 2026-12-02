@@ -63,8 +63,8 @@ use compact::CompactMode;
 pub(crate) use dispatch::neutralize_reminder_tags;
 use dispatch::{invalid_arguments, parse_args};
 use ending::{
-    ANNOUNCED_AGAIN, CUT_THINKING, MAX_UNFINISHED, answer, bookkeeping, ends_with_question,
-    interrupted_note, thought_only, unfinished,
+    ANNOUNCED_AGAIN, CUT_THINKING, MAX_UNFINISHED, UNSTARTED, answer, bookkeeping,
+    ends_with_question, interrupted_note, thought_only, unfinished,
 };
 #[cfg(test)]
 use near::near_key;

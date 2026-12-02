@@ -1564,10 +1564,17 @@ fn a_reply_ending_on_a_colon_announces_what_never_came() {
 }
 
 #[test]
-fn a_skill_turn_that_ends_before_any_tool_call_is_unfinished_in_any_language() {
+fn a_turn_that_ends_before_any_tool_call_is_unfinished_in_any_language() {
     let (_, note) = unfinished("好的。", true).unwrap();
     assert_eq!(note, crate::agent::ending::UNSTARTED);
-    assert!(unfinished("好的。", false).is_none(), "only a skill's turn");
+    // The ember stop from session 1796185054-74708: no subject, no intent opener.
+    let (_, note) = unfinished("查 U 盘文件系统格式和 Linux 兼容性。", true).unwrap();
+    assert_eq!(note, crate::agent::ending::UNSTARTED);
+    assert!(
+        unfinished("查 U 盘文件系统格式和 Linux 兼容性。", false).is_none(),
+        "once a tool ran, the wording alone doesn't count"
+    );
+    assert!(unfinished("好的。", false).is_none(), "only before any tool call");
     assert!(unfinished("Which repo should it go to?", true).is_none());
     assert!(unfinished(&"Answered in full. ".repeat(20), true).is_none());
     let (_, note) = unfinished("Checking it.", true).unwrap();

@@ -19,9 +19,10 @@ pub(super) const MAX_UNFINISHED: u32 = 2;
 /// the first reminder with another announcement, so the second one forbids a third.
 pub(super) const ANNOUNCED_AGAIN: &str = "<system-reminder>You stopped short again: your reply announces the next step instead of taking it, after being asked once already. Do not announce it again. Make the tool call for that step in this reply, or, if something blocks you or the work is actually done, say exactly that in one short sentence as your final answer.</system-reminder>";
 
-/// Told once when a turn that a skill started would end on a short reply before any tool
-/// call: a skill is a procedure, so its turn ending untouched is a stop, in any language.
-pub(super) const UNSTARTED: &str = "<system-reminder>You were asked to use a skill, and the turn ended before any of its steps ran. If the request means them to run now, start them with a tool call. If it asked you to wait, or nothing more is needed, answer in one short sentence. Don't repeat your last reply.</system-reminder>";
+/// Told once when a turn would end on a short reply before any tool call ran in it: no
+/// wording has to match, so a stop in any phrasing or language is caught, and a reply
+/// that really is the whole answer confirms so in one short sentence.
+pub(super) const UNSTARTED: &str = "<system-reminder>This turn has made no tool call yet, and your reply ended it. If the request needs work — looking something up, running something, changing something — start it now with a tool call. If your reply already answers it in full, or it asked you to wait, answer in one short sentence. Don't repeat your last reply.</system-reminder>";
 
 /// Told when a reply hit the output token limit while the model was still thinking: that
 /// reply is not kept (see `Agent::drop_cut_thought`), so "continue where it stopped" has
@@ -69,10 +70,10 @@ pub(super) fn ends_with_colon(text: &str) -> bool {
 
 /// The notice and the reminder for a reply that stops where it promised more: one that ends
 /// on a colon, a short one whose last sentence announces a next step, or a short one that ends
-/// a skill's turn before `skill_unstarted` says any tool ran.
+/// a turn before `unstarted` says any tool ran in it.
 pub(super) fn unfinished(
     text: &str,
-    skill_unstarted: bool,
+    unstarted: bool,
 ) -> Option<(&'static str, &'static str)> {
     if ends_with_colon(text) {
         Some((
@@ -84,9 +85,9 @@ pub(super) fn unfinished(
             "The reply announced a next step and stopped. Asked the agent to go on.",
             ANNOUNCED,
         ))
-    } else if skill_unstarted && is_short(text) && !ends_with_question(text) {
+    } else if unstarted && is_short(text) && !ends_with_question(text) {
         Some((
-            "The skill's turn ended before any step ran. Asked the agent to go on.",
+            "The reply ended the turn before any tool ran. Asked the agent to go on.",
             UNSTARTED,
         ))
     } else {

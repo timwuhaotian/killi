@@ -1530,6 +1530,50 @@ async fn a_skill_turn_that_ends_before_any_tool_call_is_asked_to_go_on_once() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_plain_turn_that_ends_before_any_tool_call_is_asked_to_go_on_once() {
+    use crate::agent::ending::UNSTARTED;
+    // Session 1796185054-74708: ember answered the lookup with only its announcement.
+    let call = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"todo_write\",\"arguments\":\"{\\\"todos\\\":[]}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
+    let url = stub_replies(vec![
+        sse("查 U 盘文件系统格式和 Linux 兼容性。", "stop"),
+        call.to_string(),
+        sse("FAT32，Linux 能读。", "stop"),
+    ])
+    .await;
+    let mut agent = idle_agent("plain-unstarted", Controls::default(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    let (text, _) = agent
+        .run("确定 U 盘格式可以被 linux 读取", &[])
+        .await
+        .unwrap();
+    assert_eq!(text, "FAT32，Linux 能读。");
+    assert_eq!(
+        agent
+            .messages
+            .iter()
+            .filter(|m| m["content"] == UNSTARTED)
+            .count(),
+        1
+    );
+
+    // A short reply after that one reminder is the confirmation it asked for: the
+    // turn ends on it instead of being sent back a second time for the same reason.
+    let url = stub_replies(vec![sse("好的。", "stop"), sse("就是这样。", "stop")]).await;
+    let mut agent = idle_agent("plain-unstarted-once", Controls::default(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    let (text, _) = agent.run("对吧", &[]).await.unwrap();
+    assert_eq!(text, "就是这样。");
+    assert_eq!(
+        agent
+            .messages
+            .iter()
+            .filter(|m| m["content"] == UNSTARTED)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn the_prompt_after_an_interrupted_turn_names_the_request_and_its_open_tasks() {
     // The open item it names also earns the end-of-turn task reminder, hence two replies.
     let url = stub_replies(vec![sse("Enabled.", "stop"), sse("Opened the PR.", "stop")]).await;
