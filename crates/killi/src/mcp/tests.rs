@@ -837,7 +837,7 @@ async fn session_server() -> SessionServer {
 async fn an_http_session_the_server_forgot_is_started_again() {
     let stub = session_server().await;
     let config = server(None, &[], Some(&stub.url));
-    let connection = Connection::open(&config, None, false).await.unwrap();
+    let connection = Connection::open(&config, None, false, false).await.unwrap();
     connection.request("tools/list", json!({})).await.unwrap();
     *stub.current.lock().unwrap() = None;
     let tools = connection.request("tools/list", json!({})).await.unwrap();
