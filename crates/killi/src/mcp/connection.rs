@@ -105,13 +105,8 @@ impl Connection {
                 };
                 let attached = match broker {
                     Some(socket) => {
-                        let await_attach = broker::attach(
-                            socket,
-                            &launch,
-                            true,
-                            fresh,
-                            stuck.then_some(timeout),
-                        );
+                        let await_attach =
+                            broker::attach(socket, &launch, true, fresh, stuck.then_some(timeout));
                         match await_attach.await {
                             Ok(stream) => Some(stream),
                             // The broker ran the server and gave up waiting on it, or is still

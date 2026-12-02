@@ -66,6 +66,29 @@ fn a_keyless_default_falls_to_the_first_keyed_model() {
 }
 
 #[tokio::test]
+async fn a_session_without_settings_takes_the_configured_defaults() {
+    let root = crate::test_temp::TempDir::new("killi-setup-defaults");
+    let _home = crate::test_temp::Home::set(root.path());
+    let config: Config = toml::from_str(
+        "default_model = \"t/model\"\n\n[providers.t]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"t/model\"]\nprovider = \"t\"\nmodel = \"model\"\n",
+    )
+    .unwrap();
+    let setup = Setup::new(config, root.path(), None, false).await.unwrap();
+    assert_eq!(
+        setup.settings.swarm_parallel,
+        crate::config::DEFAULT_SWARM_PARALLEL
+    );
+    assert_eq!(
+        setup.settings.subagent_timeout,
+        std::time::Duration::from_secs(crate::config::DEFAULT_SUBAGENT_TIMEOUT_MINUTES * 60)
+    );
+    assert_eq!(
+        setup.settings.max_steps,
+        Some(crate::config::DEFAULT_MAX_STEPS)
+    );
+}
+
+#[tokio::test]
 async fn a_filtered_default_is_not_used_by_a_headless_start() {
     let root = std::env::temp_dir().join(format!("killi-start-filtered-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

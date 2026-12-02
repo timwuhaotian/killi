@@ -99,11 +99,11 @@ pub fn socket_path() -> PathBuf {
         .join("broker.sock")
 }
 
-/// Creates the broker socket's folder for this user alone, like the live sessions' sockets.
-/// The folder's path is predictable, so an existing one only counts when it is this user's
-/// own private folder: another user who pre-creates it loose could otherwise replace the
-/// socket inside it with a fake broker.
-pub(crate) fn ensure_socket_dir(socket: &Path) -> Result<()> {
+/// Creates the folder `socket` lives in, for this user alone; the MCP broker and the live
+/// sessions' sockets both use this. The folder's path is predictable, so an existing one only
+/// counts when it is this user's own private folder: another user who pre-creates it loose
+/// could otherwise replace the socket inside it with a fake one.
+pub(crate) fn ensure_socket_dir(socket: &Path, what: &str) -> Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let Some(dir) = socket.parent() else {
         return Ok(());
@@ -118,7 +118,7 @@ pub(crate) fn ensure_socket_dir(socket: &Path) -> Result<()> {
     // SAFETY: getuid has no preconditions and can't fail.
     if meta.file_type().is_symlink() || !meta.is_dir() || meta.uid() != unsafe { libc::getuid() } {
         bail!(
-            "{} is not this user's own folder; refusing to put the broker socket there",
+            "{} is not this user's own folder; refusing to put the {what} there",
             dir.display()
         );
     }
@@ -129,8 +129,8 @@ pub(crate) fn ensure_socket_dir(socket: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Whether `stream` comes from this user's own process, like the live sessions' socket check.
-fn own_user(stream: &UnixStream) -> bool {
+/// Whether `stream` comes from this user's own process, like the sockets' owner checks.
+pub(crate) fn own_user(stream: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions and can't fail.
     stream
         .peer_cred()
@@ -150,8 +150,8 @@ impl std::fmt::Display for BrokerRefused {
 
 impl std::error::Error for BrokerRefused {}
 
-/// Whether the broker socket at `socket`, if there is one, is this user's own socket.
-fn check_socket(socket: &Path) -> Result<()> {
+/// Whether the socket at `socket`, if there is one, is this user's own `what`.
+pub(crate) fn check_socket(socket: &Path, what: &str) -> Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     match std::fs::symlink_metadata(socket) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -161,7 +161,7 @@ fn check_socket(socket: &Path) -> Result<()> {
             Ok(())
         }
         Ok(_) => bail!(
-            "{} is not this user's broker socket; not using it",
+            "{} is not this user's {what}; not using it",
             socket.display()
         ),
     }
@@ -181,8 +181,8 @@ pub async fn attach(
     fresh: bool,
     stuck_after: Option<Duration>,
 ) -> Result<UnixStream> {
-    ensure_socket_dir(socket)?;
-    check_socket(socket)?;
+    ensure_socket_dir(socket, "broker socket")?;
+    check_socket(socket, "broker socket")?;
     let mut stream = match UnixStream::connect(socket).await {
         Ok(stream) => stream,
         Err(_) if start => start_broker(socket).await?,
@@ -274,7 +274,7 @@ pub async fn serve(socket: &Path) -> Result<()> {
     if UnixStream::connect(socket).await.is_ok() {
         return Ok(());
     }
-    ensure_socket_dir(socket)?;
+    ensure_socket_dir(socket, "broker socket")?;
     let _ = std::fs::remove_file(socket);
     let listener = UnixListener::bind(socket)
         .with_context(|| format!("could not listen on {}", socket.display()))?;

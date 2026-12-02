@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use super::mention;
-use crate::tools::{image_type, image_url};
+use crate::tools::{image_type, image_url_async};
 
 /// The files a paste names when it is a drop: a terminal writes each dropped file's absolute
 /// path, shell-escaped, so a paste that is nothing but existing absolute paths is one. Anything
@@ -80,15 +80,16 @@ const CLIPBOARD_SCRIPT: &str = r#"on run argv
 	return "png"
 end run"#;
 
-/// The clipboard's image as a data URL, or why there is none to attach.
-pub fn clipboard_image() -> Result<String, String> {
+/// The clipboard's image as a data URL, or why there is none to attach. The image is read
+/// off the runtime thread by `image_url_async`, so a slow shrinker doesn't freeze the screen.
+pub async fn clipboard_image() -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
-        macos_clipboard_image()
+        macos_clipboard_image().await
     }
     #[cfg(target_os = "linux")]
     {
-        linux_clipboard_image()
+        linux_clipboard_image().await
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
@@ -98,7 +99,7 @@ pub fn clipboard_image() -> Result<String, String> {
 
 /// The clipboard's image through `osascript`, as PNG bytes or a Finder file.
 #[cfg(target_os = "macos")]
-fn macos_clipboard_image() -> Result<String, String> {
+async fn macos_clipboard_image() -> Result<String, String> {
     let dir = PasteDir::new()?;
     let file = dir.file("png");
     let out = Command::new("/usr/bin/osascript")
@@ -108,14 +109,14 @@ fn macos_clipboard_image() -> Result<String, String> {
         .map_err(|e| format!("Could not read the clipboard: {e}"))?;
     let answer = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let image = if answer == "png" {
-        image_url("the clipboard's image", &file, "image/png")
+        image_url_async("the clipboard's image", &file, "image/png").await
     } else if let Some(path) = answer.strip_prefix("file:").map(std::path::Path::new) {
         let name = path.file_name().map_or_else(
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
         match image_type(path) {
-            Some(media_type) => image_url(&name, path, media_type),
+            Some(media_type) => image_url_async(&name, path, media_type).await,
             None => Err(format!("{name} isn't an image (png, jpg, gif or webp).")),
         }
     } else {
@@ -127,7 +128,7 @@ fn macos_clipboard_image() -> Result<String, String> {
 /// The clipboard's image through Wayland/X11 readers; a tool that ran but gave no image
 /// bytes yields to the next, and no tool at all reads as a missing clipboard.
 #[cfg(target_os = "linux")]
-fn linux_clipboard_image() -> Result<String, String> {
+async fn linux_clipboard_image() -> Result<String, String> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
     let mut ran_any = false;
     for &(program, args) in paste_candidates(wayland) {
@@ -140,7 +141,7 @@ fn linux_clipboard_image() -> Result<String, String> {
             continue;
         }
         if media_type_from_magic(&out.stdout).is_some() {
-            return image_url_from_bytes(&out.stdout);
+            return image_url_from_bytes(&out.stdout).await;
         }
     }
     if ran_any {
@@ -189,10 +190,10 @@ fn media_type_from_magic(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     None
 }
 
-/// Clipboard bytes as a data URL, through a file in a private folder so `image_url` checks
+/// Clipboard bytes as a data URL, through a file in a private folder so `image_url_async` checks
 /// the magic and can shrink it.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn image_url_from_bytes(bytes: &[u8]) -> Result<String, String> {
+async fn image_url_from_bytes(bytes: &[u8]) -> Result<String, String> {
     let Some((_, ext)) = media_type_from_magic(bytes) else {
         return Err("There's no image on the clipboard.".to_string());
     };
@@ -207,7 +208,7 @@ fn image_url_from_bytes(bytes: &[u8]) -> Result<String, String> {
         .map_err(|e| format!("Could not read the clipboard: {e}"))?;
     let name = "the clipboard's image";
     let image = match image_type(&path) {
-        Some(found) => image_url(name, &path, found),
+        Some(found) => image_url_async(name, &path, found).await,
         None => Err(format!("{name} isn't an image (png, jpg, gif or webp).")),
     };
     image.map(|(url, _)| url)
@@ -297,24 +298,24 @@ mod tests {
         assert!(!path.exists());
     }
 
-    #[test]
-    fn a_link_planted_in_the_temp_dir_is_not_written_through() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_link_planted_in_the_temp_dir_is_not_written_through() {
         let dir = crate::test_temp::TempDir::new("killi-paste-target");
         let target = dir.join("victim");
         fs::write(&target, "keep").unwrap();
         let planted = std::env::temp_dir().join(format!("killi-paste-{}.png", std::process::id()));
         let _ = fs::remove_file(&planted);
         std::os::unix::fs::symlink(&target, &planted).unwrap();
-        let url = image_url_from_bytes(b"\x89PNG\r\n\x1a\n\x00\x01");
+        let url = image_url_from_bytes(b"\x89PNG\r\n\x1a\n\x00\x01").await;
         let _ = fs::remove_file(&planted);
         assert!(url.unwrap().starts_with("data:image/png;base64,"));
         assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
     }
 
-    #[test]
-    fn text_bytes_are_no_image() {
+    #[tokio::test(flavor = "current_thread")]
+    async fn text_bytes_are_no_image() {
         assert_eq!(
-            image_url_from_bytes(b"hello"),
+            image_url_from_bytes(b"hello").await,
             Err("There's no image on the clipboard.".to_string())
         );
     }

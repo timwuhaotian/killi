@@ -2,8 +2,7 @@ use super::*;
 
 #[test]
 fn importing_omp_carries_over_providers_models_and_the_default() {
-    let root = std::env::temp_dir().join(format!("killi-import-omp-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_temp::TempDir::new("killi-import-omp");
     let src = root.join("omp");
     let dst = root.join("killi");
     std::fs::create_dir_all(&src).unwrap();
@@ -127,14 +126,11 @@ providers:
     );
     // SAFETY: as above.
     unsafe { std::env::remove_var("KILLI_TEST_OMP_KEY") };
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn omp_yaml_the_importer_cannot_read_is_reported() {
-    let root = std::env::temp_dir().join(format!("killi-import-omp-bad-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::test_temp::TempDir::new("killi-import-omp-bad");
     std::fs::write(
         root.join("models.yml"),
         "providers:\n  a:\n    apiKey: |\n      sk-1\n",
@@ -147,13 +143,11 @@ fn omp_yaml_the_importer_cannot_read_is_reported() {
             .contains("unsupported YAML")
     );
     assert!(read_yaml(&root.join("missing.yml")).unwrap().is_none());
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn importing_codex_carries_over_custom_providers_the_model_and_mcp() {
-    let root = std::env::temp_dir().join(format!("killi-import-codex-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_temp::TempDir::new("killi-import-codex");
     let src = root.join("codex");
     let dst = root.join("killi");
     std::fs::create_dir_all(&src).unwrap();
@@ -299,13 +293,11 @@ env_key = "KILLI_TEST_CODEX_KEY"
     );
     // SAFETY: as above.
     unsafe { std::env::remove_var("KILLI_TEST_CODEX_TOKEN") };
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn importing_claude_reads_the_key_endpoint_model_and_servers() {
-    let root = std::env::temp_dir().join(format!("killi-import-claude-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_temp::TempDir::new("killi-import-claude");
     let src = root.join("claude");
     let dst = root.join("killi");
     std::fs::create_dir_all(&src).unwrap();
@@ -412,13 +404,11 @@ fn importing_claude_reads_the_key_endpoint_model_and_servers() {
             }
         }
     }
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn importing_gemini_needs_an_endpoint_and_reads_the_rest_from_files_or_env() {
-    let root = std::env::temp_dir().join(format!("killi-import-gemini-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_temp::TempDir::new("killi-import-gemini");
     let src = root.join("gemini");
     let dst = root.join("killi");
     std::fs::create_dir_all(&src).unwrap();
@@ -528,5 +518,4 @@ fn importing_gemini_needs_an_endpoint_and_reads_the_rest_from_files_or_env() {
             }
         }
     }
-    std::fs::remove_dir_all(&root).unwrap();
 }

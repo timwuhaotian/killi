@@ -228,7 +228,10 @@ mod tests {
             reminder.contains("the user lets 32 run at once"),
             "{reminder}"
         );
-        assert!(reminder.contains("Put every part in one call"), "{reminder}");
+        assert!(
+            reminder.contains("Put every part in one call"),
+            "{reminder}"
+        );
         assert!(
             reminder.contains("never run the same template in sequential batches"),
             "{reminder}"

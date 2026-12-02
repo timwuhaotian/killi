@@ -116,6 +116,61 @@ impl Cancel {
     }
 }
 
+/// The blocking half of an undo: the git commands that put the tree back, owned so they can
+/// run on a blocking thread while the keys stay live. `run` stops when the work is given up
+/// on; the caller records what it did with `commit_undo`.
+pub struct UndoWork {
+    work: TakeWork,
+    snapshot: Taken,
+}
+
+impl UndoWork {
+    /// Puts the working tree back as it was at the snapshot and returns what changed, as
+    /// `git diff --name-status` lines. New files go, unless undo keeps them.
+    pub fn run(&self) -> Result<Vec<String>> {
+        let work = &self.work;
+        let now = write_tree(work)?.tree;
+        let kept = keep::kept(work, &self.snapshot, &now)?;
+        let now = if kept.is_empty() {
+            now
+        } else {
+            unstage(work, &kept)?;
+            git(work, &["write-tree"])?.trim().to_string()
+        };
+        let changes: Vec<String> = git(
+            work,
+            &[
+                "diff",
+                "--name-status",
+                "--no-renames",
+                &self.snapshot.tree,
+                &now,
+            ],
+        )?
+        .lines()
+        .map(String::from)
+        .collect();
+        git(work, &["read-tree", "--reset", "-u", &self.snapshot.tree])?;
+        let kept: HashSet<&[u8]> = kept.iter().map(Vec::as_slice).collect();
+        let untracked = git_bytes(
+            work,
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+            None,
+        )?;
+        for path in paths(&untracked) {
+            if !kept.contains(path) && !is_big(&work.work_tree, path) {
+                let _ = fs::remove_file(work.work_tree.join(OsStr::from_bytes(path)));
+            }
+        }
+        Ok(changes)
+    }
+
+    /// A handle that gives up on this work from another thread.
+    pub fn canceler(&self) -> Cancel {
+        self.work.canceler()
+    }
+}
+
 /// git with the snapshot repo's settings, for `work_tree` and run from it.
 fn base(git_dir: &Path, work_tree: &Path) -> Command {
     let mut command = Command::new("git");
@@ -310,6 +365,7 @@ impl Snapshots {
         format!("index-{}.lock", std::process::id())
     }
 
+    #[cfg(test)]
     fn git(&self, args: &[&str]) -> Result<String> {
         git(&self.work(), args)
     }
@@ -399,8 +455,19 @@ impl Snapshots {
     /// as `git diff --name-status` lines. The snapshot is dropped only by a successful
     /// restore, so a failed undo can just be tried again. When the last turns have no
     /// snapshot this refuses once, forgetting them, so the next undo goes back further
-    /// only when asked again.
+    /// only when asked again. The live path runs this in two halves, `start_undo` and
+    /// `commit_undo`, so Esc stays live while git works; only the tests call this.
+    #[allow(dead_code)]
     pub fn undo(&mut self) -> Result<Vec<String>> {
+        let work = self.start_undo()?;
+        self.commit_undo(work.run())
+    }
+
+    /// The blocking half of `undo`: the snapshot to go back to and the git commands to do
+    /// it, after the checks that say why there is nothing to undo. The caller runs it on a
+    /// blocking thread, so the keys and the spinner stay live, and finishes it with
+    /// `commit_undo`.
+    pub fn start_undo(&mut self) -> Result<UndoWork> {
         if let Some(why) = &self.disabled {
             bail!("{why}");
         }
@@ -423,38 +490,16 @@ impl Snapshots {
                 );
             }
         };
-        let work = self.work();
-        let now = write_tree(&work)?.tree;
-        let kept = keep::kept(&work, &snapshot, &now)?;
-        let now = if kept.is_empty() {
-            now
-        } else {
-            unstage(&work, &kept)?;
-            self.git(&["write-tree"])?.trim().to_string()
-        };
-        let changes: Vec<String> = self
-            .git(&[
-                "diff",
-                "--name-status",
-                "--no-renames",
-                &snapshot.tree,
-                &now,
-            ])?
-            .lines()
-            .map(String::from)
-            .collect();
-        self.git(&["read-tree", "--reset", "-u", &snapshot.tree])?;
-        let kept: HashSet<&[u8]> = kept.iter().map(Vec::as_slice).collect();
-        let untracked = git_bytes(
-            &work,
-            &["ls-files", "--others", "--exclude-standard", "-z"],
-            None,
-        )?;
-        for path in paths(&untracked) {
-            if !kept.contains(path) && !is_big(&self.work_tree, path) {
-                let _ = fs::remove_file(self.work_tree.join(OsStr::from_bytes(path)));
-            }
-        }
+        Ok(UndoWork {
+            work: self.work(),
+            snapshot,
+        })
+    }
+
+    /// Records a finished `start_undo`: the snapshot goes with it only when the tree came
+    /// back. An undo given up on keeps its snapshot, so `/undo` tries again.
+    pub fn commit_undo(&mut self, undone: Result<Vec<String>>) -> Result<Vec<String>> {
+        let changes = undone?;
         self.trees.pop();
         Ok(changes)
     }

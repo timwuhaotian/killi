@@ -5,6 +5,40 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.12.1 — 2026-12-02
+
+- A provider can name a `ca_file`: a PEM certificate the client trusts on top of the public roots, so an endpoint on a private CA — a self-hosted model server on a LAN or VPN, such as a vLLM behind `https://10.x.x.x` — works without dropping TLS verification.
+
+## 0.12.0 — 2026-12-02
+
+- Hooks can also be listed in `~/.killi/settings.json` in Claude Code's own shape, after the ones in `config.toml`, so a tool that installs Claude Code hooks — an agent manager such as Orca — can install them for killi the same way.
+- `killi --resume <id>` takes a session id as well as a log path: the id each hook gets as `session_id`, looked up among this folder's sessions.
+
+## 0.11.0 — 2026-12-02
+
+- A bare `killi` continues the session in this folder that ended without being quit: a closed terminal or tab, an agent manager such as Orca restarting, a kill, a crash or the computer restarting. killi notes in the log when it takes a session up and when the user leaves it (`/exit`, Ctrl+D, `/new`, `/resume`), so only a session cut off that way is continued, and only when no session the user quit since is newer. `/new` starts a fresh one; `killi "<prompt>"`, `-c` and `-r` are unchanged.
+
+## 0.10.0 — 2026-12-02
+
+- A request a provider rejects for its shape (roles that must alternate, a tool result that doesn't follow its call, an empty text block, a duplicate or orphan tool-call id) is now sent once more in a stricter shape before the turn ends. Only the copy is reshaped — the stored history and the prompt-cache prefix stay as they were — and a request the provider still refuses ends the turn with the same message it always did.
+- The date is no longer frozen in the system prompt. It rides with the first request instead, so a session started or resumed late in the day works from today's date rather than the one the binary was built with, and a reminder says so again when the day turns under a running session.
+- A provider that rejects a signed thinking block no longer makes every later request fail on it: the signature is remembered on the client, and the block is left out of the requests that follow.
+- A model that cannot turn thinking off is asked without the `disabled` field, instead of being refused for it.
+- The interleaved order of thinking, text and tool-call blocks is kept as the provider delivered it, so a signature still binds to the blocks that came before it.
+- A reply with nothing in it — no text, no tool call — is asked again instead of ending the turn.
+- A resumed session says which killi version started it, and keeps the size its last compaction compacted to, so a history that cannot shrink further is not compacted again on every resume.
+- A resumed session keeps delegating past the subagent logs its earlier children left, instead of restarting at `agent-1` among names already in use.
+- `/undo` runs its git work on a blocking thread: the screen keeps drawing and the prompt stays editable while it works, and Esc gives up on it — the snapshot is kept, so the undo can be tried again.
+- A paste of an image is read off the runtime thread, so a slow shrinker no longer freezes the screen.
+- Reading a file refuses a path that is not a regular file, and a file over 10 MB is refused with its size rather than read.
+- An image that could not be shrunk below 4 MB is no longer sent whole; the tool says how to shrink it first.
+- A skill's front matter is read from the first 4 KB of its `SKILL.md` rather than the whole file.
+- A `task_output` wait now looks past the calls that were skipped for a message the user typed, so their results no longer bury the answer.
+- The notes a hook leaves are neutralized before they reach the model, so a hook cannot write into the prompt the way a reminder would.
+- The socket folder a live session or the MCP broker uses is only accepted when it is this user's own private folder, so another user who pre-creates it loose cannot put a fake socket there.
+- `killi update` reads the manifest and the binary at the release tag, so one update is made of one commit's files; the staging file is created new and never overwrites another file, and `install.sh` writes beside the target and renames it into place.
+- The CI workflows pin their actions to full commit SHAs, run the capability tasks' own verification, and install `cargo-audit` at a fixed version that fails on warnings and yanked crates.
+
 ## 0.9.34 — 2026-12-02
 
 - A provider that counts its whole output as reasoning (`reasoning == completion - 1`) no longer produces a false "reasoning was hidden" warning or loss count. The log keeps whether reasoning actually arrived separate from whether billing proves it was withheld; `scripts/sessions.py` applies the same exclusion to older logs.

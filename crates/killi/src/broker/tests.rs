@@ -19,7 +19,7 @@ fn a_loose_existing_socket_folder_is_tightened() {
     let dir = std::env::temp_dir().join(format!("killi-broker-loose-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    ensure_socket_dir(&dir.join("broker.sock")).unwrap();
+    ensure_socket_dir(&dir.join("broker.sock"), "broker socket").unwrap();
     let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700, "{mode:o}");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -31,7 +31,7 @@ fn the_socket_folder_is_created_for_this_user_alone() {
     let socket = std::env::temp_dir()
         .join(format!("killi-broker-test-{}", std::process::id()))
         .join("broker.sock");
-    ensure_socket_dir(&socket).unwrap();
+    ensure_socket_dir(&socket, "broker socket").unwrap();
     let mode = std::fs::metadata(socket.parent().unwrap())
         .unwrap()
         .permissions()
@@ -70,7 +70,7 @@ async fn a_running_server_is_reused() {
 #[tokio::test(flavor = "current_thread")]
 async fn only_this_users_processes_pass_the_peer_check() {
     let dir = std::env::temp_dir().join(format!("killi-broker-peer-{}", std::process::id()));
-    ensure_socket_dir(&dir.join("broker.sock")).unwrap();
+    ensure_socket_dir(&dir.join("broker.sock"), "broker socket").unwrap();
     let socket = dir.join("test.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let accepted = tokio::spawn(async move { listener.accept().await.map(|(stream, _)| stream) });
@@ -204,9 +204,15 @@ async fn a_fresh_attach_restarts_the_running_server() {
     );
     assert!(*first.exited.borrow(), "the server it replaced was stopped");
     assert!(!*fresh.exited.borrow());
-    assert!(gone(first_pid).await, "the replaced process outlived its server");
+    assert!(
+        gone(first_pid).await,
+        "the replaced process outlived its server"
+    );
     let reused = server(&broker, &launch, None, false).await.unwrap();
-    assert!(Arc::ptr_eq(&fresh, &reused), "only the fresh attach restarts");
+    assert!(
+        Arc::ptr_eq(&fresh, &reused),
+        "only the fresh attach restarts"
+    );
     fresh.kill();
 }
 
@@ -280,7 +286,7 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
     let tmp = crate::test_temp::TempDir::new("kb");
     let launch = bash(SERVER, &tmp);
     let real = tmp.join("r");
-    ensure_socket_dir(&real.join("broker.sock")).unwrap();
+    ensure_socket_dir(&real.join("broker.sock"), "broker socket").unwrap();
     let _listener = UnixListener::bind(real.join("broker.sock")).unwrap();
     let link = tmp.join("l");
     std::os::unix::fs::symlink(&real, &link).unwrap();
@@ -293,7 +299,7 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
     );
 
     let plain = tmp.join("p");
-    ensure_socket_dir(&plain.join("broker.sock")).unwrap();
+    ensure_socket_dir(&plain.join("broker.sock"), "broker socket").unwrap();
     std::fs::write(plain.join("broker.sock"), "").unwrap();
     let error = attach(&plain.join("broker.sock"), &launch, false, false, None)
         .await
@@ -306,7 +312,7 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
 
 /// A broker that answers every launch line with `answer`.
 fn fake_broker(socket: &Path, answer: &'static str) {
-    ensure_socket_dir(socket).unwrap();
+    ensure_socket_dir(socket, "broker socket").unwrap();
     let listener = UnixListener::bind(socket).unwrap();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -326,12 +332,16 @@ async fn only_a_broker_that_gave_up_on_a_started_server_refuses() {
         &socket,
         r#"{"error":"initialize timed out after 60s","final":true}"#,
     );
-    let error = attach(&socket, &launch, false, false, None).await.unwrap_err();
+    let error = attach(&socket, &launch, false, false, None)
+        .await
+        .unwrap_err();
     assert!(error.is::<BrokerRefused>(), "{error:#}");
 
     let socket = tmp.join("s").join("broker.sock");
     fake_broker(&socket, r#"{"error":"could not start npx","final":false}"#);
-    let error = attach(&socket, &launch, false, false, None).await.unwrap_err();
+    let error = attach(&socket, &launch, false, false, None)
+        .await
+        .unwrap_err();
     assert!(!error.is::<BrokerRefused>(), "{error:#}");
     assert!(
         error.to_string().contains("could not start npx"),
@@ -394,7 +404,7 @@ async fn a_server_that_takes_a_long_line_slowly_is_left_alone() {
 
 /// A broker on `socket` with `limits`, serving clients as `serve` does.
 fn test_broker(socket: &Path, limits: Limits) -> Arc<Broker> {
-    ensure_socket_dir(socket).unwrap();
+    ensure_socket_dir(socket, "broker socket").unwrap();
     let listener = UnixListener::bind(socket).unwrap();
     let broker = Arc::new(Broker {
         limits,
@@ -552,7 +562,7 @@ async fn an_attach_behind_an_initialize_that_timed_out_gets_the_same_answer_at_o
         started.elapsed()
     );
     let again = Instant::now();
-        let error = server(&broker, &launch, None, false).await.err().unwrap();
+    let error = server(&broker, &launch, None, false).await.err().unwrap();
     assert!(error.is::<InitTimedOut>(), "{error:#}");
     assert!(again.elapsed() < Duration::from_millis(500));
 }

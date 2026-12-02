@@ -317,9 +317,8 @@ impl Mcp {
             .borrow()
             .get(server)
             .is_some_and(|c| c.timed_out.get());
-        let connection = Rc::new(
-            Connection::open(config, self.broker.as_deref(), fresh, stuck).await?,
-        );
+        let connection =
+            Rc::new(Connection::open(config, self.broker.as_deref(), fresh, stuck).await?);
         if !self.off.borrow().contains(server) {
             self.live
                 .borrow_mut()

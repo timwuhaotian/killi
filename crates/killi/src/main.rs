@@ -50,7 +50,7 @@ Usage:
   killi [-m <provider/model>]                  Start the interactive session
   killi <prompt> [-m <model>] [-c]            Start interactive and send the first prompt
   killi -c | --continue                        Continue the latest session in this folder
-  killi -r | --resume [<log>]                  Pick an earlier session (or open a log) and continue it
+  killi -r | --resume [<log>|<id>]             Pick an earlier session (or open a log or session id) and continue it
   killi -p <prompt> [-m <model>] [-c] [--json] Run one task, print the answer and exit
   killi init                                   Write a starting ~/.killi/config.toml, or add [prompt] to yours
   killi import [tool] [--force]                Copy providers, models and MCP servers from another agent
@@ -154,7 +154,7 @@ async fn dispatch(args: Vec<String>) -> Result<ExitCode> {
             let cwd = std::env::current_dir()?;
             let last = || newest_available(session::list(&cwd));
             let resume = match (&options.resume, options.continue_last) {
-                (Some(Some(path)), _) => Some(path.clone()),
+                (Some(Some(path)), _) => Some(session::named(&cwd, path)),
                 (_, true) => Some(last().ok_or_else(|| {
                     anyhow::anyhow!("no earlier session in this folder to continue")
                 })?),
@@ -166,11 +166,17 @@ async fn dispatch(args: Vec<String>) -> Result<ExitCode> {
                 }
                 None => {
                     let pick_session = matches!(options.resume, Some(None));
+                    // A bare `killi` takes up the session its terminal or computer cut off,
+                    // the way a restored tab expects to find it.
+                    let bare =
+                        resume.is_none() && !pick_session && options.initial_prompt.is_none();
+                    let cut_off = bare.then(|| session::cut_off_latest(&cwd)).flatten();
                     tui::run(
                         config,
                         tui::Start {
                             model: options.model,
-                            resume,
+                            resume: resume.or_else(|| cut_off.clone()),
+                            cut_off: cut_off.is_some(),
                             pick_session,
                             initial_prompt: options.initial_prompt,
                         },

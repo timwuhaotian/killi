@@ -6,7 +6,16 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-pub(super) const TEMPLATE: &str = r#"# killi's config. Models are named "<provider>/<model>". Add one from inside a session
+/// The config a new file starts with, with the runtime defaults from `config.rs` written
+/// into it.
+pub(super) fn template() -> String {
+    let (swarm_parallel, subagent_timeout, max_steps) = (
+        super::DEFAULT_SWARM_PARALLEL,
+        super::DEFAULT_SUBAGENT_TIMEOUT_MINUTES,
+        super::DEFAULT_MAX_STEPS,
+    );
+    format!(
+        r#"# killi's config. Models are named "<provider>/<model>". Add one from inside a session
 # with /provider, or copy another agent's setup with `killi import`; /model picks one.
 #
 # To write one by hand, uncomment a block below and set default_model.
@@ -46,22 +55,24 @@ pub(super) const TEMPLATE: &str = r#"# killi's config. Models are named "<provid
 
 [agent]
 swarm = true                    # start in swarm mode: split work across subagents; false turns it off
-swarm_parallel = 8              # subagents a swarm runs at once
-subagent_timeout = 30           # minutes a subagent may run before it is stopped; 0 for no limit
+swarm_parallel = {swarm_parallel}              # subagents a swarm runs at once
+subagent_timeout = {subagent_timeout}           # minutes a subagent may run before it is stopped; 0 for no limit
 verbosity = "normal"            # how long replies run; "ultra-concise" keeps them to the fewest words
 # mode = "orchestrate"          # every subagent runs in the background while you keep talking; default "focus"
 peers = true                    # other killi sessions here can see this one, ask it and message it
-# max_steps = 200               # requests a turn no one watches (-p, subagents, peer tasks) makes before it wraps up; 0 = no limit
+# max_steps = {max_steps}               # requests a turn no one watches (-p, subagents, peer tasks) makes before it wraps up; 0 = no limit
 # max_steps_interactive = 0     # the same for a turn you watch in the terminal; default 0, no limit
 
 # Keep a provider to the models you want. A provider without an entry keeps every model.
 # [models_filter.zai]
 # include = ["glm-5.3", "glm-5.3-flash"]   # aliases or model ids; a trailing * is a prefix
 # exclude = ["glm-5.3-preview"]
-"#;
+"#,
+    )
+}
 
 /// The OpenAI provider and model, added to a new config when its key is already in the
-/// environment; without one the block stays a commented example in `TEMPLATE`.
+/// environment; without one the block stays a commented example in `template`.
 const OPENAI: &str = r#"
 [providers.openai]
 type = "openai"
@@ -133,7 +144,7 @@ pub fn init() -> Result<()> {
     Ok(())
 }
 
-/// The config a new file starts with: the examples in `TEMPLATE`, plus an active provider
+/// The config a new file starts with: the examples in `template`, plus an active provider
 /// and model for each API key already in the environment, so a machine that is set up starts
 /// configured. With no key, no provider or model is written at all.
 pub(super) fn starting_config() -> String {
@@ -145,7 +156,7 @@ pub(super) fn starting_config() -> String {
     } else if anthropic {
         text.push_str("default_model = \"anthropic/claude-sonnet-5-5\"\n");
     }
-    text.push_str(TEMPLATE);
+    text.push_str(&template());
     if openai {
         text.push_str(OPENAI);
     }
