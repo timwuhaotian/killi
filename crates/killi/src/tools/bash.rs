@@ -298,7 +298,8 @@ fn first_line(text: &str) -> &str {
     crate::llm::truncate(text.lines().next().unwrap_or_default(), 80)
 }
 
-/// Keeps the last 2000 lines within 50KB, saving the full output to a file when cut. Lines
+/// Keeps the last 2000 lines within 50KB, saving the output to a file when cut: the full
+/// text when the capture kept all of it, else only what was retained. Lines
 /// are walked from the end, so a huge output of short lines costs no more than a small one.
 fn tail(ctx: &Context, output: &str, dropped: usize) -> String {
     let output = output.trim_end_matches('\n');
@@ -326,7 +327,15 @@ fn tail(ctx: &Context, output: &str, dropped: usize) -> String {
         shown
     };
     let saved = match spill(ctx, "bash", output) {
-        Some(path) => format!(" Full output: {}", path.display()),
+        Some(path) => format!(
+            " {}: {}",
+            if dropped > 0 {
+                "Retained output"
+            } else {
+                "Full output"
+            },
+            path.display()
+        ),
         None => String::new(),
     };
     let lost = if dropped > 0 {

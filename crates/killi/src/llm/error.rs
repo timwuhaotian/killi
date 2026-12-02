@@ -269,6 +269,9 @@ pub(super) fn classify(status: StatusCode, retry_after: Option<Duration>, body: 
             retry_after
         },
         max_attempts: quota.then_some(2),
+        // This path is only taken right after a non-success response head, so a structural
+        // rejection here can be resent with a projected body before it ends the turn.
+        pre_stream: true,
         message: format!("HTTP {status}: {}", truncate(body, 2000)),
     }
 }

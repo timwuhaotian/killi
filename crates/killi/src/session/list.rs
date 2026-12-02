@@ -8,8 +8,7 @@ pub struct Listed {
     pub path: PathBuf,
     pub modified: SystemTime,
     pub first_prompt: String,
-    /// The newest typed prompt: where the conversation was left, the line that tells apart
-    /// sessions of one folder that began alike.
+    /// The newest typed prompt: where the conversation left off.
     pub last_prompt: String,
     pub prompts: usize,
 }
@@ -49,9 +48,9 @@ fn contains(line: &[u8], needle: &[u8]) -> bool {
 /// message or a compaction are parsed as entries, and the rest are skipped as bytes —
 /// tool results and usage lines are never touched. A compaction's summary replaces the
 /// prompts before it, the way `load` replays them, and a log whose first replayed
-/// message isn't the system prompt stays out, the way `load` refuses it. Returns the first
-/// line of the first and of the newest prompt, and the prompt count; `None` when the log
-/// holds no typed prompt, or can't be read.
+/// message isn't the system prompt stays out, the way `load` refuses it. `None` when
+/// the log holds no typed prompt, or can't be read. Returns the first and last prompts'
+/// first lines and the count.
 pub(super) fn scan_prompts(path: &Path) -> Option<(String, String, usize)> {
     let file = File::open(path).ok()?;
     let mut prompts: Vec<String> = Vec::new();
@@ -107,7 +106,7 @@ pub(super) fn scan_prompts(path: &Path) -> Option<(String, String, usize)> {
     if anchored != Some(true) {
         return None;
     }
-    let first_line = |prompt: &String| prompt.lines().next().unwrap_or_default().to_string();
+    let first_line = |p: &String| p.lines().next().unwrap_or_default().to_string();
     Some((
         first_line(prompts.first()?),
         first_line(prompts.last()?),

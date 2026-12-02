@@ -83,10 +83,12 @@ fn initialize_params() -> Value {
 impl Connection {
     /// Connects to the server `config` names, through the broker when there is one. `stuck`
     /// says the last connection's request went unanswered past the timeout, so the broker
-    /// can start the server afresh if it has said nothing since.
+    /// can start the server afresh if it has said nothing since. `fresh` asks the broker to
+    /// stop a running server and start a new one, so it can re-authenticate itself.
     pub(super) async fn open(
         config: &ServerConfig,
         broker: Option<&Path>,
+        fresh: bool,
         stuck: bool,
     ) -> Result<Self> {
         let timeout = config
@@ -103,8 +105,9 @@ impl Connection {
                 };
                 let attached = match broker {
                     Some(socket) => {
-                        match broker::attach(socket, &launch, true, stuck.then_some(timeout)).await
-                        {
+                        let await_attach =
+                            broker::attach(socket, &launch, true, fresh, stuck.then_some(timeout));
+                        match await_attach.await {
                             Ok(stream) => Some(stream),
                             // The broker ran the server and gave up waiting on it, or is still
                             // waiting; a direct start would only wait as long again.

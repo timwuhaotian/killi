@@ -10,14 +10,15 @@ mod openai;
 mod responses;
 mod tokens;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
 use reqwest::StatusCode;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::config::{Plan, Protocol, ResolvedModel};
 
@@ -26,11 +27,12 @@ use error::{
     excerpt, transport_failure,
 };
 use history::{
-    arguments_object, arguments_valid, content_text, json_arguments, system_text, wire_id,
-    wire_id_value,
+    MAX_STREAMED_CALLS, arguments_object, arguments_valid, content_text, image_url, inverted_names,
+    json_arguments, omitted_image, session_name, system_text, wire_id, wire_id_value, wire_name,
 };
 use tokens::cap_output;
 
+pub(crate) use anthropic::drops_signed_thinking;
 pub(crate) use commandcode::CLI_VERSION;
 pub(crate) use error::error_chain;
 pub use error::{ErrorKind, ProviderError};
@@ -75,6 +77,9 @@ pub struct Client {
     /// Whether the endpoint has sent a response head to any clone of this client; from then
     /// on a connection failure is retried like any transient one, not cut at `TRANSPORT_ATTEMPTS`.
     answered: Rc<Cell<bool>>,
+    /// The signatures a provider rejected, kept so later requests leave those thinking blocks
+    /// out instead of paying the same 400 and retry again. Shared with the client's clones.
+    dropped: Rc<RefCell<HashSet<String>>>,
     /// How long one request may wait between attempts in all; `MAX_WAIT`, or less in a test.
     wait_budget: Duration,
 }
@@ -222,6 +227,9 @@ struct Failure {
     retry_after: Option<Duration>,
     /// A retry budget smaller than `MAX_ATTEMPTS`, for failures that won't heal in time.
     max_attempts: Option<u32>,
+    /// Whether the rejection came from a response head, before any stream bytes were read:
+    /// only such a failure can be resent with a projected body (see `complete`).
+    pre_stream: bool,
     message: String,
 }
 
@@ -233,6 +241,7 @@ impl Failure {
             retryable,
             retry_after: None,
             max_attempts: None,
+            pre_stream: false,
             message,
         }
     }
@@ -260,18 +269,44 @@ impl From<crate::login::TokenError> for Failure {
 
 impl Client {
     pub fn new(model: ResolvedModel) -> Result<Self> {
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(30))
-            .read_timeout(Duration::from_secs(300))
-            .build()?;
+            .read_timeout(Duration::from_secs(300));
+        if let Some(ca_file) = &model.ca_file {
+            let pem = std::fs::read(ca_file)
+                .with_context(|| format!("could not read ca_file {ca_file}"))?;
+            builder = builder.add_root_certificate(
+                reqwest::Certificate::from_pem(&pem)
+                    .with_context(|| format!("ca_file {ca_file} is not a PEM certificate"))?,
+            );
+        }
+        let http = builder.build()?;
         Ok(Self {
             http,
             model,
             cooldown: Rc::new(Cell::new(None)),
             answered: Rc::new(Cell::new(false)),
+            dropped: Rc::new(RefCell::new(HashSet::new())),
             wait_budget: MAX_WAIT,
         })
+    }
+
+    /// The body each attempt sends, in the model's protocol's wire format under the session
+    /// header.
+    fn prepare(&self, messages: &[Value], tools: &[Value], cache_key: &str) -> Result<Prepared> {
+        let mut prepared = match self.model.protocol {
+            Protocol::OpenAi => openai::prepare(&self.model, messages, tools, cache_key),
+            Protocol::Anthropic => {
+                anthropic::prepare(&self.model, messages, tools, &self.dropped.borrow())
+            }
+            Protocol::Responses => responses::prepare(&self.model, messages, tools, cache_key),
+            Protocol::CommandCode => commandcode::prepare(&self.model, messages, tools, cache_key),
+        }?;
+        if let Some(name) = &self.model.session_header {
+            prepared.headers.push((name.clone(), cache_key.to_string()));
+        }
+        Ok(prepared)
     }
 
     /// Sends one request, retrying transient failures. A failed attempt's partial output is
@@ -295,18 +330,11 @@ impl Client {
                 self.model.alias
             );
         }
-        let mut prepared = match self.model.protocol {
-            Protocol::OpenAi => openai::prepare(&self.model, messages, tools, cache_key),
-            Protocol::Anthropic => anthropic::prepare(&self.model, messages, tools),
-            Protocol::Responses => responses::prepare(&self.model, messages, tools, cache_key),
-            Protocol::CommandCode => commandcode::prepare(&self.model, messages, tools, cache_key),
-        }?;
-        if let Some(name) = &self.model.session_header {
-            prepared.headers.push((name.clone(), cache_key.to_string()));
-        }
+        let mut prepared = self.prepare(messages, tools, cache_key)?;
         let mut attempt = 1;
         let mut renewed = false;
         let mut retried_signature = false;
+        let mut retried_projection = false;
         let mut burns = 0;
         let mut mine = None;
         let mut waited = Duration::ZERO;
@@ -331,8 +359,14 @@ impl Client {
                 && failure
                     .message
                     .contains("Invalid `signature` in `thinking` block")
-                && anthropic::omit_rejected_thinking(&mut prepared.body, &failure.message)
+                && let Some(signature) =
+                    anthropic::omit_rejected_thinking(&mut prepared.body, &failure.message)
             {
+                // The block is out of this request's body; remembering its signature keeps it
+                // out of the next ones, so the session pays this 400 once instead of every step.
+                if !signature.is_empty() {
+                    self.dropped.borrow_mut().insert(signature);
+                }
                 retried_signature = true;
                 on_delta(Delta::Retry {
                     attempt,
@@ -341,6 +375,29 @@ impl Client {
                 });
                 attempt += 1;
                 continue;
+            }
+            if !retried_projection
+                && attempt < HARD_ATTEMPTS
+                && failure.pre_stream
+                && failure.kind == ErrorKind::Invalid
+                && matches!(failure.status, Some(400 | 422))
+            {
+                // A structural rejection (roles must alternate, tool-result adjacency, an
+                // empty text block): the provider isn't saying it can't happen, just that this
+                // body broke its rules, so one attempt goes out with the history projected to
+                // the strictest shape. Only the copy changes; stored history stays as sent.
+                if let Ok(projected) = self.prepare(&strict_projection(messages), tools, cache_key)
+                {
+                    retried_projection = true;
+                    prepared = projected;
+                    on_delta(Delta::Retry {
+                        attempt,
+                        wait: Duration::ZERO,
+                        reason: &failure.message,
+                    });
+                    attempt += 1;
+                    continue;
+                }
             }
             if self.answered.get() && failure.kind == ErrorKind::Transport {
                 failure.max_attempts = None;
@@ -479,6 +536,7 @@ impl Client {
                     retryable: true,
                     retry_after: Some(Duration::ZERO),
                     max_attempts: None,
+                    pre_stream: true,
                     message,
                 });
             }
@@ -656,7 +714,9 @@ fn ensure_stream_consumed(buffer: &[u8]) -> Result<(), Failure> {
 /// Only normal termination and an output-limit reply are usable; in particular, a content
 /// filter must not turn a partial or reasoning-only attempt into a committed assistant turn.
 /// A reply cut off at the context window is an output-limit reply, or an overflow when
-/// nothing came back; a provider short of capacity is asked again.
+/// nothing came back; a provider short of capacity is asked again. A reply with nothing to
+/// commit — no text and no tool call — is asked again too, unless it stopped at the output
+/// limit, which the agent answers with a reminder to think less.
 fn validate_reply(mut reply: Reply) -> Result<Reply, Failure> {
     if let Some(reason) = reply.finish_reason.as_deref()
         && !matches!(reason, "stop" | "length" | "tool_calls")
@@ -678,14 +738,175 @@ fn validate_reply(mut reply: Reply) -> Result<Reply, Failure> {
             _ => return Err(Failure::fatal(message)),
         }
     }
-    if reply.text.trim().is_empty() && reply.tool_calls.is_empty() && reply.finish_reason.is_none()
+    if reply.text.trim().is_empty()
+        && reply.tool_calls.is_empty()
+        && reply.finish_reason.as_deref() != Some("length")
     {
-        return Err(Failure::transient(match reply.reasoning.is_empty() {
-            true => "empty response without a termination reason".into(),
-            false => "reasoning-only response without a termination reason".into(),
-        }));
+        let what = match reply.reasoning_kept() {
+            true => "reasoning-only response",
+            false => "empty response",
+        };
+        let ended = match reply.finish_reason.as_deref() {
+            Some(reason) => format!(" with finish reason `{reason}`"),
+            None => " without a termination reason".into(),
+        };
+        return Err(Failure::transient(format!("{what}{ended}")));
     }
     Ok(reply)
+}
+
+/// A copy of `messages` shaped as strictly as a provider can ask: it opens on the user
+/// turn, no two turns share a role (same-role neighbours merge), no text block is empty,
+/// no tool-call id appears twice and no tool result is left without its call. Built for the
+/// one resend after a structural 400/422; stored history keeps its own shape.
+fn strict_projection(messages: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::with_capacity(messages.len());
+    let mut started = false;
+    let mut calls: BTreeSet<String> = BTreeSet::new();
+    let mut answered: BTreeSet<String> = BTreeSet::new();
+    for message in messages {
+        let role = message["role"].as_str().unwrap_or_default();
+        if role == "system" {
+            if !started && out.is_empty() {
+                out.push(message.clone());
+            }
+            continue;
+        }
+        if !started {
+            if role != "user" {
+                continue;
+            }
+            started = true;
+        }
+        match role {
+            "tool" => {
+                let id = message["tool_call_id"].as_str().unwrap_or_default();
+                if id.is_empty() || !calls.contains(id) || !answered.insert(id.to_string()) {
+                    continue;
+                }
+                let mut tool = message.clone();
+                tool["tool_call_id"] = id.into();
+                out.push(tool);
+            }
+            "assistant" => {
+                let mut kept: Vec<Value> = Vec::new();
+                for call in message["tool_calls"].as_array().into_iter().flatten() {
+                    let id = call["id"].as_str().unwrap_or_default();
+                    if !id.is_empty() && calls.insert(id.to_string()) {
+                        kept.push(call.clone());
+                    }
+                }
+                let parts = nonempty_parts(message);
+                if parts.is_empty() && kept.is_empty() {
+                    continue;
+                }
+                match out.last_mut().filter(|last| last["role"] == "assistant") {
+                    Some(last) => {
+                        let mut merged = nonempty_parts(last);
+                        merged.extend(parts);
+                        last["content"] = parts_content(merged);
+                        let mut tool_calls =
+                            last["tool_calls"].as_array().cloned().unwrap_or_default();
+                        tool_calls.extend(kept);
+                        if !tool_calls.is_empty() {
+                            last["tool_calls"] = Value::Array(tool_calls);
+                        }
+                        for (key, value) in extra_fields(message) {
+                            match last.get_mut(key.as_str()) {
+                                Some(Value::Array(existing)) => {
+                                    if let Value::Array(more) = value {
+                                        existing.extend(more);
+                                    }
+                                }
+                                Some(_) => {}
+                                None => last[key.as_str()] = value,
+                            }
+                        }
+                    }
+                    None => {
+                        let mut assistant = message.clone();
+                        assistant["content"] = parts_content(parts);
+                        if let Some(object) = assistant.as_object_mut() {
+                            object.remove("tool_calls");
+                        }
+                        if !kept.is_empty() {
+                            assistant["tool_calls"] = Value::Array(kept);
+                        }
+                        out.push(assistant);
+                    }
+                }
+            }
+            role => {
+                let parts = nonempty_parts(message);
+                if parts.is_empty() {
+                    continue;
+                }
+                match out.last_mut().filter(|last| last["role"] == role) {
+                    Some(last) => {
+                        let mut merged = nonempty_parts(last);
+                        merged.extend(parts);
+                        last["content"] = parts_content(merged);
+                    }
+                    None => {
+                        let mut turn = message.clone();
+                        turn["content"] = parts_content(parts);
+                        out.push(turn);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A message's fields other than the role, content and tool calls, sorted: a merged turn
+/// keeps them, so a provider's reasoning channel survives the resend.
+fn extra_fields(message: &Value) -> Vec<(String, Value)> {
+    let mut fields: Vec<(String, Value)> = message
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !matches!(key.as_str(), "role" | "content" | "tool_calls"))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    fields.sort_by(|a, b| a.0.cmp(&b.0));
+    fields
+}
+
+/// A message's content as parts, its empty text blocks dropped: a string is one text part,
+/// a list keeps everything but text that is whitespace-only.
+fn nonempty_parts(message: &Value) -> Vec<Value> {
+    match &message["content"] {
+        Value::String(text) if !text.trim().is_empty() => {
+            vec![json!({"type": "text", "text": text})]
+        }
+        Value::String(_) | Value::Null => Vec::new(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|part| match part["type"].as_str() {
+                Some("text") => part["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty()),
+                _ => true,
+            })
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Content built back from parts: one string when they are all text, the list otherwise, so
+/// image parts survive the resend.
+fn parts_content(parts: Vec<Value>) -> Value {
+    if parts.iter().any(|part| part["type"] != "text") {
+        return Value::Array(parts);
+    }
+    let joined = parts
+        .iter()
+        .filter_map(|part| part["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Value::String(joined)
 }
 
 pub fn truncate(text: &str, max: usize) -> &str {
@@ -701,3 +922,94 @@ pub fn truncate(text: &str, max: usize) -> &str {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod projection {
+    use super::*;
+
+    fn messages(value: Value) -> Vec<Value> {
+        value.as_array().cloned().unwrap()
+    }
+
+    #[test]
+    fn the_projection_opens_on_the_user_turn_and_drops_empty_blocks() {
+        let history = messages(json!([
+            {"role": "system", "content": "sys"},
+            {"role": "assistant", "content": "stray"},
+            {"role": "user", "content": "  "},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": ""},
+        ]));
+        assert_eq!(
+            strict_projection(&history),
+            messages(json!([
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "hi"},
+            ]))
+        );
+    }
+
+    #[test]
+    fn the_projection_merges_same_role_turns_and_keeps_tool_exchanges_unique() {
+        let call = |id: &str, name: &str| json!({"id": id, "type": "function", "function": {"name": name, "arguments": "{}"}});
+        let history = messages(json!([
+            {"role": "user", "content": "one"},
+            {"role": "user", "content": "two"},
+            {"role": "assistant", "content": "a", "tool_calls": [call("x", "read"), call("x", "read")]},
+            {
+                "role": "assistant",
+                "content": "b",
+                "tool_calls": [call("x", "read"), call("y", "grep")],
+                "reasoning_items": [{"type": "thinking", "thinking": "t"}],
+            },
+            {"role": "tool", "tool_call_id": "x", "content": "first"},
+            {"role": "tool", "tool_call_id": "x", "content": "second"},
+            {"role": "tool", "tool_call_id": "y", "content": "ok"},
+            {"role": "tool", "tool_call_id": "z", "content": "orphan"},
+        ]));
+        let projected = strict_projection(&history);
+        assert_eq!(projected.len(), 4, "{projected:?}");
+        assert_eq!(projected[0], json!({"role": "user", "content": "one\ntwo"}));
+        assert_eq!(projected[1]["role"], "assistant");
+        assert_eq!(projected[1]["content"], "a\nb");
+        let ids: Vec<&str> = projected[1]["tool_calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|call| call["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["x", "y"]);
+        assert_eq!(
+            projected[1]["reasoning_items"],
+            json!([{"type": "thinking", "thinking": "t"}])
+        );
+        assert_eq!(
+            projected[2],
+            json!({"role": "tool", "tool_call_id": "x", "content": "first"})
+        );
+        assert_eq!(
+            projected[3],
+            json!({"role": "tool", "tool_call_id": "y", "content": "ok"})
+        );
+    }
+
+    #[test]
+    fn the_projection_keeps_image_parts_and_drops_empty_text_before_them() {
+        let history = messages(json!([
+            {"role": "user", "content": [
+                {"type": "text", "text": "  "},
+                {"type": "text", "text": "look"},
+                {"type": "image_url", "image_url": {"url": "data:x"}},
+            ]},
+        ]));
+        assert_eq!(
+            strict_projection(&history),
+            messages(json!([
+                {"role": "user", "content": [
+                    {"type": "text", "text": "look"},
+                    {"type": "image_url", "image_url": {"url": "data:x"}},
+                ]},
+            ]))
+        );
+    }
+}

@@ -3,6 +3,8 @@
 
 use super::*;
 
+use crate::agent::dispatch::skipped_for_message;
+
 impl Agent {
     /// `task_output` on a background subagent: its report once it ended, else where it is.
     /// `wait` waits for it to end, as long as the user doesn't send a message and no other
@@ -110,7 +112,8 @@ impl Agent {
     /// the user: not run, since the model has yet to say anything back. Models re-waited
     /// without answering, once per message the user typed meanwhile. The refusal holds for the
     /// rest of that reply's calls; a reply that says something counts as answered, and a plain
-    /// look, with no `wait`, always runs.
+    /// look, with no `wait`, always runs. Calls skipped for the message are looked past, so
+    /// their results don't bury the stop.
     pub(in crate::agent) fn unanswered_wait(
         &self,
         call: &ToolCall,
@@ -126,7 +129,7 @@ impl Agent {
         let reply = &self.messages[reply_at];
         let at = self.messages[..=reply_at]
             .iter()
-            .rposition(|message| message["role"] == "tool")?;
+            .rposition(|message| message["role"] == "tool" && !skipped_for_message(message))?;
         let text = self.messages[at]["content"].as_str().unwrap_or_default();
         let in_reply = |id: &str| {
             reply["tool_calls"]

@@ -34,6 +34,7 @@ pub(super) fn test_client_at(alias: &str, base_url: &str) -> Client {
         headers: Default::default(),
         tool_names: Default::default(),
         session_header: None,
+        ca_file: None,
         max_output: None,
         context_window: None,
         images: false,

@@ -54,7 +54,7 @@ fn images_become_text_when_the_model_cannot_see_them() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|part| part["text"] == super::IMAGE_OMITTED),
+            .any(|part| part["text"] == crate::llm::IMAGE_OMITTED),
         "{content}"
     );
     assert_eq!(
@@ -150,6 +150,7 @@ fn reasoning_without_encrypted_content_is_not_replayed() {
         headers: Default::default(),
         tool_names: Default::default(),
         session_header: None,
+        ca_file: None,
         max_output: None,
         context_window: None,
         images: false,
@@ -200,6 +201,7 @@ fn prepare_caps_output_from_remaining_context() {
         headers: Default::default(),
         tool_names: Default::default(),
         session_header: None,
+        ca_file: None,
         max_output: Some(4_000),
         context_window: Some(2_000),
         images: false,
@@ -226,6 +228,7 @@ fn a_chatgpt_plan_request_has_no_output_cap_and_no_key() {
         headers: Default::default(),
         tool_names: Default::default(),
         session_header: None,
+        ca_file: None,
         max_output: Some(4_000),
         context_window: Some(272_000),
         images: false,
@@ -285,6 +288,7 @@ fn mapped_tool_names_go_out_and_come_back() {
             ("web_search".to_string(), "search_web".to_string()),
         ]),
         session_header: None,
+        ca_file: None,
         max_output: None,
         context_window: None,
         images: false,
@@ -477,6 +481,7 @@ fn the_output_cap_never_goes_below_what_the_api_accepts() {
         headers: Default::default(),
         tool_names: Default::default(),
         session_header: None,
+        ca_file: None,
         max_output: Some(4_000),
         context_window: Some(100),
         images: false,
@@ -501,4 +506,98 @@ fn an_id_the_api_refuses_is_mapped_alike_on_the_call_and_its_output() {
     let sent = input[0]["call_id"].as_str().unwrap();
     assert_ne!(sent, long);
     assert_eq!(input[1]["call_id"], sent);
+}
+
+#[test]
+fn a_reply_with_only_reasoning_is_not_replayed_before_the_next_turn() {
+    let history = vec![
+        json!({"role": "user", "content": "hi"}),
+        json!({"role": "assistant", "content": "", "reasoning_items": [
+            {"type": "reasoning", "id": "rs_bare", "killi_origin": "m", "encrypted_content": "e"}
+        ]}),
+        json!({"role": "user", "content": "again"}),
+    ];
+    let input = convert_input(&history, true, &Default::default(), "m");
+    assert_eq!(
+        input,
+        [
+            json!({"role": "user", "content": "hi"}),
+            json!({"role": "user", "content": "again"}),
+        ],
+        "a bare reasoning item has no following item to anchor it: {input:?}"
+    );
+}
+
+#[test]
+fn reasoning_beside_a_tool_call_is_still_replayed() {
+    let history = vec![json!({"role": "assistant", "reasoning_items": [
+        {"type": "reasoning", "id": "rs", "killi_origin": "m", "encrypted_content": "e"}
+    ], "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}
+    ]})];
+    let input = convert_input(&history, true, &Default::default(), "m");
+    assert_eq!(input[0]["encrypted_content"], "e");
+    assert_eq!(input[1]["type"], "function_call");
+}
+
+/// The body a fixed history goes out as, written out in full: the provider's own tool
+/// names, the image the model cannot see turned into text, and the same bytes every time.
+#[test]
+fn the_prepared_body_is_the_same_every_time() {
+    let model = ResolvedModel {
+        alias: "m".into(),
+        model: "gpt-test".into(),
+        display_name: None,
+        protocol: crate::config::Protocol::Responses,
+        base_url: "http://localhost".into(),
+        api_key: "k".into(),
+        headers: Default::default(),
+        tool_names: BTreeMap::from([("bash".to_string(), "run_command".to_string())]),
+        session_header: None,
+        ca_file: None,
+        max_output: None,
+        context_window: None,
+        images: false,
+        thinking: Thinking::Off,
+        cache_control: false,
+        plan: None,
+    };
+    let messages = vec![
+        json!({"role": "system", "content": "rules"}),
+        json!({"role": "user", "content": [
+            {"type": "text", "text": "look"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        ]}),
+        json!({"role": "assistant", "content": "on it", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{\"cmd\":\"ls\"}"}},
+        ]}),
+        json!({"role": "tool", "tool_call_id": "c1", "content": "out"}),
+    ];
+    let tools = vec![json!({"type": "function", "function": {
+        "name": "bash", "description": "Run", "parameters": {"type": "object"},
+    }})];
+    let body: Value =
+        serde_json::from_slice(&prepare(&model, &messages, &tools, "k").unwrap().body).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "model": "gpt-test",
+            "instructions": "rules",
+            "input": [
+                {"role": "user", "content": [
+                    {"type": "input_text", "text": "look"},
+                    {"type": "input_text", "text": "[image omitted: this model can't see images]"},
+                ]},
+                {"role": "assistant", "content": "on it"},
+                {"type": "function_call", "call_id": "c1", "name": "run_command",
+                 "arguments": "{\"cmd\":\"ls\"}"},
+                {"type": "function_call_output", "call_id": "c1", "output": "out"},
+            ],
+            "tools": [{"type": "function", "name": "run_command", "description": "Run",
+                       "parameters": {"type": "object"}, "strict": false}],
+            "prompt_cache_key": "k",
+            "stream": true,
+            "store": false,
+        })
+    );
 }

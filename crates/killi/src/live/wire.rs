@@ -2,7 +2,6 @@
 //! and for a task's events one line per event until it ends.
 
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,6 +13,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{Entry, MAX_TASK_TIMEOUT, TASK_TIMEOUT};
+use crate::broker::{check_socket, ensure_socket_dir, own_user};
 
 /// The longest request line a session reads.
 const MAX_REQUEST: u64 = 16 * 1024;
@@ -93,15 +93,12 @@ pub struct Incoming {
 }
 
 /// Listens on `socket` for other sessions of this user and hands each request to the
-/// receiver; the connection waits for the reply.
+/// receiver; the connection waits for the reply. The folder and any socket already at that
+/// path must be this user's own, or a fake one could take a real session's place, so another
+/// user's are refused.
 pub fn listen(socket: &Path) -> Result<mpsc::UnboundedReceiver<Incoming>> {
-    if let Some(dir) = socket.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .with_context(|| format!("could not create {}", dir.display()))?;
-    }
+    ensure_socket_dir(socket, "session socket")?;
+    check_socket(socket, "session socket")?;
     let _ = fs::remove_file(socket);
     let listener = UnixListener::bind(socket)
         .with_context(|| format!("could not listen on {}", socket.display()))?;
@@ -183,6 +180,7 @@ pub async fn send(to: &Entry, request: Request) -> Result<Value> {
             to.pid
         )
     })?;
+    check_socket(socket, "session socket")?;
     let wait = match &request {
         Request::Ask { .. } => ASK_TIMEOUT,
         // A task answers once it ends, so its own limit plus the slack the session needs to
@@ -203,6 +201,9 @@ pub async fn send(to: &Entry, request: Request) -> Result<Value> {
         let mut stream = UnixStream::connect(socket)
             .await
             .with_context(|| format!("could not reach session {}", to.pid))?;
+        if !own_user(&stream) {
+            bail!("session {} answers on another user's socket", to.pid);
+        }
         stream
             .write_all(
                 format!("{}\n", serde_json::to_string(&Envelope { v: 2, request })?).as_bytes(),
@@ -233,9 +234,13 @@ pub async fn follow(to: &Entry, request: Request) -> Result<mpsc::UnboundedRecei
         .socket
         .as_ref()
         .ok_or_else(|| anyhow!("session {} runs headless (-p) and takes no tasks", to.pid))?;
+    check_socket(socket, "session socket")?;
     let mut stream = UnixStream::connect(socket)
         .await
         .with_context(|| format!("could not reach session {}", to.pid))?;
+    if !own_user(&stream) {
+        bail!("session {} answers on another user's socket", to.pid);
+    }
     stream
         .write_all(format!("{}\n", serde_json::to_string(&Envelope { v: 2, request })?).as_bytes())
         .await?;

@@ -63,6 +63,8 @@ fn loaded(messages: Vec<Value>) -> Loaded {
         swarms: HashMap::new(),
         agents: HashMap::new(),
         context: 0,
+        floor: 0,
+        version: None,
         choice: Choice::default(),
         goal: None,
         todos: None,
@@ -311,6 +313,48 @@ fn child_logs_skip_existing_names() {
 }
 
 #[test]
+fn a_folder_past_a_hundred_child_logs_still_gets_the_next_name() {
+    let root = std::env::temp_dir().join(format!("killi-child-many-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let parent = Session::open_new(root.join("1-1.jsonl")).unwrap();
+    fs::create_dir_all(&parent.dir).unwrap();
+    for n in 1..=101 {
+        fs::write(parent.dir.join(format!("agent-{n}.jsonl")), "taken").unwrap();
+    }
+    assert_eq!(parent.child_logs(), 101);
+    let (child, used) = parent.child(1).unwrap();
+    assert_eq!(used, 102, "the scan goes on past agent-100");
+    assert!(child.log_path.ends_with("agent-102.jsonl"));
+    let (_, next) = parent.child(used + 1).unwrap();
+    assert_eq!(next, 103);
+    drop(child);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn child_logs_counts_only_agent_logs() {
+    let root = std::env::temp_dir().join(format!("killi-child-count-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let session = Session::open_new(root.join("1-1.jsonl")).unwrap();
+    assert_eq!(session.child_logs(), 0, "no folder yet");
+    fs::create_dir_all(&session.dir).unwrap();
+    for name in [
+        "agent-1.jsonl",
+        "agent-2.jsonl",
+        "agent-x.jsonl",
+        "agent-3.txt",
+        "task-1.jsonl",
+        "result-1.txt",
+    ] {
+        fs::write(session.dir.join(name), "").unwrap();
+    }
+    assert_eq!(session.child_logs(), 2);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn discarding_removes_the_log_and_only_an_empty_folder() {
     let root = std::env::temp_dir().join(format!("killi-discard-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
@@ -544,6 +588,49 @@ fn a_switch_in_the_log_is_what_a_resume_runs_on() {
             model: Some("m/y".into()),
             effort: Some("low".into())
         }
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_logs_starting_version_and_last_floor_are_what_a_resume_reads() {
+    let dir = std::env::temp_dir().join(format!("killi-version-floor-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("1-1.jsonl");
+    let lines = [
+        json!({"type": "session", "id": "1-1", "version": "0.4.0", "model": "m/x"}),
+        json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
+    ];
+    fs::write(
+        &path,
+        lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+    )
+    .unwrap();
+    let report = load_reported(&path).unwrap();
+    assert_eq!(report.loaded.version.as_deref(), Some("0.4.0"));
+    assert_eq!(report.loaded.floor, 0, "no compaction left a floor");
+
+    let lines = [
+        json!({"type": "compaction", "cause": {"context": 9}, "floor": 12_345, "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "summary"},
+        ]}),
+        // A rewrite carries no floor; it must leave the one it never reset in the session.
+        json!({"type": "compaction", "cause": {"retracted": 2}, "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "summary"},
+        ]}),
+    ];
+    fs::write(
+        &path,
+        lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+    )
+    .unwrap();
+    let report = load_reported(&path).unwrap();
+    assert_eq!(report.loaded.floor, 12_345);
+    assert_eq!(
+        report.loaded.version, None,
+        "a log without a session entry resumes without a version to compare"
     );
     fs::remove_dir_all(dir).unwrap();
 }

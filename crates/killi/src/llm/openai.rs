@@ -7,8 +7,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    Delta, ErrorKind, Failure, IMAGE_OMITTED, Prepared, Reply, StreamParser, ToolCall, Usage,
-    arguments_valid, cap_output, classify_stream_error, truncate,
+    Delta, ErrorKind, Failure, MAX_STREAMED_CALLS, Prepared, Reply, StreamParser, ToolCall, Usage,
+    arguments_valid, cap_output, classify_stream_error, inverted_names, omitted_image,
+    session_name, truncate, wire_name,
 };
 use crate::config::{ResolvedModel, Thinking};
 
@@ -133,7 +134,7 @@ fn omit_images(messages: &mut [Value]) {
         };
         for part in parts.iter_mut() {
             if part["type"] == "image_url" {
-                *part = json!({"type": "text", "text": IMAGE_OMITTED});
+                *part = omitted_image("text");
             }
         }
     }
@@ -205,10 +206,8 @@ fn map_history_calls(messages: &mut [Value], tool_names: &BTreeMap<String, Strin
         .filter_map(Value::as_array_mut)
         .flatten()
     {
-        if let Some(name) = call["function"]["name"].as_str().map(str::to_string)
-            && let Some(wire) = tool_names.get(&name)
-        {
-            call["function"]["name"] = json!(wire);
+        if let Some(name) = call["function"]["name"].as_str() {
+            call["function"]["name"] = json!(wire_name(tool_names, name));
         }
     }
 }
@@ -219,19 +218,13 @@ fn map_tools(tools: &[Value], tool_names: &BTreeMap<String, String>) -> Vec<Valu
         .iter()
         .map(|tool| {
             let mut tool = tool.clone();
-            if let Some(name) = tool["function"]["name"].as_str().map(str::to_string)
-                && let Some(wire) = tool_names.get(&name)
-            {
-                tool["function"]["name"] = json!(wire);
+            if let Some(name) = tool["function"]["name"].as_str() {
+                tool["function"]["name"] = json!(wire_name(tool_names, name));
             }
             tool
         })
         .collect()
 }
-
-/// The most streamed tool calls one reply keeps, so a provider that floods or replays
-/// indices can't grow it without bound.
-const MAX_STREAMED_CALLS: usize = 128;
 
 #[derive(Default)]
 pub(super) struct Parser {
@@ -245,10 +238,7 @@ pub(super) struct Parser {
 impl Parser {
     pub(super) fn new(tool_names: &BTreeMap<String, String>) -> Self {
         Self {
-            names: tool_names
-                .iter()
-                .map(|(ours, wire)| (wire.clone(), ours.clone()))
-                .collect(),
+            names: inverted_names(tool_names),
             ..Parser::default()
         }
     }
@@ -408,9 +398,7 @@ impl StreamParser for Parser {
     fn finish(&mut self, reply: &mut Reply) -> Result<(), Failure> {
         // A name can arrive in pieces, so it maps back to the session's once whole.
         for call in &mut reply.tool_calls {
-            if let Some(ours) = self.names.get(&call.name) {
-                call.name = ours.clone();
-            }
+            call.name = session_name(&self.names, &call.name);
         }
         if !self.done && reply.finish_reason.is_none() {
             return Err(Failure::of(

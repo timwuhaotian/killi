@@ -10,13 +10,15 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) binary=killi-arm64; key=sha256-arm64 ;;
   Linux-x86_64) binary=killi-linux-x64; key=sha256-linux-x64 ;;
   Linux-aarch64|Linux-arm64) binary=killi-linux-arm64; key=sha256-linux-arm64 ;;
-  *) echo "killi runs on Apple Silicon macOS and Linux (x64, arm64) only" >&2; exit 1 ;;
+  *) echo "killi runs on macOS (arm64) and Linux (x64, arm64) only" >&2; exit 1 ;;
 esac
 
-tmp=$(mktemp)
+mkdir -p "$dest"
+# Stage beside the target so the last step is a same-directory atomic rename.
+tmp=$(mktemp "$dest/.killi.tmp.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
-curl -fsSL --retry 3 --retry-all-errors --retry-delay 1 --connect-timeout 10 --max-time 300 "$base/$binary" -o "$tmp"
-toml=$(curl -fsSL --retry 3 --retry-all-errors --retry-delay 1 --connect-timeout 10 --max-time 300 "$base/latest.toml")
+curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --retry-delay 1 --connect-timeout 10 --max-time 300 "$base/$binary" -o "$tmp"
+toml=$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --retry-delay 1 --connect-timeout 10 --max-time 300 "$base/latest.toml")
 expected=$(printf '%s\n' "$toml" | sed -n "s/^$key = \"\(.*\)\"/\1/p")
 if [ "$binary" = "killi-arm64" ] && [ -z "$expected" ]; then
   expected=$(printf '%s\n' "$toml" | sed -n 's/^sha256 = "\(.*\)"/\1/p')
@@ -34,7 +36,6 @@ else
 fi
 [ -n "$expected" ] && [ "$expected" = "$actual" ] || { echo "checksum mismatch; not installing" >&2; exit 1; }
 
-mkdir -p "$dest"
 # Skill and MCP installers (npx skills, add-mcp) detect killi by this folder.
 mkdir -p "$HOME/.killi"
 chmod 755 "$tmp"

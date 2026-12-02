@@ -24,7 +24,7 @@ impl Mcp {
             names => names,
         };
         Some(json!({"type": "function", "function": {
-            "name": "mcp",
+            "name": crate::tools::route::MCP,
             "description": format!("Use tools on MCP servers: {names}. Call with only `server` to list its tools and their arguments, then with `tool` and `arguments` to run one."),
             "parameters": {"type": "object", "properties": {
                 "server": {"type": "string"},
@@ -64,7 +64,7 @@ impl Mcp {
                 Ok(tools) => {
                     for tool in tools {
                         let tool_name = tool["name"].as_str().unwrap_or_default();
-                        let native = native_name(name, tool_name);
+                        let native = crate::tools::route::native_name(name, tool_name);
                         self.native
                             .insert(native.clone(), (name.clone(), tool_name.to_string()));
                         definitions.push(json!({"type": "function", "function": {
@@ -197,7 +197,7 @@ impl Mcp {
         }
     }
 
-    async fn tools(&self, server: &str) -> Result<Vec<Value>> {
+    pub(super) async fn tools(&self, server: &str) -> Result<Vec<Value>> {
         if let Some(tools) = self.listed.borrow().get(server) {
             return Ok(tools.clone());
         }
@@ -382,19 +382,4 @@ fn image_note(part: &Value) -> String {
         .as_str()
         .map_or(0, |data| data.len() * 3 / 4 / 1024);
     format!("[image omitted: {mime} ({kb} KB not shown)]")
-}
-
-/// `mcp__server__tool`, limited to the characters and length tool names allow.
-fn native_name(server: &str, tool: &str) -> String {
-    format!("mcp__{server}__{tool}")
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(64)
-        .collect()
 }

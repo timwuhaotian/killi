@@ -101,6 +101,22 @@ fn a_terminal_without_osc9_gets_a_plain_bell_never_a_script() {
 }
 
 #[test]
+fn the_resume_list_tells_sessions_that_began_alike_by_where_they_were_left() {
+    assert_eq!(
+        session_prompts("fix the build", "fix the build"),
+        "fix the build"
+    );
+    assert_eq!(
+        session_prompts("fix the  build", "now\tadd a test for it"),
+        "fix the build → now add a test for it"
+    );
+    let long = "x".repeat(200);
+    let row = session_prompts(&long, &long.replace('x', "y"));
+    assert_eq!(row.chars().filter(|c| *c == 'x').count(), 32);
+    assert_eq!(row.chars().filter(|c| *c == 'y').count(), 36);
+}
+
+#[test]
 fn a_status_report_is_osc_7501_with_its_text_in_base64() {
     assert_eq!(
         status_sequence(TermState::Working, ""),
@@ -511,22 +527,6 @@ fn typing_in_a_picker_fuzzy_filters_its_options() {
     assert!(picker.choice().is_none());
     picker.filter(String::new());
     assert_eq!(picker.shown.len(), 4);
-}
-
-#[test]
-fn the_resume_list_tells_sessions_that_began_alike_by_where_they_were_left() {
-    assert_eq!(
-        session_prompts("fix the build", "fix the build"),
-        "fix the build"
-    );
-    assert_eq!(
-        session_prompts("fix the  build", "now\tadd a test for it"),
-        "fix the build → now add a test for it"
-    );
-    let long = "x".repeat(200);
-    let row = session_prompts(&long, &long.replace('x', "y"));
-    assert_eq!(row.chars().filter(|c| *c == 'x').count(), 32);
-    assert_eq!(row.chars().filter(|c| *c == 'y').count(), 36);
 }
 
 #[test]

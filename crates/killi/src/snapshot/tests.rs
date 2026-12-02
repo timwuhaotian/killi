@@ -132,6 +132,39 @@ fn a_failed_undo_keeps_its_snapshot() {
 }
 
 #[test]
+fn an_undo_given_up_on_keeps_its_snapshot() {
+    let root = std::env::temp_dir().join(format!("killi-snap-cancel-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join("a.txt"), "one").unwrap();
+    let mut snaps = Snapshots::new(&root);
+    snaps.git_dir = root.with_extension("shadow-cancel.git");
+    let _ = fs::remove_dir_all(&snaps.git_dir);
+    snaps.take();
+    fs::write(root.join("a.txt"), "two").unwrap();
+    let work = snaps.start_undo().unwrap();
+    let cancel = work.canceler();
+    cancel.cancel();
+    let refused = snaps.commit_undo(work.run()).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("given up on"),
+        "{refused:#}"
+    );
+    assert_eq!(snaps.taken(), 1, "the canceled undo keeps its snapshot");
+    assert_eq!(
+        fs::read_to_string(root.join("a.txt")).unwrap(),
+        "two",
+        "the canceled git never ran"
+    );
+    let changes = snaps.undo().unwrap();
+    assert_eq!(changes, ["M\ta.txt"], "the retry undoes the turn");
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "one");
+    assert_eq!(snaps.taken(), 0);
+    fs::remove_dir_all(&snaps.git_dir).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_failed_snapshot_makes_undo_refuse_once_without_turning_undo_off() {
     let root = std::env::temp_dir().join(format!("killi-snap-skip-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

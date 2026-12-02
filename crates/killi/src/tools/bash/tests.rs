@@ -716,6 +716,11 @@ async fn a_finished_task_keeps_only_what_the_model_has_not_read() {
         "{}",
         &out.text[..120]
     );
+    assert!(
+        out.text.contains("Retained output: /") && !out.text.contains("Full output"),
+        "the head was dropped, so the spill holds only what was retained: {}",
+        &out.text[..200]
+    );
     assert_eq!(held(2).0, 0);
     assert_eq!(
         task_output(&ctx, &json!({"id": 1}), &never).await.text,
@@ -793,4 +798,22 @@ fn spilled_output_is_private_to_this_user() {
     assert_eq!(mode(&first), 0o600);
     assert_eq!(mode(&ctx.spill_dir), 0o700);
     assert_eq!(fs::read_to_string(&second).unwrap(), "secret");
+}
+
+#[test]
+fn a_dropped_head_names_the_spill_retained_output() {
+    let ctx = ctx();
+    let output: String = (1..=3000).map(|n| format!("{n}\n")).collect();
+    let text = tail(&ctx, &output, 700);
+    assert!(
+        text.starts_with("[Showing lines 1001-3000 of 3000. Retained output: /"),
+        "{}",
+        &text[..120]
+    );
+    assert!(
+        text.contains(" The first 700 bytes were not kept.]"),
+        "{}",
+        &text[..200]
+    );
+    let _ = fs::remove_dir_all(&ctx.spill_dir);
 }

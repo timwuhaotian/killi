@@ -96,7 +96,7 @@ def provider(log):
             last = text_of(messages[-1]) if messages else ""
             prompt, steps = "", 0
             for m in reversed(messages):
-                if m.get("role") == "user" and not text_of(m).lstrip().startswith("<system-reminder>"):
+                if m.get("role") == "user" and prompt_of(m):
                     prompt = prompt_of(m)
                     break
                 steps += m.get("role") == "assistant"
