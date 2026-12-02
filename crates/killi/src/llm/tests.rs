@@ -522,7 +522,9 @@ fn a_cut_off_call_in_history_is_sent_back_valid_by_every_protocol() {
         let send = || {
             let prepared = match protocol {
                 Protocol::OpenAi => openai::prepare(&model, &history, &[], "k"),
-                Protocol::Anthropic => anthropic::prepare(&model, &history, &[], &Default::default()),
+                Protocol::Anthropic => {
+                    anthropic::prepare(&model, &history, &[], &Default::default())
+                }
                 Protocol::Responses => responses::prepare(&model, &history, &[], "k"),
                 Protocol::CommandCode => commandcode::prepare(&model, &history, &[], "k"),
             };

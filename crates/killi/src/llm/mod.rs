@@ -27,9 +27,8 @@ use error::{
     excerpt, transport_failure,
 };
 use history::{
-    MAX_STREAMED_CALLS, arguments_object, arguments_valid, content_text, image_url,
-    inverted_names, json_arguments, omitted_image, session_name, system_text, wire_id,
-    wire_id_value, wire_name,
+    MAX_STREAMED_CALLS, arguments_object, arguments_valid, content_text, image_url, inverted_names,
+    json_arguments, omitted_image, session_name, system_text, wire_id, wire_id_value, wire_name,
 };
 use tokens::cap_output;
 
@@ -290,12 +289,9 @@ impl Client {
     fn prepare(&self, messages: &[Value], tools: &[Value], cache_key: &str) -> Result<Prepared> {
         let mut prepared = match self.model.protocol {
             Protocol::OpenAi => openai::prepare(&self.model, messages, tools, cache_key),
-            Protocol::Anthropic => anthropic::prepare(
-                &self.model,
-                messages,
-                tools,
-                &self.dropped.borrow(),
-            ),
+            Protocol::Anthropic => {
+                anthropic::prepare(&self.model, messages, tools, &self.dropped.borrow())
+            }
             Protocol::Responses => responses::prepare(&self.model, messages, tools, cache_key),
             Protocol::CommandCode => commandcode::prepare(&self.model, messages, tools, cache_key),
         }?;

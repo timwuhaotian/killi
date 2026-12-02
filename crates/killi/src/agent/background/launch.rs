@@ -392,7 +392,9 @@ impl Agent {
                     task.state = BgState::Stopped;
                     task.ended_ms = Some(live::now());
                     task.steers.clear();
-                    taken.and_then(|slot| slot.ok()).and_then(|mut slot| slot.take())
+                    taken
+                        .and_then(|slot| slot.ok())
+                        .and_then(|mut slot| slot.take())
                 }
             }
         };

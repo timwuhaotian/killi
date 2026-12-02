@@ -66,7 +66,6 @@ pub(in crate::tui) enum ModelPick {
     Advisor,
 }
 
-
 #[derive(Clone)]
 pub(in crate::tui) enum PickerChoice {
     Session(PathBuf),
@@ -90,7 +89,6 @@ pub(in crate::tui) enum PickerChoice {
     /// Close the list and carry on.
     Stay,
 }
-
 
 impl App {
     pub(in crate::tui) fn on_key_picker(&mut self, key: KeyEvent) -> Idle {

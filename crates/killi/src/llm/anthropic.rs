@@ -37,13 +37,19 @@ pub(super) fn prepare(
     body.insert("tools".into(), convert_tools(tools, &model.tool_names));
     body.insert(
         "messages".into(),
-        convert_messages(history, claude.is_some(), model.images, &model.tool_names, dropped).into(),
+        convert_messages(
+            history,
+            claude.is_some(),
+            model.images,
+            &model.tool_names,
+            dropped,
+        )
+        .into(),
     );
     let budget = claude.is_some_and(|v| v.budget_thinking());
     // A model that cannot turn thinking off refuses `disabled`; leaving the field out lets its
     // default (adaptive) stand instead of failing the whole request.
-    if !matches!(model.thinking, Thinking::Off) || claude.is_none_or(ClaudeVersion::can_disable)
-    {
+    if !matches!(model.thinking, Thinking::Off) || claude.is_none_or(ClaudeVersion::can_disable) {
         for (key, value) in thinking_params(&model.thinking, budget, max_tokens) {
             body.insert(key, value);
         }
@@ -360,7 +366,11 @@ fn assistant_blocks(
         .flatten()
         .filter(|item| replayable_thought(item, claude, dropped))
         .collect();
-    let calls: Vec<&Value> = message["tool_calls"].as_array().into_iter().flatten().collect();
+    let calls: Vec<&Value> = message["tool_calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
     let content = message["content"].as_str().unwrap_or_default();
     if let Some(blocks) = ordered_blocks(items, &thoughts, &calls, content, tool_names) {
         return blocks;
@@ -391,7 +401,10 @@ fn replayable_thought(item: &Value, claude: bool, dropped: &HashSet<String>) -> 
     match item["type"].as_str() {
         Some("redacted_thinking") => true,
         Some("thinking") => {
-            !claude || item.get("signature").is_some_and(|s| !dropped.contains(s.as_str().unwrap_or("")))
+            !claude
+                || item
+                    .get("signature")
+                    .is_some_and(|s| !dropped.contains(s.as_str().unwrap_or("")))
         }
         _ => false,
     }
@@ -408,7 +421,9 @@ fn ordered_blocks(
     content: &str,
     tool_names: &BTreeMap<String, String>,
 ) -> Option<Vec<Value>> {
-    let marker = items?.iter().find(|item| item.get("killi_blocks").is_some())?;
+    let marker = items?
+        .iter()
+        .find(|item| item.get("killi_blocks").is_some())?;
     let order = marker["killi_blocks"].as_array()?;
     let kinds: Vec<&str> = order
         .iter()
@@ -525,8 +540,16 @@ impl Parser {
         if self.order.len() < 2 || !self.order.contains(&"thinking") {
             return;
         }
-        let thoughts = self.order.iter().filter(|kind| **kind == "thinking").count();
-        let calls = self.order.iter().filter(|kind| **kind == "tool_use").count();
+        let thoughts = self
+            .order
+            .iter()
+            .filter(|kind| **kind == "thinking")
+            .count();
+        let calls = self
+            .order
+            .iter()
+            .filter(|kind| **kind == "tool_use")
+            .count();
         let canonical: Vec<&str> = std::iter::repeat_n("thinking", thoughts)
             .chain(self.order.contains(&"text").then_some("text"))
             .chain(std::iter::repeat_n("tool_use", calls))
@@ -535,7 +558,10 @@ impl Parser {
             return;
         }
         if let Some(first) = reply.reasoning_items.first_mut()
-            && matches!(first["type"].as_str(), Some("thinking" | "redacted_thinking"))
+            && matches!(
+                first["type"].as_str(),
+                Some("thinking" | "redacted_thinking")
+            )
         {
             first["killi_blocks"] = json!(self.order);
             if !self.texts.is_empty() {

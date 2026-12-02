@@ -482,9 +482,21 @@ fn disabled_thinking_is_left_out_where_the_model_refuses_it() {
             "`{model}` takes `disabled`"
         );
     }
-    assert!(!ClaudeVersion::parse("claude-fable-5-1").unwrap().can_disable());
-    assert!(ClaudeVersion::parse("claude-opus-4-8").unwrap().can_disable());
-    assert!(ClaudeVersion::parse("claude-haiku-5-5").unwrap().can_disable());
+    assert!(
+        !ClaudeVersion::parse("claude-fable-5-1")
+            .unwrap()
+            .can_disable()
+    );
+    assert!(
+        ClaudeVersion::parse("claude-opus-4-8")
+            .unwrap()
+            .can_disable()
+    );
+    assert!(
+        ClaudeVersion::parse("claude-haiku-5-5")
+            .unwrap()
+            .can_disable()
+    );
 }
 
 /// A reply stored the way `record_reply` stores one.
@@ -547,14 +559,18 @@ fn a_streamed_interleaved_reply_replays_in_its_own_order() {
     let message = stored(&reply);
     assert_eq!(
         message["reasoning_items"][0]["killi_blocks"],
-        json!(["thinking", "text", "tool_use", "thinking", "tool_use", "text"])
+        json!([
+            "thinking", "text", "tool_use", "thinking", "tool_use", "text"
+        ])
     );
     let history = vec![json!({"role": "user", "content": "go"}), message];
     let out = convert_messages(&history, true, false, &Default::default(), &HashSet::new());
     let blocks = out[1]["content"].as_array().unwrap();
     assert_eq!(
         block_kinds(blocks),
-        ["thinking", "text", "tool_use", "thinking", "tool_use", "text"],
+        [
+            "thinking", "text", "tool_use", "thinking", "tool_use", "text"
+        ],
         "{out:?}"
     );
     assert_eq!(blocks[1]["text"], "Checking.");
@@ -586,12 +602,18 @@ fn a_stored_mixed_message_replays_each_block_where_the_stream_delivered_it() {
     let blocks = assistant_blocks(&message, true, &Default::default(), &HashSet::new());
     assert_eq!(
         block_kinds(&blocks),
-        ["thinking", "text", "tool_use", "thinking", "tool_use", "text"]
+        [
+            "thinking", "text", "tool_use", "thinking", "tool_use", "text"
+        ]
     );
     assert_eq!(blocks[1], json!({"type": "text", "text": "Checking."}));
     assert_eq!(blocks[3]["thinking"], "again");
     assert_eq!(blocks[5], json!({"type": "text", "text": "It works!"}));
-    assert!(blocks.iter().all(|block| block.get("killi_blocks").is_none()));
+    assert!(
+        blocks
+            .iter()
+            .all(|block| block.get("killi_blocks").is_none())
+    );
 }
 
 #[test]

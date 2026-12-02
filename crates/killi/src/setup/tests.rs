@@ -82,7 +82,10 @@ async fn a_session_without_settings_takes_the_configured_defaults() {
         setup.settings.subagent_timeout,
         std::time::Duration::from_secs(crate::config::DEFAULT_SUBAGENT_TIMEOUT_MINUTES * 60)
     );
-    assert_eq!(setup.settings.max_steps, Some(crate::config::DEFAULT_MAX_STEPS));
+    assert_eq!(
+        setup.settings.max_steps,
+        Some(crate::config::DEFAULT_MAX_STEPS)
+    );
 }
 
 #[tokio::test]

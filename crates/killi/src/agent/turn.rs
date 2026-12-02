@@ -346,9 +346,13 @@ impl Agent {
         let first = self.date.is_empty();
         self.date = today.clone();
         Some(if first {
-            format!("Today's date is {today}. A reminder restates it if the day changes mid-session.")
+            format!(
+                "Today's date is {today}. A reminder restates it if the day changes mid-session."
+            )
         } else {
-            format!("The date changed. Today's date is {today}; rely on this over any earlier date.")
+            format!(
+                "The date changed. Today's date is {today}; rely on this over any earlier date."
+            )
         })
     }
 
@@ -395,7 +399,8 @@ impl Agent {
         let cap = self.swarm_parallel.get();
         // The cap is the user's, and the model needs it to size a swarm: a changed cap is said
         // again, so a swarm that was told of the old one uses the new one.
-        if self.depth == 0 && (swarming != self.swarm_announced || (swarming && cap != self.swarm_cap.get()))
+        if self.depth == 0
+            && (swarming != self.swarm_announced || (swarming && cap != self.swarm_cap.get()))
         {
             self.swarm_announced = swarming;
             self.swarm_cap.set(if swarming { cap } else { 0 });

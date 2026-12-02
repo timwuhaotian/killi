@@ -117,10 +117,7 @@ async fn ctrl_s_during_a_swarm_queues_first_and_interrupts_on_the_second_press()
         "{:?}",
         app.pending
     );
-    assert!(
-        app.on_key_busy(send()).await,
-        "the second press sends now"
-    );
+    assert!(app.on_key_busy(send()).await, "the second press sends now");
     assert!(app.send_now);
 
     let mut idle = test_app();
@@ -436,7 +433,11 @@ fn the_swarm_menu_marks_the_configured_default() {
         .filter(|item| item.description.contains("(default)"))
         .map(|item| item.value.as_str())
         .collect();
-    assert_eq!(marked, [format!("parallel {default}").as_str()], "{choices:?}");
+    assert_eq!(
+        marked,
+        [format!("parallel {default}").as_str()],
+        "{choices:?}"
+    );
 }
 
 #[test]

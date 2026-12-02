@@ -24,7 +24,9 @@ fn the_config_template_quotes_the_defaults() {
         "{template}"
     );
     assert!(
-        template.contains(&format!("subagent_timeout = {DEFAULT_SUBAGENT_TIMEOUT_MINUTES} ")),
+        template.contains(&format!(
+            "subagent_timeout = {DEFAULT_SUBAGENT_TIMEOUT_MINUTES} "
+        )),
         "{template}"
     );
     assert!(

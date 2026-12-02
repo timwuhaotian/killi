@@ -46,7 +46,12 @@ impl Agent {
     /// stores: the tool's text neutralized, and what the hooks say after it as killi's own
     /// reminder, which stays real. The note's own text is neutralized like the tool's, so a tag
     /// it quotes stays text.
-    pub(in crate::agent) async fn post_hook(&self, name: &str, args: &Value, output: &mut tools::Output) {
+    pub(in crate::agent) async fn post_hook(
+        &self,
+        name: &str,
+        args: &Value,
+        output: &mut tools::Output,
+    ) {
         let note = self.hook_note(name, args, &output.text).await;
         neutralize_in_place(&mut output.text);
         if let Some(note) = note {
@@ -56,7 +61,12 @@ impl Agent {
 
     /// What a call's PostToolUse hooks say about its raw result, as the reminder to append once
     /// the result is neutralized, with the note neutralized as well.
-    pub(in crate::agent) async fn hook_note(&self, name: &str, args: &Value, text: &str) -> Option<String> {
+    pub(in crate::agent) async fn hook_note(
+        &self,
+        name: &str,
+        args: &Value,
+        text: &str,
+    ) -> Option<String> {
         let after = self
             .hook(
                 "PostToolUse",

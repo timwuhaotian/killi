@@ -16,7 +16,10 @@ impl Agent {
                 "Plan mode is on, so MCP tools can't run; listing a server's tools with `mcp` stays allowed. Finish the plan and call exit_plan_mode.",
             ));
         }
-        if matches!(route, tools::route::Route::Write | tools::route::Route::Edit) {
+        if matches!(
+            route,
+            tools::route::Route::Write | tools::route::Route::Edit
+        ) {
             return Some(tools::Output::error(format!(
                 "Plan mode is on, so {} is blocked. Finish the plan and call exit_plan_mode.",
                 call.name

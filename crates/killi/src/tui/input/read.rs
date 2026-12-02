@@ -4,7 +4,10 @@
 use super::super::*;
 
 impl App {
-    pub(in crate::tui) async fn read_input(&mut self, keys: &mut EventStream) -> Result<Option<Input>> {
+    pub(in crate::tui) async fn read_input(
+        &mut self,
+        keys: &mut EventStream,
+    ) -> Result<Option<Input>> {
         if let Some(effort) = self.effort_later.take() {
             return Ok(Some(Input::Effort(effort)));
         }

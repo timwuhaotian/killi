@@ -76,9 +76,7 @@ use crate::agent::{
     Agent, Controls, DONE_MARK, Event, Image, MAX_ROUNDS, Outcome, PairConfig, PairControls,
     Question, Role, RoleCounts, Sink, Slot, Steered, Stop, Todo,
 };
-use crate::config::{
-    Config, DEFAULT_NOTIFY_AFTER_SECONDS, DEFAULT_RECAP, Thinking,
-};
+use crate::config::{Config, DEFAULT_NOTIFY_AFTER_SECONDS, DEFAULT_RECAP, Thinking};
 use crate::live;
 use crate::llm::{Client, ErrorKind, ProviderError, Usage};
 use crate::mcp::Mcp;
@@ -172,7 +170,6 @@ pub struct Start {
     /// A prompt to send as the first turn, from `killi "<prompt>"`.
     pub initial_prompt: Option<String>,
 }
-
 
 /// Puts the status line, the context meter, the effort choices and image pasting on the
 /// model the agent is on now, when the agent moved by itself, as a fallback to the backup

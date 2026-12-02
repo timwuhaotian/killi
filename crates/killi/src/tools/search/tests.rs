@@ -54,11 +54,7 @@ fn grep_shows_context_and_other_output_modes() {
 #[test]
 fn a_file_names_itself_once_per_block_of_matches() {
     let dir = tree();
-    std::fs::write(
-        dir.join("blocks.txt"),
-        "needle\na\nb\nc\nd\nneedle\ne\nf\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("blocks.txt"), "needle\na\nb\nc\nd\nneedle\ne\nf\n").unwrap();
     // Two matches that are close enough for their context to overlap: one name for the run.
     let out = grep_blocking(
         &dir,
@@ -234,7 +230,11 @@ fn glob_stops_at_the_byte_limit_with_the_byte_wording() {
         std::fs::write(sub.join(format!("{segment}.txt")), "x").unwrap();
     }
     let out = glob_blocking(&dir, &dir, &json!({"pattern": "**/*.txt"}));
-    assert!(out.text.len() <= crate::tools::MAX_BYTES + 160, "{}", out.text.len());
+    assert!(
+        out.text.len() <= crate::tools::MAX_BYTES + 160,
+        "{}",
+        out.text.len()
+    );
     let note = &out.text[out.text.len().saturating_sub(160)..];
     assert!(
         note.contains("[50KB limit reached; showing ") && note.contains(" of 1000 matches."),
@@ -255,7 +255,8 @@ fn glob_keeps_the_results_cap_wording_for_max_files() {
     }
     let out = glob_blocking(&dir, &dir, &json!({"pattern": "*.txt"}));
     assert!(
-        out.text.contains("[1000 results limit reached; narrow the pattern or path.]"),
+        out.text
+            .contains("[1000 results limit reached; narrow the pattern or path.]"),
         "{}",
         &out.text[out.text.len().saturating_sub(160)..]
     );

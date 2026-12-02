@@ -154,7 +154,10 @@ pub(crate) fn check_socket(socket: &Path, what: &str) -> Result<()> {
         Ok(meta) if meta.file_type().is_socket() && meta.uid() == unsafe { libc::getuid() } => {
             Ok(())
         }
-        Ok(_) => bail!("{} is not this user's {what}; not using it", socket.display()),
+        Ok(_) => bail!(
+            "{} is not this user's {what}; not using it",
+            socket.display()
+        ),
     }
 }
 

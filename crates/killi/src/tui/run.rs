@@ -4,7 +4,7 @@ mod provider;
 use super::*;
 #[cfg(test)]
 pub(super) use drive::{finish_snapshot, wants_recap};
-pub(super) use drive::{flush_recap, prompt_turn, wake_turn, wait_undo};
+pub(super) use drive::{flush_recap, prompt_turn, wait_undo, wake_turn};
 #[cfg(test)]
 pub(super) use provider::provider_switch_notice;
 pub(super) use provider::{provider_add, provider_custom, provider_custom_add};

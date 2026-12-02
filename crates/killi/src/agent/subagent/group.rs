@@ -140,7 +140,11 @@ impl Agent {
     }
 
     /// A member's report with its counts on the screen, its usage added to this agent's.
-    pub(super) fn child_ended(&mut self, mut output: tools::Output, stats: Option<&Stats>) -> tools::Output {
+    pub(super) fn child_ended(
+        &mut self,
+        mut output: tools::Output,
+        stats: Option<&Stats>,
+    ) -> tools::Output {
         if let Some(stats) = stats {
             add_stats(&mut self.stats, stats);
             if !output.is_error {

@@ -13,8 +13,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Delta, ErrorKind, Failure, MAX_STREAMED_CALLS, Prepared, Reply, StreamParser, ToolCall,
-    arguments_object, cap_output, classify_stream_status, content_text, image_url,
-    inverted_names, omitted_image, session_name, system_text, truncate, wire_id, wire_name,
+    arguments_object, cap_output, classify_stream_status, content_text, image_url, inverted_names,
+    omitted_image, session_name, system_text, truncate, wire_id, wire_name,
 };
 use crate::config::{ResolvedModel, Thinking};
 

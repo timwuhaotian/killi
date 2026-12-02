@@ -227,7 +227,12 @@ impl App {
     }
 
     /// A /pair setup's model list for a role, preselected on the remembered pick.
-    pub(in crate::tui) fn open_pair_model_picker(&mut self, config: &Config, role: Role, current: &str) {
+    pub(in crate::tui) fn open_pair_model_picker(
+        &mut self,
+        config: &Config,
+        role: Role,
+        current: &str,
+    ) {
         let options: Vec<_> = config
             .models
             .iter()

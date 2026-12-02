@@ -1,5 +1,5 @@
-use super::*;
 use super::fuzzy::fuzzy_match;
+use super::*;
 
 fn entry(name: &str, aliases: &[&str], description: &str) -> Entry {
     Entry {

@@ -260,11 +260,23 @@ async fn claude_shaped_settings_add_their_command_hooks_after_the_toml_ones() {
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "toml\nsettings\n");
     // The matcher is Claude's tool name; killi's own matches it case-insensitively.
     let edit = hooks
-        .run("PreToolUse", Some("edit"), &cwd, "s1", tool_payload("edit", &json!({}), None))
+        .run(
+            "PreToolUse",
+            Some("edit"),
+            &cwd,
+            "s1",
+            tool_payload("edit", &json!({}), None),
+        )
         .await;
     assert!(edit.block.is_some());
     let bash = hooks
-        .run("PreToolUse", Some("bash"), &cwd, "s1", tool_payload("bash", &json!({}), None))
+        .run(
+            "PreToolUse",
+            Some("bash"),
+            &cwd,
+            "s1",
+            tool_payload("bash", &json!({}), None),
+        )
         .await;
     assert!(bash.block.is_none());
 }
@@ -274,6 +286,7 @@ fn settings_that_do_not_parse_add_nothing() {
     let mut hooks = HooksConfig::default();
     hooks.add_settings("{not json");
     hooks.add_settings(r#"{"hooks": []}"#);
-    hooks.add_settings(r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": " "}]}]}}"#);
+    hooks
+        .add_settings(r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": " "}]}]}}"#);
     assert!(hooks.is_empty());
 }

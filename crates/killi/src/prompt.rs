@@ -177,9 +177,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let prompt = build(&dir, &Skills::default(), "guide", &[]);
         assert!(
-            prompt
-                .text
-                .contains("# Environment\n- Working directory: "),
+            prompt.text.contains("# Environment\n- Working directory: "),
             "{}",
             prompt.text
         );

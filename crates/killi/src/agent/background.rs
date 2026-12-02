@@ -19,9 +19,9 @@ use tokio::sync::{Semaphore, mpsc};
 
 use super::*;
 
+mod launch;
 mod resume;
 mod wait;
-mod launch;
 
 pub(super) use launch::moved_note;
 

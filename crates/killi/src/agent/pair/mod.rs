@@ -11,9 +11,9 @@ mod drive;
 mod prompts;
 mod types;
 
-pub use types::*;
 #[cfg(test)]
 pub use prompts::*;
+pub use types::*;
 
 #[cfg(test)]
 mod tests;

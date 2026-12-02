@@ -62,10 +62,17 @@ fn each_turn_eases_rests_and_melts_between_the_k_and_the_cube() {
         (BREATH + resting, 2.0 * BREATH - 0.05),
     ] {
         let (at_a, at_b) = (pose(a, None), pose(b, None));
-        assert_eq!((at_a.turn, at_a.melted), (at_b.turn, at_b.melted), "resting");
+        assert_eq!(
+            (at_a.turn, at_a.melted),
+            (at_b.turn, at_b.melted),
+            "resting"
+        );
         // At rest it only breathes in, toward full.
         assert!(
-            at_a.swell < at_b.swell && at_a.lit < at_b.lit && at_b.swell <= SWELL && at_b.lit <= 1.0,
+            at_a.swell < at_b.swell
+                && at_a.lit < at_b.lit
+                && at_b.swell <= SWELL
+                && at_b.lit <= 1.0,
             "{:?} then {:?}",
             at_a,
             at_b

@@ -28,7 +28,11 @@ impl App {
     /// Keys for the slash and `@` menus: ↑↓ choose; Tab or Enter runs a command at the start of
     /// the prompt, completes a skill, a later command or a path and fills in an argument; Esc
     /// closes it (the `/` or `@` is then plain text). None lets the key through.
-    pub(in crate::tui) fn on_key_menu(&mut self, key: KeyEvent, menu: &Suggestions) -> Option<Idle> {
+    pub(in crate::tui) fn on_key_menu(
+        &mut self,
+        key: KeyEvent,
+        menu: &Suggestions,
+    ) -> Option<Idle> {
         let count = menu.items.len();
         let selected = self.menu_selected.min(count - 1);
         match key.code {

@@ -12,7 +12,13 @@ impl Agent {
     }
 
     /// A subagent ready to run `prompt`, or why it couldn't start.
-    pub(super) fn child(&mut self, label: &str, slot: Option<Slot>, fork: bool, prompt: String) -> Job {
+    pub(super) fn child(
+        &mut self,
+        label: &str,
+        slot: Option<Slot>,
+        fork: bool,
+        prompt: String,
+    ) -> Job {
         let route = Route::default();
         self.subagent(label, slot, fork, &route)
             .map(|agent| Child {

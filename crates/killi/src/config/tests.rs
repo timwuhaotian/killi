@@ -127,8 +127,7 @@ fn a_grok_plan_needs_no_key_and_its_token_goes_only_to_xai() {
     assert_eq!(model.base_url, super::GROK_BASE_URL);
     assert!(!config.missing_key(Some("grok/grok-4.7")));
     assert_eq!(config.first_keyed(), None, "a plan is not a keyed provider");
-    let chat: super::Config =
-        toml::from_str(&format!("{source}protocol = \"openai\"\n")).unwrap();
+    let chat: super::Config = toml::from_str(&format!("{source}protocol = \"openai\"\n")).unwrap();
     assert!(chat.resolve(Some("grok/grok-4.7")).is_err());
 }
 
@@ -171,7 +170,10 @@ fn signing_in_adds_the_provider_and_its_models_once() {
     );
     assert_eq!(model.support_efforts, ["low", "high"]);
     assert_eq!(model.capabilities, ["image_in", "thinking", "tool_use"]);
-    assert_eq!(config.resolve(None).unwrap().plan, Some(super::Plan::ChatGpt));
+    assert_eq!(
+        config.resolve(None).unwrap().plan,
+        Some(super::Plan::ChatGpt)
+    );
 
     let (again, _, existed, none) =
         super::with_models(&text, &chatgpt(vec![plan_model("gpt-a")])).unwrap();

@@ -183,8 +183,7 @@ async fn a_symlinked_socket_folder_is_refused() {
     let real = tmp.join("real");
     fs::create_dir_all(&real).unwrap();
     std::os::unix::fs::symlink(&real, tmp.join("link")).unwrap();
-    let error = listen(&tmp.join("link/1.sock"))
-        .expect_err("a symlinked folder is refused");
+    let error = listen(&tmp.join("link/1.sock")).expect_err("a symlinked folder is refused");
     assert!(
         error.to_string().contains("not this user's own folder"),
         "{error:#}"
@@ -213,7 +212,10 @@ async fn listen_and_send_refuse_a_pre_created_foreign_socket() {
         error.to_string().contains("not this user's session socket"),
         "{error:#}"
     );
-    assert!(follow(&to, Request::List).await.is_err(), "follow refuses it too");
+    assert!(
+        follow(&to, Request::List).await.is_err(),
+        "follow refuses it too"
+    );
     fs::remove_dir_all(&dir).unwrap();
 }
 

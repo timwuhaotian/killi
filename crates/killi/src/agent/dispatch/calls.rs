@@ -99,7 +99,11 @@ impl Agent {
         tools::route::route(name, self.settings.mcp.is_native(name))
     }
 
-    pub(in crate::agent) async fn dispatch(&mut self, call: &ToolCall, args: &Value) -> tools::Output {
+    pub(in crate::agent) async fn dispatch(
+        &mut self,
+        call: &ToolCall,
+        args: &Value,
+    ) -> tools::Output {
         let args = args.clone();
         if self.controls.plan.get()
             && let Some(output) = self.plan_block(call, &args)
@@ -138,7 +142,9 @@ impl Agent {
                     "Only the main session changes the user's memory. Read it with `memory` if you need it, and report anything worth keeping to your parent.",
                 )
             }
-            tools::route::Route::Memory if crate::memory::learns(&args) && self.learned_this_turn => {
+            tools::route::Route::Memory
+                if crate::memory::learns(&args) && self.learned_this_turn =>
+            {
                 tools::Output::error(
                     "You already learned one note this turn; keep this one until the user shows it again.",
                 )
@@ -165,20 +171,16 @@ impl Agent {
                     "Subagents can't start or message other subagents. Do the assigned work yourself and report any blockers to your parent.",
                 )
             }
-            tools::route::Route::Subagent | tools::route::Route::Swarm => {
-                tools::Output::error(
-                    "Subagents can't start other subagents. Do the assigned work yourself and report any blockers to your parent.",
-                )
-            }
-            tools::route::Route::Message => {
-                tools::Output::error(match tools::uint(&args, "id") {
-                    Some(id) => format!(
-                        "No subagent works in the background as task {id}; agent_message reaches only those (an agent or agent_swarm result names its task)."
-                    ),
-                    None => "agent_message needs `id`, the task an agent call moved to the background."
-                        .to_string(),
-                })
-            }
+            tools::route::Route::Subagent | tools::route::Route::Swarm => tools::Output::error(
+                "Subagents can't start other subagents. Do the assigned work yourself and report any blockers to your parent.",
+            ),
+            tools::route::Route::Message => tools::Output::error(match tools::uint(&args, "id") {
+                Some(id) => format!(
+                    "No subagent works in the background as task {id}; agent_message reaches only those (an agent or agent_swarm result names its task)."
+                ),
+                None => "agent_message needs `id`, the task an agent call moved to the background."
+                    .to_string(),
+            }),
             _ => {
                 // Only the top-level agent hears the user; a subagent waits out its own commands.
                 let steer = (self.depth == 0).then(|| self.controls.steer.clone());

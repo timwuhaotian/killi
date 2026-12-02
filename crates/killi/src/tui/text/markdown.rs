@@ -5,12 +5,12 @@ mod inline;
 mod lang;
 mod table;
 
-pub(in crate::tui::text) use inline::inline;
+pub use highlight::highlight;
 #[cfg(test)]
 pub(in crate::tui::text) use inline::code;
+pub(in crate::tui::text) use inline::inline;
 pub use lang::Lang;
 pub use table::render_table;
-pub use highlight::highlight;
 
 /// What a line of Markdown adds: a styled row, a code row the width wraps with no indent of
 /// its own, or a finished table, left as its source rows so it can be laid out for any width.
