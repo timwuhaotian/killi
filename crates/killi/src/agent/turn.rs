@@ -99,6 +99,12 @@ impl Agent {
         // The notes so far are one-shot; the hook's context comes again with a prompt sent again.
         let carried = notes.clone();
         notes.extend(submitted.context);
+        // The first request carries the date, so a session that starts (or resumes) late in
+        // the day never works from one the fixed prompt couldn't hold. It follows the carried
+        // notes: a taken-back prompt clears the day, so the resent one says it again.
+        if let Some(note) = self.note_date() {
+            notes.push(note);
+        }
         // Messages left while the session was idle, and reports from background work, come
         // before the prompt, so it stays last.
         self.push_peer_notes()?;
@@ -142,8 +148,11 @@ impl Agent {
         // Calls a message typed meanwhile skipped, not yet re-checked at a would-be end
         // of the turn: the work they were for may still be standing.
         let mut skipped_unchecked = false;
-        // A skill's turn that ends before any tool call is asked to go on (`unfinished`).
-        let skill = crate::skills::typed(user).is_some();
+        // A turn of the user's that ends before any tool call is asked to go on once
+        // (`unfinished`): the reminder licenses a one-sentence confirmation, so it
+        // isn't sent twice. Only the user's own turns (`typed`): a subagent's, pair
+        // role's or peer task's short reply is a report another agent consumes.
+        let mut told_unstarted = false;
         let mut called = false;
         let (cap, _) = self.step_limit();
         let mut steps: u32 = 0;
@@ -222,10 +231,14 @@ impl Agent {
                 if !truncated
                     && told_unfinished < MAX_UNFINISHED
                     && !self.background_working()
-                    && let Some((notice, note)) = unfinished(&reply.text, skill && !called)
+                    && let Some((notice, note)) = unfinished(
+                        &reply.text,
+                        typed && !called && !told_unstarted && continued_text.is_empty(),
+                    )
                 {
                     let again = told_unfinished > 0;
                     told_unfinished += 1;
+                    told_unstarted |= note == UNSTARTED;
                     (self.sink)(Event::Notice(
                         if again {
                             "The reply stopped short again. Asked the agent to go on once more."
@@ -235,6 +248,11 @@ impl Agent {
                         .into(),
                     ));
                     self.push(json!({"role": "user", "content": if again { ANNOUNCED_AGAIN } else { note }}))?;
+                    // An unstarted bounce may have sent back a complete short answer:
+                    // keep it in the turn's answer, as the open-task reminder does.
+                    if note == UNSTARTED && !again {
+                        self.hold_reply(&mut held, &reply.text);
+                    }
                     continue;
                 }
                 // `-p` stops everything as it exits, so only a session that goes on asks.
@@ -329,6 +347,27 @@ impl Agent {
         }
     }
 
+    /// The date the model hasn't heard yet: today's at the first request, or the new one once
+    /// the day changes under the session. None while the date it last heard still holds; the
+    /// system prompt is fixed at startup, so the date can't live there.
+    fn note_date(&mut self) -> Option<String> {
+        let today = crate::prompt::today();
+        if today == self.date {
+            return None;
+        }
+        let first = self.date.is_empty();
+        self.date = today.clone();
+        Some(if first {
+            format!(
+                "Today's date is {today}. A reminder restates it if the day changes mid-session."
+            )
+        } else {
+            format!(
+                "The date changed. Today's date is {today}; rely on this over any earlier date."
+            )
+        })
+    }
+
     /// Everything that goes into the conversation between steps: compaction when it's due,
     /// then messages typed meanwhile, a plan- or swarm-mode change and finished background
     /// tasks. Compaction runs first so nothing just pushed is summarized away.
@@ -346,6 +385,13 @@ impl Agent {
                     "Compaction failed: {error:#}. Continuing without it."
                 )));
             }
+        }
+        // The first date rides with the prompt; one whose day turned since is said again
+        // before the model answers, so it never works from yesterday's date.
+        if !self.date.is_empty()
+            && let Some(note) = self.note_date()
+        {
+            self.push(json!({"role": "user", "content": format!("<system-reminder>{note}</system-reminder>")}))?;
         }
         let steered: Vec<_> = self.controls.steer.borrow_mut().drain(..).collect();
         let steered_any = !steered.is_empty();
@@ -365,7 +411,8 @@ impl Agent {
         let cap = self.swarm_parallel.get();
         // The cap is the user's, and the model needs it to size a swarm: a changed cap is said
         // again, so a swarm that was told of the old one uses the new one.
-        if self.depth == 0 && (swarming != self.swarm_announced || (swarming && cap != self.swarm_cap.get()))
+        if self.depth == 0
+            && (swarming != self.swarm_announced || (swarming && cap != self.swarm_cap.get()))
         {
             self.swarm_announced = swarming;
             self.swarm_cap.set(if swarming { cap } else { 0 });
@@ -463,6 +510,8 @@ impl Agent {
         }
         self.messages = Rc::new(kept);
         self.accounted_messages = self.accounted_messages.min(prompt.at);
+        // The prompt carried the date and none of it was seen: the resent one says it again.
+        self.date.clear();
         let mut notes = prompt.notes;
         notes.append(&mut self.next_notes);
         self.next_notes = notes;

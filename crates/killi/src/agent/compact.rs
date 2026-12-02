@@ -4,7 +4,7 @@ use super::*;
 const COMPACT_AT_PERCENT: u64 = 60;
 
 /// The compaction limit for a model whose context window is unknown.
-pub(super) const DEFAULT_COMPACT_AT: u64 = 256_000;
+pub(super) const DEFAULT_COMPACT_AT: u64 = crate::config::DEFAULT_COMPACT_AT;
 /// User prompts kept word for word through a compaction, in characters (about 20k tokens).
 const KEPT_PROMPTS_CHARS: usize = 80_000;
 
@@ -202,13 +202,20 @@ impl Agent {
             self.messages[0].clone(),
             json!({"role": "user", "content": summary}),
         ];
-        messages.extend(tail.iter().map(without_bound_thinking));
+        let strip_thinking = crate::llm::drops_signed_thinking(&self.client.model.model);
+        messages.extend(
+            tail.iter()
+                .map(|message| without_bound_thinking(message, strip_thinking)),
+        );
         self.session.record(&json!({
             "type": "compaction",
             "cause": {"context": context, "suffix": suffix, "limit": limit, "reserve": reserve, "kept_chars": kept_chars, "kept_messages": kept_messages},
             "messages": messages,
             // The calls that set the task list are gone from `messages`: a resume reads it here.
             "todos": self.todos,
+            // The size the compacted history can't shrink below, measured now so a resume
+            // picks it up: the session's own floor doesn't survive the log.
+            "floor": estimate_tokens(&messages),
         }))?;
         self.messages = Rc::new(messages);
         // The reminders for plan, swarm and reply mode, the goal and the other sessions went with
@@ -298,13 +305,19 @@ pub(super) fn tail_start(messages: &[Value], budget: u64) -> Option<usize> {
     start
 }
 
-/// A kept message as it follows the summary: whole, but without its signed thinking blocks.
-/// A signature binds a block to the history that produced it, which the compaction just
-/// replaced, and an API that checks it rejects the request; Anthropic's guidance for a
-/// compaction that keeps its tail is to drop them and keep the text and the calls. Reasoning
-/// in the other dialects is not bound to what came before it and stays as stored.
-fn without_bound_thinking(message: &Value) -> Value {
+/// A kept message as it follows the summary: whole, but with `strip` set, without its signed
+/// thinking blocks. A signature binds a block to the history that produced it, which the
+/// compaction just replaced, and an API that checks it rejects the request; Anthropic's
+/// guidance for a compaction that keeps its tail is to drop them and keep the text and the
+/// calls, which only a Claude whose thinking is adaptive allows. A budget-mode Claude and
+/// Anthropic-compatible providers like Kimi reject the request without the replayed
+/// reasoning, so they keep it. Reasoning in the other dialects is not bound to what came
+/// before it and stays as stored.
+fn without_bound_thinking(message: &Value, strip: bool) -> Value {
     let mut message = message.clone();
+    if !strip {
+        return message;
+    }
     let Some(object) = message.as_object_mut() else {
         return message;
     };

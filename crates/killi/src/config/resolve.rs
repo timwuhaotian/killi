@@ -3,6 +3,14 @@ use std::fs;
 
 use anyhow::{Context, Result, bail};
 
+/// A config path with a leading `~/` under the user's home, unchanged otherwise.
+fn expand_home(path: &str) -> String {
+    match path.strip_prefix("~/") {
+        Some(rest) => home().join(rest).display().to_string(),
+        None => path.to_string(),
+    }
+}
+
 impl Config {
     pub fn load() -> Result<Self> {
         let path = killi_home().join("config.toml");
@@ -13,7 +21,12 @@ impl Config {
             ),
             read => read.with_context(|| format!("could not read {}", path.display()))?,
         };
-        toml::from_str(&text).with_context(|| format!("invalid config in {}", path.display()))
+        let mut config: Self = toml::from_str(&text)
+            .with_context(|| format!("invalid config in {}", path.display()))?;
+        if let Ok(settings) = fs::read_to_string(killi_home().join("settings.json")) {
+            config.hooks.add_settings(&settings);
+        }
+        Ok(config)
     }
 
     pub fn resolve(&self, requested: Option<&str>) -> Result<ResolvedModel> {
@@ -88,6 +101,7 @@ impl Config {
             headers: provider.custom_headers.clone(),
             tool_names: provider.tool_names.clone(),
             session_header: provider.session_header.clone(),
+            ca_file: provider.ca_file.as_deref().map(expand_home),
             max_output: model.max_output_size,
             context_window: model.max_context_size,
             images: model.capabilities.iter().any(|c| c == "image_in"),

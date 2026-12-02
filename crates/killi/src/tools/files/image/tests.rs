@@ -247,6 +247,23 @@ async fn a_large_image_is_shrunk_to_a_jpeg_both_ways() {
     assert!((len as u64) < size);
 }
 
+#[test]
+fn an_unshrunk_image_too_large_to_send_whole_is_refused() {
+    if cfg!(target_os = "macos") {
+        return; // sips is always there; its failure is reported instead.
+    }
+    let err = after_shrink(
+        "big.png",
+        Path::new("/nowhere"),
+        "image/png",
+        UNSHRUNK_LIMIT + 1,
+        Ran::Failed,
+        None,
+    )
+    .unwrap_err();
+    assert!(err.contains("bash"), "{err}");
+}
+
 /// The width and height a baseline or progressive JPEG's frame header gives.
 fn jpeg_size(bytes: &[u8]) -> Option<(u16, u16)> {
     let be16 = |at: usize| Some(u16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));

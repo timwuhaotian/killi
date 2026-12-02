@@ -136,8 +136,8 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         name: "mcp",
         aliases: &[],
-        args: "[server]",
-        about: "Turn MCP servers on or off",
+        args: "[server | auth <server>]",
+        about: "Turn MCP servers on or off, or re-authenticate one",
     },
     Command {
         name: "web-search-config",

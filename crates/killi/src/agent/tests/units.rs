@@ -1564,10 +1564,20 @@ fn a_reply_ending_on_a_colon_announces_what_never_came() {
 }
 
 #[test]
-fn a_skill_turn_that_ends_before_any_tool_call_is_unfinished_in_any_language() {
+fn a_turn_that_ends_before_any_tool_call_is_unfinished_in_any_language() {
     let (_, note) = unfinished("好的。", true).unwrap();
     assert_eq!(note, crate::agent::ending::UNSTARTED);
-    assert!(unfinished("好的。", false).is_none(), "only a skill's turn");
+    // The ember stop from session 1796185054-74708: no subject, no intent opener.
+    let (_, note) = unfinished("查 U 盘文件系统格式和 Linux 兼容性。", true).unwrap();
+    assert_eq!(note, crate::agent::ending::UNSTARTED);
+    assert!(
+        unfinished("查 U 盘文件系统格式和 Linux 兼容性。", false).is_none(),
+        "once a tool ran, the wording alone doesn't count"
+    );
+    assert!(
+        unfinished("好的。", false).is_none(),
+        "only before any tool call"
+    );
     assert!(unfinished("Which repo should it go to?", true).is_none());
     assert!(unfinished(&"Answered in full. ".repeat(20), true).is_none());
     let (_, note) = unfinished("Checking it.", true).unwrap();
@@ -2089,9 +2099,10 @@ async fn an_overflow_compaction_falls_back_to_the_backup() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_proactive_compaction_waits_for_growth_before_trying_again() {
+    // An output-limit cut with no summary: the one empty reply the client still keeps.
     let empty = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
-        sse("", "stop")
+        sse("", "length")
     );
     let url = serve_raw(vec![empty; 2]).await;
     let notices = Rc::new(RefCell::new(Vec::new()));
@@ -2136,9 +2147,10 @@ async fn a_failed_proactive_compaction_waits_for_growth_before_trying_again() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_manual_compaction_leaves_proactive_compaction_due() {
+    // An output-limit cut with no summary: the one empty reply the client still keeps.
     let empty = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
-        sse("", "stop")
+        sse("", "length")
     );
     let url = serve_raw(vec![empty; 2]).await;
     let mut agent = idle_agent("compact-manual-fail", Controls::default(), Rc::new(|_| {}));

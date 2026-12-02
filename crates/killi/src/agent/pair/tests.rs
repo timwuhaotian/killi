@@ -58,6 +58,13 @@ async fn stub_replies_full(replies: Vec<String>) -> String {
     url
 }
 
+/// One SSE reply that reasons and stops at the output token limit, committing nothing. Only
+/// a run of these leaves a turn empty: an llm-level reply with no text is retried.
+fn cut_thought() -> String {
+    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"
+        .into()
+}
+
 #[test]
 fn the_done_mark_needs_a_line_of_its_own() {
     assert!(is_done("TASK_COMPLETE"));
@@ -255,7 +262,9 @@ async fn the_drive_marks_the_main_agent_busy_while_the_roles_work() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn an_empty_turn_fails_the_drive_and_keeps_the_pair() {
-    let mentor_url = stub_replies(vec![sse("", "stop")]).await;
+    // Each cut leaves only thinking, which the drive drops; the run of them leaves the
+    // mentor with no reply at all.
+    let mentor_url = stub_replies(vec![cut_thought(); 4]).await;
     let mut agent = parent("empty");
     agent
         .pair_begin(
@@ -273,8 +282,13 @@ async fn an_empty_turn_fails_the_drive_and_keeps_the_pair() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_turn_stays_queued_and_resume_retries_it() {
+    // Four cuts exhaust the mentor's continuations and fail the turn; the resume then gets
+    // the plan and the wrap-up.
     let mentor_url = stub_replies_full(vec![
-        sse("", "stop"),
+        cut_thought(),
+        cut_thought(),
+        cut_thought(),
+        cut_thought(),
         sse("the plan", "stop"),
         sse("good work\\nTASK_COMPLETE", "stop"),
     ])

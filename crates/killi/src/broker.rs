@@ -5,10 +5,12 @@
 //! A client sends one line naming the server to launch, gets `{"ok": true}` or an error back,
 //! then speaks MCP as if to the server itself. The broker initializes each server once and
 //! answers every client's `initialize` from that, gives requests ids of its own so replies go
-//! back to the client that asked, and drops what servers send unasked. A server that exits, or
+//! A server that exits, or
 //! stops taking its input or answering, is killed and started again on the next attach. A
 //! client whose request timed out says so when it attaches again, and a server that has said
-//! nothing to anyone since is then started afresh rather than handed out again.
+//! nothing to anyone since is then started afresh rather than handed out again. A client can
+//! also ask for a new server whatever the running one's state, which `/mcp auth` uses so a
+//! server can re-authenticate itself.
 
 mod line;
 mod server;
@@ -55,14 +57,18 @@ pub struct Launch {
     pub cwd: PathBuf,
 }
 
-/// The line a client attaches with: the launch, and the timeout its last request to this
-/// server ran out after, if one did, so the broker can restart a server that is stuck.
+/// The line a client attaches with: the launch, the timeout its last request to this
+/// server ran out after if one did, so the broker can restart a server that is stuck, and
+/// whether it asks for a new server whatever runs now.
 #[derive(Serialize, Deserialize)]
 struct Attach {
     #[serde(flatten)]
     launch: Launch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stuck_after_ms: Option<u64>,
+    /// Set by `/mcp auth`: the server must start anew so it can re-authenticate itself.
+    #[serde(default)]
+    fresh: bool,
 }
 
 impl Launch {
@@ -93,11 +99,11 @@ pub fn socket_path() -> PathBuf {
         .join("broker.sock")
 }
 
-/// Creates the broker socket's folder for this user alone, like the live sessions' sockets.
-/// The folder's path is predictable, so an existing one only counts when it is this user's
-/// own private folder: another user who pre-creates it loose could otherwise replace the
-/// socket inside it with a fake broker.
-pub(crate) fn ensure_socket_dir(socket: &Path) -> Result<()> {
+/// Creates the folder `socket` lives in, for this user alone; the MCP broker and the live
+/// sessions' sockets both use this. The folder's path is predictable, so an existing one only
+/// counts when it is this user's own private folder: another user who pre-creates it loose
+/// could otherwise replace the socket inside it with a fake one.
+pub(crate) fn ensure_socket_dir(socket: &Path, what: &str) -> Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let Some(dir) = socket.parent() else {
         return Ok(());
@@ -112,7 +118,7 @@ pub(crate) fn ensure_socket_dir(socket: &Path) -> Result<()> {
     // SAFETY: getuid has no preconditions and can't fail.
     if meta.file_type().is_symlink() || !meta.is_dir() || meta.uid() != unsafe { libc::getuid() } {
         bail!(
-            "{} is not this user's own folder; refusing to put the broker socket there",
+            "{} is not this user's own folder; refusing to put the {what} there",
             dir.display()
         );
     }
@@ -123,8 +129,8 @@ pub(crate) fn ensure_socket_dir(socket: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Whether `stream` comes from this user's own process, like the live sessions' socket check.
-fn own_user(stream: &UnixStream) -> bool {
+/// Whether `stream` comes from this user's own process, like the sockets' owner checks.
+pub(crate) fn own_user(stream: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions and can't fail.
     stream
         .peer_cred()
@@ -144,8 +150,8 @@ impl std::fmt::Display for BrokerRefused {
 
 impl std::error::Error for BrokerRefused {}
 
-/// Whether the broker socket at `socket`, if there is one, is this user's own socket.
-fn check_socket(socket: &Path) -> Result<()> {
+/// Whether the socket at `socket`, if there is one, is this user's own `what`.
+pub(crate) fn check_socket(socket: &Path, what: &str) -> Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     match std::fs::symlink_metadata(socket) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -155,7 +161,7 @@ fn check_socket(socket: &Path) -> Result<()> {
             Ok(())
         }
         Ok(_) => bail!(
-            "{} is not this user's broker socket; not using it",
+            "{} is not this user's {what}; not using it",
             socket.display()
         ),
     }
@@ -164,17 +170,19 @@ fn check_socket(socket: &Path) -> Result<()> {
 /// Connects to the broker at `socket` for `launch`, starting the broker when `start` is set and
 /// none answers. The socket's folder and the socket must be this user's own before anything,
 /// the server's `env` included, is sent. `stuck_after` is the timeout this client's last
-/// request to the server ran out after, if one did. An error is a `BrokerRefused` when the
-/// broker ran the server and gave up on it; any other, a broker that never answers included,
-/// means no usable broker answered, so the caller starts the server itself.
+/// request to the server ran out after, if one did; `fresh` asks for a new server whatever
+/// runs now. An error is a `BrokerRefused` when the broker ran the server and gave up on it;
+/// any other, a broker that never answers included, means no usable broker answered, so the
+/// caller starts the server itself.
 pub async fn attach(
     socket: &Path,
     launch: &Launch,
     start: bool,
+    fresh: bool,
     stuck_after: Option<Duration>,
 ) -> Result<UnixStream> {
-    ensure_socket_dir(socket)?;
-    check_socket(socket)?;
+    ensure_socket_dir(socket, "broker socket")?;
+    check_socket(socket, "broker socket")?;
     let mut stream = match UnixStream::connect(socket).await {
         Ok(stream) => stream,
         Err(_) if start => start_broker(socket).await?,
@@ -186,6 +194,7 @@ pub async fn attach(
     let line = Attach {
         launch: launch.clone(),
         stuck_after_ms: stuck_after.map(|after| after.as_millis() as u64),
+        fresh,
     };
     tokio::time::timeout(ATTACH_TIMEOUT, handshake(&mut stream, &line))
         .await
@@ -265,7 +274,7 @@ pub async fn serve(socket: &Path) -> Result<()> {
     if UnixStream::connect(socket).await.is_ok() {
         return Ok(());
     }
-    ensure_socket_dir(socket)?;
+    ensure_socket_dir(socket, "broker socket")?;
     let _ = std::fs::remove_file(socket);
     let listener = UnixListener::bind(socket)
         .with_context(|| format!("could not listen on {}", socket.display()))?;
@@ -314,13 +323,14 @@ async fn client(broker: &Broker, stream: UnixStream) -> Result<()> {
     let Attach {
         launch,
         stuck_after_ms,
+        fresh,
     } = serde_json::from_str(
         &read_line(&mut reader)
             .await?
             .ok_or_else(|| anyhow!("no launch line"))?,
     )?;
     let stuck_after = stuck_after_ms.map(Duration::from_millis);
-    let server = match server(broker, &launch, stuck_after).await {
+    let server = match server(broker, &launch, stuck_after, fresh).await {
         Ok(server) => server,
         Err(e) => {
             let answer = json!({"error": format!("{e:#}"), "final": e.is::<InitTimedOut>()});
@@ -376,13 +386,19 @@ async fn client(broker: &Broker, stream: UnixStream) -> Result<()> {
 /// of the same launch are serialized (different launches still start in parallel), and the
 /// map lock only guards the lookup and the insert, so one slow server doesn't hold every
 /// other attach behind it. With `stuck_after`, a server that looks stuck to a client whose
-/// request ran out after that long is stopped first, so a fresh one starts.
+/// request ran out after that long is stopped first, so a fresh one starts; with `fresh`,
+/// whatever is running is stopped and a new one started, so it can re-authenticate.
 async fn server(
     broker: &Broker,
     launch: &Launch,
     stuck_after: Option<Duration>,
+    fresh: bool,
 ) -> Result<Arc<Server>> {
-    if let Some(after) = stuck_after
+    if fresh {
+        if let Some(old) = broker.servers.lock().await.get(launch).cloned() {
+            old.stop("the user asked for a fresh start to re-authenticate the server; this one was stopped, and the next call starts another");
+        }
+    } else if let Some(after) = stuck_after
         && let Some(old) = broker.servers.lock().await.get(launch).cloned()
         && old.stuck(after)
     {
@@ -420,12 +436,15 @@ async fn server(
         return Ok(server);
     }
     let init = broker.limits.init;
-    let failed_at = broker
-        .init_timed_out
-        .lock()
-        .expect("init_timed_out")
-        .get(launch)
-        .copied();
+    // A fresh start is also a retry, so it clears a server's record of failing to start in
+    // time instead of being answered from it.
+    let failed_at = {
+        let mut timed_out = broker.init_timed_out.lock().expect("init_timed_out");
+        match fresh {
+            true => timed_out.remove(launch),
+            false => timed_out.get(launch).copied(),
+        }
+    };
     if failed_at.is_some_and(|at| at.elapsed() < init) {
         return Err(InitTimedOut(init).into());
     }

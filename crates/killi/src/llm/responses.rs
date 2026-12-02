@@ -6,8 +6,9 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Delta, ErrorKind, Failure, IMAGE_OMITTED, Prepared, Reply, StreamParser, ToolCall, cap_output,
-    classify_stream_error, content_text, json_arguments, system_text, truncate, wire_id_value,
+    Delta, ErrorKind, Failure, Prepared, Reply, StreamParser, ToolCall, cap_output,
+    classify_stream_error, content_text, inverted_names, json_arguments, omitted_image,
+    session_name, system_text, truncate, wire_id_value, wire_name,
 };
 use crate::config::{Plan, ResolvedModel, Thinking};
 
@@ -20,13 +21,7 @@ pub(super) fn prepare(
     let (system, history) = system_text(messages);
     let wire = |name: &Value| {
         let name = name.as_str().unwrap_or_default();
-        Value::String(
-            model
-                .tool_names
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| name.to_string()),
-        )
+        Value::String(wire_name(&model.tool_names, name))
     };
     let mut body = Map::new();
     body.insert("model".into(), model.model.clone().into());
@@ -95,42 +90,46 @@ fn convert_input(
 ) -> Vec<Value> {
     let wire = |name: &Value| {
         let name = name.as_str().unwrap_or_default();
-        Value::String(
-            tool_names
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| name.to_string()),
-        )
+        Value::String(wire_name(tool_names, name))
     };
     let mut input = Vec::new();
     for message in history {
         match message["role"].as_str() {
             Some("assistant") => {
-                for item in message["reasoning_items"].as_array().into_iter().flatten() {
-                    if item["type"] == "reasoning"
-                        && item["killi_origin"] == origin
-                        && replayable_reasoning(item)
-                    {
-                        let mut item = item.clone();
-                        if let Some(object) = item.as_object_mut() {
-                            object.remove("killi_origin");
-                            // ChatGPT returns this output-only field but rejects it in input.
-                            object.remove("status");
+                let text = message["content"].as_str().filter(|t| !t.is_empty());
+                let calls = message["tool_calls"]
+                    .as_array()
+                    .filter(|calls| !calls.is_empty());
+                // A reply with no text and no calls is dropped rather than replayed as a bare
+                // reasoning item: the API rejects reasoning without its required following
+                // item right before the next user message.
+                if text.is_some() || calls.is_some() {
+                    for item in message["reasoning_items"].as_array().into_iter().flatten() {
+                        if item["type"] == "reasoning"
+                            && item["killi_origin"] == origin
+                            && replayable_reasoning(item)
+                        {
+                            let mut item = item.clone();
+                            if let Some(object) = item.as_object_mut() {
+                                object.remove("killi_origin");
+                                // ChatGPT returns this output-only field but rejects it in input.
+                                object.remove("status");
+                            }
+                            input.push(item);
                         }
-                        input.push(item);
                     }
-                }
-                if let Some(text) = message["content"].as_str().filter(|t| !t.is_empty()) {
-                    input.push(json!({"role": "assistant", "content": text}));
-                }
-                for call in message["tool_calls"].as_array().into_iter().flatten() {
-                    let arguments = call["function"]["arguments"].as_str().unwrap_or_default();
-                    input.push(json!({
-                        "type": "function_call",
-                        "call_id": wire_id_value(&call["id"]),
-                        "name": wire(&call["function"]["name"]),
-                        "arguments": json_arguments(arguments),
-                    }));
+                    if let Some(text) = text {
+                        input.push(json!({"role": "assistant", "content": text}));
+                    }
+                    for call in calls.into_iter().flatten() {
+                        let arguments = call["function"]["arguments"].as_str().unwrap_or_default();
+                        input.push(json!({
+                            "type": "function_call",
+                            "call_id": wire_id_value(&call["id"]),
+                            "name": wire(&call["function"]["name"]),
+                            "arguments": json_arguments(arguments),
+                        }));
+                    }
                 }
             }
             Some("tool") => {
@@ -144,7 +143,7 @@ fn convert_input(
                             Some("text") => Some(json!({"type": "input_text", "text": part["text"]})),
                             Some("image_url") => Some(match images {
                                 true => json!({"type": "input_image", "image_url": part["image_url"]["url"]}),
-                                false => json!({"type": "input_text", "text": IMAGE_OMITTED}),
+                                false => omitted_image("input_text"),
                             }),
                             _ => None,
                         })
@@ -192,7 +191,7 @@ pub(super) struct Parser {
     /// Output index of each function call, to route argument deltas.
     calls: HashMap<u64, usize>,
     /// The provider's `tool_names` inverted: the name the API sends back to the session's name.
-    names: HashMap<String, String>,
+    names: BTreeMap<String, String>,
     /// The model whose caller owns encrypted reasoning emitted by this stream.
     origin: String,
     terminal: bool,
@@ -201,11 +200,7 @@ pub(super) struct Parser {
 impl Parser {
     pub(super) fn new(model: &ResolvedModel) -> Self {
         Self {
-            names: model
-                .tool_names
-                .iter()
-                .map(|(ours, wire)| (wire.clone(), ours.clone()))
-                .collect(),
+            names: inverted_names(&model.tool_names),
             origin: model.alias.clone(),
             ..Parser::default()
         }
@@ -239,11 +234,7 @@ impl StreamParser for Parser {
             Some("response.output_item.added") if event["item"]["type"] == "function_call" => {
                 let item = &event["item"];
                 let name = item["name"].as_str().unwrap_or_default();
-                let ours = self
-                    .names
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_else(|| name.to_string());
+                let ours = session_name(&self.names, name);
                 reply.tool_calls.push(ToolCall {
                     id: item["call_id"].as_str().unwrap_or_default().to_string(),
                     name: ours,

@@ -27,6 +27,9 @@ pub fn image_type(path: &Path) -> Option<&'static str> {
 
 /// Large images are shrunk to at most 1568 pixels on the long side.
 const SHRINK_ABOVE: u64 = 500 * 1024;
+/// Above this size an image that could not be shrunk is not sent whole: base64 would make it
+/// larger still, and no model needs it at that size. `bash` can shrink it first.
+const UNSHRUNK_LIMIT: u64 = 4 * 1024 * 1024;
 /// How long a shrinker may take before it is killed.
 const SHRINK_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often the blocking path checks whether its shrinker has exited.
@@ -317,9 +320,9 @@ fn data_url(bytes: &[u8], media_type: &str) -> (String, usize) {
     )
 }
 
-/// The data URL for a large image once its shrinkers have run: the JPEG they made, or else
-/// the image as it is where that can be sent (macOS always has `sips`, so a failure there is
-/// reported instead).
+/// The data URL for a large image once its shrinkers have run: the JPEG they made, or else the
+/// image as it is where that can be sent — below `UNSHRUNK_LIMIT`, and not on macOS, where a
+/// failed shrink (`sips` is always there) is reported instead.
 fn after_shrink(
     name: &str,
     full: &Path,
@@ -343,13 +346,20 @@ fn after_shrink(
             _ => format!("Could not shrink {name} ({} KB) to send it.", size / 1024),
         });
     }
+    if size > UNSHRUNK_LIMIT {
+        return Err(format!(
+            "{name} ({} KB) could not be shrunk and is too large to send whole; shrink it with bash first (e.g. `convert big.png -resize '1568x1568>' small.jpg`) and read that.",
+            size / 1024
+        ));
+    }
     Ok(data_url(&read_whole(name, full)?, media_type))
 }
 
 /// An image file as a data URL for the model, and how many bytes it holds; a large one is
 /// shrunk to a JPEG when a shrinker is around. `name` is how errors refer to it. This blocks
-/// the thread while a shrinker runs, at most `SHRINK_TIMEOUT` per shrinker; the tools use
-/// `image_url_async`.
+/// the thread while a shrinker runs, at most `SHRINK_TIMEOUT` per shrinker; everything that
+/// runs on the runtime uses `image_url_async` instead.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn image_url(name: &str, full: &Path, media_type: &str) -> Result<(String, usize), String> {
     let size = checked_size(name, full, media_type)?;
     if size <= SHRINK_ABOVE {
@@ -368,8 +378,9 @@ pub fn image_url(name: &str, full: &Path, media_type: &str) -> Result<(String, u
     after_shrink(name, full, media_type, size, ran, dir)
 }
 
-/// `image_url` without blocking the runtime: an interrupted call kills its shrinker.
-async fn image_url_async(
+/// `image_url` without blocking the runtime: an interrupted call kills its shrinker. The tools
+/// and the TUI await it, so a hung shrinker doesn't freeze the screen.
+pub async fn image_url_async(
     name: &str,
     full: &Path,
     media_type: &str,

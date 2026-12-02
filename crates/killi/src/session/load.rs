@@ -38,6 +38,13 @@ pub struct Loaded {
     pub agents: HashMap<String, (String, bool)>,
     /// Input tokens of the last request: how full the context was when the log stopped.
     pub context: u64,
+    /// Estimated size of the history right after the log's last compaction, the floor the
+    /// session compacted to, so a resumed history that can't shrink further doesn't compact
+    /// again for growth the log then measured. 0 for logs without a recorded floor.
+    pub floor: u64,
+    /// The killi version that started the session, from its `session` entry; None for logs
+    /// that carry none, which resume without a notice.
+    pub version: Option<String>,
     /// The model and effort the session last ran on.
     pub choice: Choice,
     /// The session goal `/goal` last set, if any.
@@ -91,6 +98,8 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
         swarms: HashMap::new(),
         agents: HashMap::new(),
         context: 0,
+        floor: 0,
+        version: None,
         choice: Choice::default(),
         goal: None,
         todos: None,
@@ -116,6 +125,9 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
                     model: entry["model"].as_str().map(String::from),
                     effort: entry["effort"].as_str().map(String::from),
                 };
+                if entry["type"] == "session" {
+                    loaded.version = entry["version"].as_str().map(String::from);
+                }
             }
             Some("goal") => {
                 loaded.goal = entry["goal"].as_str().map(String::from);
@@ -222,6 +234,11 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
                     .collect();
                 loaded.agents.retain(|id, _| calls.contains(id.as_str()));
                 loaded.context = 0;
+                // Only a real compaction carries a floor; the other rewrites leave it, as
+                // they leave the one in the session.
+                if let Some(floor) = entry["floor"].as_u64() {
+                    loaded.floor = floor;
+                }
                 // Only a real compaction carries the list; the other rewrites keep the calls.
                 if let Some(todos) = entry.get("todos") {
                     loaded.todos = Some(todos.clone());

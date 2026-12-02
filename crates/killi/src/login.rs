@@ -183,7 +183,10 @@ impl Lock {
     pub(crate) async fn acquire(credentials: &Path, plan: &str) -> std::io::Result<Self> {
         // A first sign-in locks before anything has made `~/.killi`.
         if let Some(dir) = credentials.parent() {
-            fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
         }
         let file = fs::OpenOptions::new()
             .create(true)

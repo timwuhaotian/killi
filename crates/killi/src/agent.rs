@@ -63,8 +63,8 @@ use compact::CompactMode;
 pub(crate) use dispatch::neutralize_reminder_tags;
 use dispatch::{invalid_arguments, parse_args};
 use ending::{
-    ANNOUNCED_AGAIN, CUT_THINKING, MAX_UNFINISHED, answer, bookkeeping, ends_with_question,
-    interrupted_note, thought_only, unfinished,
+    ANNOUNCED_AGAIN, CUT_THINKING, MAX_UNFINISHED, UNSTARTED, answer, bookkeeping,
+    ends_with_question, interrupted_note, thought_only, unfinished,
 };
 #[cfg(test)]
 use near::near_key;
@@ -216,6 +216,9 @@ pub struct Agent {
     /// Index of the assistant message whose tool calls are running.
     current_reply: usize,
     session_started: bool,
+    /// The local date the model was last told, so a change under a long or resumed session is
+    /// said once: the system prompt is fixed at startup and can't carry the date itself.
+    date: String,
     /// A snapshot started alongside the first request, waited out before the first tool
     /// call runs so its tree still predates every change the turn makes.
     snapshot_wait: Option<oneshot::Receiver<()>>,

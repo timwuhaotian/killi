@@ -61,7 +61,7 @@ use yaml::read_yaml;
 #[cfg(test)]
 use command::{agree, create_command_link, rows, valid_command_name};
 #[cfg(test)]
-use guide::{TEMPLATE, starting_config};
+use guide::{starting_config, template};
 #[cfg(test)]
 use import::{
     import_claude_from, import_codex_from, import_gemini_from, import_omp_from,
@@ -248,8 +248,18 @@ pub struct AgentConfig {
     pub max_steps_interactive: Option<u32>,
 }
 
-/// Requests an unattended turn makes before it wraps up, unless `[agent] max_steps` says.
-pub const DEFAULT_MAX_STEPS: u32 = 200;
+/// The runtime defaults, defined once so every part of killi reads the same numbers.
+pub(crate) const DEFAULT_MAX_STEPS: u32 = 200;
+/// Subagents an `agent_swarm` call runs at once.
+pub(crate) const DEFAULT_SWARM_PARALLEL: usize = 8;
+/// Minutes a subagent may run before it is stopped and reported as timed out.
+pub(crate) const DEFAULT_SUBAGENT_TIMEOUT_MINUTES: u64 = 30;
+/// Seconds a turn must take before it notifies.
+pub(crate) const DEFAULT_NOTIFY_AFTER_SECONDS: u64 = 10;
+/// The compaction limit for a model whose context window is unknown.
+pub(crate) const DEFAULT_COMPACT_AT: u64 = 256_000;
+/// Whether a session recaps itself after each turn that used tools.
+pub(crate) const DEFAULT_RECAP: bool = true;
 
 impl AgentConfig {
     /// The step limit for a turn no one watches; `None` when turned off.
@@ -343,6 +353,9 @@ pub struct Provider {
     /// A header that carries the conversation's ID on every request, for a gateway that routes
     /// and caches by it (OpenCode Go reads `x-opencode-session`).
     pub session_header: Option<String>,
+    /// A PEM certificate trusted for this provider on top of the public roots, for an endpoint
+    /// on a private CA (a self-hosted server on a LAN or VPN). `~/` is expanded.
+    pub ca_file: Option<String>,
 }
 
 impl Provider {
@@ -403,6 +416,8 @@ pub struct ResolvedModel {
     pub tool_names: BTreeMap<String, String>,
     /// The provider's `session_header`, sent with the session's ID.
     pub session_header: Option<String>,
+    /// The provider's `ca_file`, expanded: an extra root certificate the client trusts.
+    pub ca_file: Option<String>,
     pub max_output: Option<u64>,
     pub context_window: Option<u64>,
     pub images: bool,
@@ -428,6 +443,7 @@ impl ResolvedModel {
             headers: Default::default(),
             tool_names: Default::default(),
             session_header: None,
+            ca_file: None,
             max_output: None,
             context_window: None,
             images: false,
@@ -456,6 +472,7 @@ impl std::fmt::Debug for ResolvedModel {
             .field("headers", &self.headers)
             .field("tool_names", &self.tool_names)
             .field("session_header", &self.session_header)
+            .field("ca_file", &self.ca_file)
             .field("max_output", &self.max_output)
             .field("context_window", &self.context_window)
             .field("images", &self.images)
