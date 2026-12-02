@@ -5,6 +5,8 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.12.0 — 2026-12-02
+
 - Hooks can also be listed in `~/.killi/settings.json` in Claude Code's own shape, after the ones in `config.toml`, so a tool that installs Claude Code hooks — an agent manager such as Orca — can install them for killi the same way.
 - `killi --resume <id>` takes a session id as well as a log path: the id each hook gets as `session_id`, looked up among this folder's sessions.
 
