@@ -59,8 +59,8 @@ async fn a_running_server_is_reused() {
         cwd: dir.clone(),
     };
     let broker = Broker::default();
-    let first = server(&broker, &launch, None).await.unwrap();
-    let second = server(&broker, &launch, None).await.unwrap();
+    let first = server(&broker, &launch, None, false).await.unwrap();
+    let second = server(&broker, &launch, None, false).await.unwrap();
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(broker.servers.lock().await.len(), 1);
     first.kill();
@@ -163,7 +163,7 @@ exec sleep 300"#;
         limits: short_limits(),
         ..Broker::default()
     };
-    let first = server(&broker, &launch, None).await.unwrap();
+    let first = server(&broker, &launch, None, false).await.unwrap();
     let (tx, _rx) = mpsc::unbounded_channel();
     let big = "x".repeat(4 * 1024 * 1024);
     let error = first
@@ -175,9 +175,45 @@ exec sleep 300"#;
         .unwrap_err();
     assert!(error.to_string().contains("stopped reading"), "{error:#}");
     assert!(*first.exited.borrow());
-    let second = server(&broker, &launch, None).await.unwrap();
+    let second = server(&broker, &launch, None, false).await.unwrap();
     assert!(!Arc::ptr_eq(&first, &second));
     second.kill();
+}
+
+/// Writes its pid where the test can read it, then answers the broker's initialize.
+const AUTHER: &str = r#"echo $$ > pid
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+  esac
+done"#;
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_fresh_attach_restarts_the_running_server() {
+    let tmp = crate::test_temp::TempDir::new("killi-broker-fresh");
+    let launch = bash(AUTHER, &tmp);
+    let broker = Broker::default();
+    let first = server(&broker, &launch, None, false).await.unwrap();
+    let first_pid = pid_in(&tmp.join("pid")).await;
+    let fresh = server(&broker, &launch, None, true).await.unwrap();
+    let fresh_pid = pid_in(&tmp.join("pid")).await;
+    assert_ne!(
+        first_pid, fresh_pid,
+        "a fresh attach starts a new server process"
+    );
+    assert!(*first.exited.borrow(), "the server it replaced was stopped");
+    assert!(!*fresh.exited.borrow());
+    assert!(
+        gone(first_pid).await,
+        "the replaced process outlived its server"
+    );
+    let reused = server(&broker, &launch, None, false).await.unwrap();
+    assert!(
+        Arc::ptr_eq(&fresh, &reused),
+        "only the fresh attach restarts"
+    );
+    fresh.kill();
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -188,7 +224,7 @@ async fn a_request_given_up_on_and_never_answered_gets_the_server_swept() {
         ..Broker::default()
     };
     let launch = bash(SERVER, &tmp);
-    let server = server(&broker, &launch, None).await.unwrap();
+    let server = server(&broker, &launch, None, false).await.unwrap();
     let (tx, rx) = mpsc::unbounded_channel();
     server
         .forward(
@@ -254,7 +290,7 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
     let _listener = UnixListener::bind(real.join("broker.sock")).unwrap();
     let link = tmp.join("l");
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    let error = attach(&link.join("broker.sock"), &launch, false, None)
+    let error = attach(&link.join("broker.sock"), &launch, false, false, None)
         .await
         .unwrap_err();
     assert!(
@@ -265,7 +301,7 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
     let plain = tmp.join("p");
     ensure_socket_dir(&plain.join("broker.sock"), "broker socket").unwrap();
     std::fs::write(plain.join("broker.sock"), "").unwrap();
-    let error = attach(&plain.join("broker.sock"), &launch, false, None)
+    let error = attach(&plain.join("broker.sock"), &launch, false, false, None)
         .await
         .unwrap_err();
     assert!(
@@ -296,12 +332,16 @@ async fn only_a_broker_that_gave_up_on_a_started_server_refuses() {
         &socket,
         r#"{"error":"initialize timed out after 60s","final":true}"#,
     );
-    let error = attach(&socket, &launch, false, None).await.unwrap_err();
+    let error = attach(&socket, &launch, false, false, None)
+        .await
+        .unwrap_err();
     assert!(error.is::<BrokerRefused>(), "{error:#}");
 
     let socket = tmp.join("s").join("broker.sock");
     fake_broker(&socket, r#"{"error":"could not start npx","final":false}"#);
-    let error = attach(&socket, &launch, false, None).await.unwrap_err();
+    let error = attach(&socket, &launch, false, false, None)
+        .await
+        .unwrap_err();
     assert!(!error.is::<BrokerRefused>(), "{error:#}");
     assert!(
         error.to_string().contains("could not start npx"),
@@ -406,14 +446,14 @@ id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
 printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
 exec sleep 300"#;
     let launch = bash(stuck, &tmp);
-    let mut other = attach(&socket, &launch, false, None).await.unwrap();
+    let mut other = attach(&socket, &launch, false, false, None).await.unwrap();
     other
         .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\"}\n")
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     let first = broker.servers.lock().await[&launch].clone();
-    let mut writer = attach(&socket, &launch, false, None).await.unwrap();
+    let mut writer = attach(&socket, &launch, false, false, None).await.unwrap();
     let big = "x".repeat(4 * 1024 * 1024);
     let line = format!(
         "{}\n",
@@ -428,7 +468,7 @@ exec sleep 300"#;
         let message = lines[0]["error"]["message"].as_str().unwrap();
         assert!(message.contains("stopped reading"), "{message}");
     }
-    let _again = attach(&socket, &launch, false, None).await.unwrap();
+    let _again = attach(&socket, &launch, false, false, None).await.unwrap();
     let second = broker.servers.lock().await[&launch].clone();
     assert!(!Arc::ptr_eq(&first, &second));
     second.kill();
@@ -442,7 +482,7 @@ async fn a_client_whose_request_timed_out_gets_a_fresh_server_only_from_a_silent
         ..Broker::default()
     };
     let launch = bash(SERVER, &tmp);
-    let first = server(&broker, &launch, None).await.unwrap();
+    let first = server(&broker, &launch, None, false).await.unwrap();
     let (tx, mut rx) = mpsc::unbounded_channel();
     let call = json!({"jsonrpc": "2.0", "method": "tools/call"});
     first
@@ -450,7 +490,7 @@ async fn a_client_whose_request_timed_out_gets_a_fresh_server_only_from_a_silent
         .await
         .unwrap();
     let hint = Some(Duration::from_millis(100));
-    let same = server(&broker, &launch, hint).await.unwrap();
+    let same = server(&broker, &launch, hint, false).await.unwrap();
     assert!(
         Arc::ptr_eq(&first, &same),
         "a request younger than the write limit doesn't count"
@@ -466,7 +506,7 @@ async fn a_client_whose_request_timed_out_gets_a_fresh_server_only_from_a_silent
         .await
         .unwrap();
     reply.await.unwrap();
-    let same = server(&broker, &launch, hint).await.unwrap();
+    let same = server(&broker, &launch, hint, false).await.unwrap();
     assert!(
         Arc::ptr_eq(&first, &same),
         "a server that answered anyone since isn't stuck"
@@ -477,7 +517,7 @@ async fn a_client_whose_request_timed_out_gets_a_fresh_server_only_from_a_silent
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(400)).await;
-    let fresh = server(&broker, &launch, hint).await.unwrap();
+    let fresh = server(&broker, &launch, hint, false).await.unwrap();
     assert!(!Arc::ptr_eq(&first, &fresh));
     assert!(*first.exited.borrow());
     let failed: Vec<Value> = std::iter::from_fn(|| rx.try_recv().ok())
@@ -491,7 +531,7 @@ async fn a_client_whose_request_timed_out_gets_a_fresh_server_only_from_a_silent
             .contains("answered nothing"),
         "{failed:?}"
     );
-    let unhinted = server(&broker, &launch, None).await.unwrap();
+    let unhinted = server(&broker, &launch, None, false).await.unwrap();
     assert!(Arc::ptr_eq(&fresh, &unhinted));
     fresh.kill();
 }
@@ -508,9 +548,9 @@ async fn an_attach_behind_an_initialize_that_timed_out_gets_the_same_answer_at_o
     };
     let launch = bash("exec sleep 300", &tmp);
     let started = Instant::now();
-    let (first, second) = tokio::join!(server(&broker, &launch, None), async {
+    let (first, second) = tokio::join!(server(&broker, &launch, None, false), async {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        server(&broker, &launch, None).await
+        server(&broker, &launch, None, false).await
     });
     for result in [first, second] {
         let error = result.err().expect("initialize times out");
@@ -522,7 +562,7 @@ async fn an_attach_behind_an_initialize_that_timed_out_gets_the_same_answer_at_o
         started.elapsed()
     );
     let again = Instant::now();
-    let error = server(&broker, &launch, None).await.err().unwrap();
+    let error = server(&broker, &launch, None, false).await.err().unwrap();
     assert!(error.is::<InitTimedOut>(), "{error:#}");
     assert!(again.elapsed() < Duration::from_millis(500));
 }

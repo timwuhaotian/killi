@@ -375,8 +375,8 @@ tab picks up where it was. `/new` starts a fresh one.
 
 Commands: `/provider [name]` (add a provider from a pasted key), `/model [alias]`, `/theme [name]` (color theme),
 `/backup-model [alias]` (the fallback when the primary keeps failing),
-`/advisor [alias|off]` (a stronger model the session's model can ask for advice), `/mcp [server]`
-(turn servers on or off), `/web-search-config`, `/effort [level]` (thinking effort),
+`/advisor [alias|off]` (a stronger model the session's model can ask for advice), `/mcp [server|auth <server>]`
+(turn servers on or off; `auth` restarts one so it can re-authenticate itself), `/web-search-config`, `/effort [level]` (thinking effort),
 `/new` (or `/clear`), `/resume`, `/btw <question>` (a side question, never kept),
 `/schedule <interval> <task>`, `/compact [focus]`, `/recap`, `/undo`, `/plan`,
 `/swarm [task|on|off|parallel <n>]`,
@@ -483,7 +483,9 @@ most three between two prompts. `[agent] peers = false` keeps a session to itsel
   killi session on the machine uses the same server instead of starting its own; it exits 15
   minutes after the last session lets go. User servers start in your home folder, project
   servers in the project root. `/mcp` lists the servers and turns one on or off, for this
-  session and the next ones. The project `.mcp.json` is the file `add-mcp` writes for Claude
+  session and the next ones; `/mcp auth <name>` stops the shared stdio server whole and
+  starts it again, so its own login runs on a fresh process, and reconnects an HTTP one,
+  reporting the tools it lists. The project `.mcp.json` is the file `add-mcp` writes for Claude
   Code, so servers added there reach killi too.
 - **Hooks** use Claude Code's protocol (JSON on stdin; exit code 2 blocks and tells the model
   why):

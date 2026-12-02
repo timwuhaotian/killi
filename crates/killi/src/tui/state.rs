@@ -107,6 +107,8 @@ pub(super) enum Input {
     Theme(String),
     /// Turns an MCP server on or off; true when picked from the /mcp list, which then reopens.
     Mcp(String, bool),
+    /// Gives an MCP server a fresh start so it can re-authenticate itself.
+    McpAuth(String),
     /// Deletes every session but the newest this many and the current one.
     Prune(usize),
     /// Applies a /web-search-config pick: the provider, the SearXNG instance and the key.
