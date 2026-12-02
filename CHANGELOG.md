@@ -5,6 +5,8 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+- The `/resume` and `killi -r` list shows each session's newest prompt beside its first (`3 prompts · last: …`), so sessions from several tabs in one folder can be told apart by where they left off, not only by how they began.
+
 ## 0.9.34 — 2026-12-02
 
 - A provider that counts its whole output as reasoning (`reasoning == completion - 1`) no longer produces a false "reasoning was hidden" warning or loss count. The log keeps whether reasoning actually arrived separate from whether billing proves it was withheld; `scripts/sessions.py` applies the same exclusion to older logs.

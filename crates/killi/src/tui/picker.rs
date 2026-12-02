@@ -38,6 +38,18 @@ pub(super) struct Picker {
     pub(super) ticked: std::collections::BTreeSet<usize>,
 }
 
+/// The note beside a session in the /resume list: whether another killi has it open, the
+/// prompt count, and the newest prompt, so sessions that began alike (or in another tab of
+/// the same folder) are told apart by where they left off.
+pub(super) fn session_note(state: Option<String>, prompts: usize, last: &str) -> String {
+    let counts = format!("{prompts} prompt{}", if prompts == 1 { "" } else { "s" });
+    let mut parts: Vec<String> = state.into_iter().chain([counts]).collect();
+    if prompts > 1 && !last.is_empty() {
+        parts.push(format!("last: {}", crate::llm::truncate(last, 60)));
+    }
+    parts.join(" · ")
+}
+
 /// What `/swarm ` offers: its two modes and a few subagent counts, each chosen into the prompt.
 fn swarm_choices() -> Vec<Item> {
     [
@@ -521,33 +533,19 @@ impl App {
             .take(20)
             .map(|s| {
                 let age = s.modified.elapsed().map(ago).unwrap_or_default();
-                let prompt = s
-                    .first_prompt
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let counts = format!(
-                    "{} prompt{}",
-                    s.prompts,
-                    if s.prompts == 1 { "" } else { "s" }
-                );
-                if crate::session::is_locked(&s.path) {
-                    let state = match running.get(&s.path) {
+                let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let prompt = flat(&s.first_prompt);
+                let state = crate::session::is_locked(&s.path).then(|| {
+                    match running.get(&s.path) {
                         Some(pid) => format!("running (pid {pid})"),
                         None => "running".to_string(),
-                    };
-                    (
-                        format!("{age:>8}  {}", crate::llm::truncate(&prompt, 70)),
-                        format!("{state} · {counts}"),
-                        PickerChoice::Session(s.path),
-                    )
-                } else {
-                    (
-                        format!("{age:>8}  {}", crate::llm::truncate(&prompt, 70)),
-                        counts,
-                        PickerChoice::Session(s.path),
-                    )
-                }
+                    }
+                });
+                (
+                    format!("{age:>8}  {}", crate::llm::truncate(&prompt, 70)),
+                    session_note(state, s.prompts, &flat(&s.last_prompt)),
+                    PickerChoice::Session(s.path),
+                )
             })
             .collect();
         self.picker = Some(Picker::new("Resume a session".into(), options, 0));
