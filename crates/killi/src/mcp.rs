@@ -257,6 +257,30 @@ impl Mcp {
         Ok(on)
     }
 
+    /// Gives `name` a fresh start so it can re-authenticate itself: whatever connection it
+    /// has goes, a stdio server behind the broker is stopped and started anew, an HTTP one
+    /// is reached afresh, and how many tools it lists now is returned. A server that is off
+    /// is refused, like a call to it would be.
+    pub async fn reauthenticate(&self, name: &str) -> Result<usize> {
+        if !self.servers.contains_key(name) {
+            bail!(
+                "no MCP server `{name}`; servers: {}",
+                self.servers.keys().cloned().collect::<Vec<_>>().join(", ")
+            );
+        }
+        if self.off.borrow().contains(name) {
+            bail!("the MCP server `{name}` is off; turn it on with /mcp first");
+        }
+        self.live.borrow_mut().remove(name);
+        self.listed.borrow_mut().remove(name);
+        self.connect(name, true).await?;
+        let count = self.tools(name).await?.len();
+        self.notes.borrow_mut().push(format!(
+            "The user re-authenticated the MCP server {name}; it was restarted fresh, so calls that failed there may work now."
+        ));
+        Ok(count)
+    }
+
     /// What changed since the model last heard, as notes for its next prompt.
     pub fn take_notes(&self) -> Vec<String> {
         std::mem::take(&mut self.notes.borrow_mut())

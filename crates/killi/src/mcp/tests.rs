@@ -484,6 +484,69 @@ async fn a_server_turned_off_refuses_calls_until_turned_on() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn reauthenticate_restarts_the_server_and_refreshes_its_tools() {
+    let mcp = mcp();
+    let first = echo(&mcp).await;
+    assert!(first.starts_with("echoed by "), "{first}");
+    let count = mcp.reauthenticate("t").await.unwrap();
+    assert_eq!(count, 1, "the fresh server's tools are listed again");
+    assert!(mcp.listed.borrow().contains_key("t"));
+    let second = echo(&mcp).await;
+    assert!(second.starts_with("echoed by "), "{second}");
+    assert_ne!(second, first, "a new server process answered");
+    let notes = mcp.take_notes();
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("re-authenticated the MCP server t"),
+        "{notes:?}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reauthenticate_refuses_an_unknown_or_off_server() {
+    let mcp = mcp();
+    let error = mcp.reauthenticate("nope").await.unwrap_err();
+    assert!(
+        error.to_string().contains("no MCP server `nope`"),
+        "{error:#}"
+    );
+    assert!(!mcp.toggle("t").unwrap());
+    let error = mcp.reauthenticate("t").await.unwrap_err();
+    assert!(error.to_string().contains("is off"), "{error:#}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reauthenticate_through_the_broker_starts_a_new_shared_server() {
+    let tmp = crate::test_temp::TempDir::new("killi-reauth");
+    let socket = tmp.join("broker.sock");
+    let serving = tokio::spawn({
+        let socket = socket.clone();
+        async move { broker::serve(&socket).await }
+    });
+    while tokio::net::UnixStream::connect(&socket).await.is_err() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let shared = || Mcp {
+        broker: Some(socket.clone()),
+        ..mcp()
+    };
+    let (first, second) = (shared(), shared());
+    let before = echo(&first).await;
+    assert_eq!(echo(&second).await, before);
+    first.reauthenticate("t").await.unwrap();
+    let after = echo(&first).await;
+    assert_ne!(after, before, "a new server process answered");
+    while !second.live.borrow()["t"].closed.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        echo(&second).await, after,
+        "the other session gets the new server too"
+    );
+    serving.abort();
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn sessions_share_a_server_through_the_broker_and_reconnect_after_it_exits() {
     let tmp = crate::test_temp::TempDir::new("killi-broker");
     let socket = tmp.join("broker.sock");
