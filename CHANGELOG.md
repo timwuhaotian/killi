@@ -5,6 +5,9 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.12.2 — 2026-12-03
+
+- `/mcp auth <server>` gives an MCP server a fresh start so it can re-authenticate: a stdio server behind the shared broker is stopped whole and started anew, so its own login runs on a new process, and an HTTP one is simply reached again; the tools it lists are reported.
 - A turn of yours that ends on a short reply before any tool ran is sent back once, whatever words it stopped on: the model is told to start the work with a tool call or confirm in one sentence that the reply is the whole answer. This generalizes the guard that covered only skill turns, so an announcement in any phrasing or language (a bare “查 U 盘文件系统格式和 Linux 兼容性。”) no longer ends the turn. Subagents, pair roles and peer tasks are exempt — their short replies are reports — and a genuine short answer costs one confirming request.
 - The `/resume` and `killi -r` list shows where each session was left, not only how it began (`first prompt → latest prompt`), so several sessions in one folder, say five terminal tabs, can be told apart.
 
