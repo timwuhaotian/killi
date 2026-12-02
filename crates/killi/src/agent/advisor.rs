@@ -347,7 +347,9 @@ mod tests {
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages.last().unwrap()["content"], ADVISOR_NOTE);
         assert!(
-            messages.iter().any(|m| m["content"] == "fix it"),
+            messages.iter().any(|m| m["content"]
+                .as_str()
+                .is_some_and(|text| text.ends_with("fix it"))),
             "the advisor reads the user's request: {messages:?}"
         );
         assert!(
@@ -388,7 +390,10 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_failing_or_silent_advisor_is_an_error_result_and_the_turn_goes_on() {
         let refused = "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"model overloaded\"}}".to_string();
-        let (strong, _) = recording_stub(vec![refused, ok(&sse("", "stop"))]).await;
+        // The 400 is an invalid request, so the client resends it once before it fails.
+        // A cut at the output limit sends no advice: the advisor answers with nothing.
+        let (strong, _) =
+            recording_stub(vec![refused.clone(), refused, ok(&sse("", "length"))]).await;
         let (main, _) = recording_stub(vec![
             ok(&advisor_call("a1")),
             ok(&advisor_call("a2")),

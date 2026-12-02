@@ -4,7 +4,7 @@ mod provider;
 use super::*;
 #[cfg(test)]
 pub(super) use drive::{finish_snapshot, wants_recap};
-pub(super) use drive::{flush_recap, prompt_turn, wake_turn};
+pub(super) use drive::{flush_recap, prompt_turn, wait_undo, wake_turn};
 #[cfg(test)]
 pub(super) use provider::provider_switch_notice;
 pub(super) use provider::{provider_add, provider_custom, provider_custom_add};
@@ -71,7 +71,7 @@ where
             // Before the keys: an Esc that lands as the work ends doesn't undo its result.
             result = &mut future, if done.is_none() => done = Some(result),
             Some(Ok(event)) = keys.next() => {
-                if app.on_key_busy(event) {
+                if app.on_key_busy(event).await {
                     break done.take().map_or(Ended::Interrupted, Ended::Done);
                 }
             }
@@ -294,7 +294,21 @@ pub(super) async fn handle_command(
                 ));
                 return Ok(true);
             }
-            match snapshots.undo() {
+            // The undo's git runs on a blocking thread: the live area shows it working, Esc
+            // gives up on it, and the snapshot stays to try again.
+            let undone = match snapshots.start_undo() {
+                Ok(work) => {
+                    let cancel = work.canceler();
+                    let undo = tokio::task::spawn_blocking(move || work.run());
+                    wait_undo(app, keys, undo, &cancel).await?
+                }
+                Err(e) => Some(Err(e)),
+            };
+            let Some(undone) = undone else {
+                app.notice("Undo canceled; the snapshot is kept, so /undo tries again.");
+                return Ok(true);
+            };
+            match snapshots.commit_undo(undone) {
                 Ok(changes) if changes.is_empty() => {
                     app.notice("Undone. No files had changed in the last turn.")
                 }
@@ -356,8 +370,10 @@ pub(super) async fn handle_command(
                     app.reset_conversation(snapshots, cwd);
                     let saved = !agent.user_prompts().is_empty();
                     let stopped = agent.stop_tasks();
+                    agent.session.mark_exit();
                     agent.discard_if_unused();
                     *agent = fresh;
+                    agent.session.mark_open();
                     app.show_model(agent, session.config());
                     app.wipe_screen();
                     app.banner(agent, session, snapshots, false);

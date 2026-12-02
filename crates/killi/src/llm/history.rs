@@ -1,4 +1,7 @@
-//! History read in its stored OpenAI chat form: the system message, message text, and tool-call arguments.
+//! History read in its stored OpenAI chat form: the system message, message text, and tool-call
+//! arguments, and the conversions every provider adapter shares.
+
+use std::collections::BTreeMap;
 
 use super::*;
 
@@ -52,6 +55,44 @@ pub(super) fn wire_id(id: &str) -> String {
 /// The `wire_id` of a JSON id; a missing id stays missing.
 pub(super) fn wire_id_value(id: &Value) -> Value {
     id.as_str().map_or(Value::Null, |id| wire_id(id).into())
+}
+
+/// The most streamed tool calls one reply keeps, so a provider that floods or replays
+/// indices can't grow it without bound.
+pub(super) const MAX_STREAMED_CALLS: usize = 128;
+
+/// The provider's `tool_names` inverted: the name the API sends back to the session's.
+pub(super) fn inverted_names(tool_names: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    tool_names
+        .iter()
+        .map(|(ours, wire)| (wire.clone(), ours.clone()))
+        .collect()
+}
+
+/// The name the API knows one of the session's tools by: the provider's own name where it
+/// maps one, the session's name otherwise.
+pub(super) fn wire_name(tool_names: &BTreeMap<String, String>, name: &str) -> String {
+    tool_names
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| name.to_string())
+}
+
+/// The session's name for a tool the API named: the mapped name where there is one, the
+/// name as it came otherwise.
+pub(super) fn session_name(names: &BTreeMap<String, String>, wire: &str) -> String {
+    names.get(wire).cloned().unwrap_or_else(|| wire.to_string())
+}
+
+/// The block that stands in for an image a model cannot see. The words never vary, so the
+/// conversion stays deterministic per model and the cached prefix still hits.
+pub(super) fn omitted_image(text_type: &str) -> Value {
+    json!({"type": text_type, "text": IMAGE_OMITTED})
+}
+
+/// The URL an image part carries, when the part has one.
+pub(super) fn image_url(part: &Value) -> Option<&str> {
+    part["image_url"]["url"].as_str()
 }
 
 /// Tool-call arguments as a JSON object, or an empty object when they aren't one.

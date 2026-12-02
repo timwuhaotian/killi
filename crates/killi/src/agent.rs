@@ -216,6 +216,9 @@ pub struct Agent {
     /// Index of the assistant message whose tool calls are running.
     current_reply: usize,
     session_started: bool,
+    /// The local date the model was last told, so a change under a long or resumed session is
+    /// said once: the system prompt is fixed at startup and can't carry the date itself.
+    date: String,
     /// A snapshot started alongside the first request, waited out before the first tool
     /// call runs so its tree still predates every change the turn makes.
     snapshot_wait: Option<oneshot::Receiver<()>>,

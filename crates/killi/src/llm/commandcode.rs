@@ -12,9 +12,9 @@ use ring::rand::SecureRandom;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Delta, ErrorKind, Failure, IMAGE_OMITTED, Prepared, Reply, StreamParser, ToolCall,
-    arguments_object, cap_output, classify_stream_status, content_text, system_text, truncate,
-    wire_id,
+    Delta, ErrorKind, Failure, MAX_STREAMED_CALLS, Prepared, Reply, StreamParser, ToolCall,
+    arguments_object, cap_output, classify_stream_status, content_text, image_url, inverted_names,
+    omitted_image, session_name, system_text, truncate, wire_id, wire_name,
 };
 use crate::config::{ResolvedModel, Thinking};
 
@@ -59,16 +59,12 @@ pub(super) fn prepare(
                 for call in message["tool_calls"].as_array().into_iter().flatten() {
                     let id = &wire_id(call["id"].as_str().unwrap_or_default());
                     let name = call["function"]["name"].as_str().unwrap_or("unknown");
-                    let wire_name = model
-                        .tool_names
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(|| name.to_string());
-                    names.insert(id.to_string(), wire_name.clone());
+                    let wire = wire_name(&model.tool_names, name);
+                    names.insert(id.to_string(), wire.clone());
                     content.push(json!({
                         "type": "tool-call",
                         "toolCallId": id,
-                        "toolName": wire_name,
+                        "toolName": wire,
                         "input": arguments_object(call["function"]["arguments"].as_str().unwrap_or_default()),
                     }));
                 }
@@ -104,13 +100,10 @@ pub(super) fn prepare(
                                     content.push(json!({"type": "text", "text": part["text"]}));
                                 }
                                 Some("image_url") => content.push(match model.images {
-                                    true => part["image_url"]["url"]
-                                        .as_str()
+                                    true => image_url(part)
                                         .map(image_block)
-                                        .unwrap_or_else(
-                                            || json!({"type": "text", "text": IMAGE_OMITTED}),
-                                        ),
-                                    false => json!({"type": "text", "text": IMAGE_OMITTED}),
+                                        .unwrap_or_else(|| omitted_image("text")),
+                                    false => omitted_image("text"),
                                 }),
                                 _ => {}
                             }
@@ -130,7 +123,7 @@ pub(super) fn prepare(
             let function = &tool["function"];
             let name = function["name"].as_str().unwrap_or("unknown");
             json!({
-                "name": model.tool_names.get(name).cloned().unwrap_or_else(|| name.to_string()),
+                "name": wire_name(&model.tool_names, name),
                 "description": function.get("description").cloned().unwrap_or(Value::String(String::new())),
                 "input_schema": function.get("parameters").cloned().unwrap_or(json!({})),
             })
@@ -286,10 +279,6 @@ fn environment() -> &'static str {
     }
 }
 
-/// The most streamed tool calls one reply keeps, so a provider that floods or replays
-/// indices can't grow it without bound.
-const MAX_STREAMED_CALLS: usize = 128;
-
 /// Error markers that end the subscription's allowance: retrying can't heal them.
 const TERMINAL_MARKERS: [&str; 3] = [
     "premium_credits_exhausted",
@@ -309,10 +298,7 @@ pub(super) struct Parser {
 impl Parser {
     pub(super) fn new(tool_names: &BTreeMap<String, String>) -> Self {
         Self {
-            names: tool_names
-                .iter()
-                .map(|(ours, wire)| (wire.clone(), ours.clone()))
-                .collect(),
+            names: inverted_names(tool_names),
             ..Parser::default()
         }
     }
@@ -325,11 +311,7 @@ impl Parser {
         if id.is_empty() || reply.tool_calls.len() >= MAX_STREAMED_CALLS {
             return None;
         }
-        let name = self
-            .names
-            .get(wire)
-            .cloned()
-            .unwrap_or_else(|| wire.to_string());
+        let name = session_name(&self.names, wire);
         let slot = reply.tool_calls.len();
         reply.tool_calls.push(ToolCall {
             id: id.to_string(),

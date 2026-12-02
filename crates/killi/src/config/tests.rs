@@ -1,3 +1,4 @@
+mod defaults;
 mod import;
 mod provider;
 
@@ -7,7 +8,7 @@ use super::{
 
 #[test]
 fn template_parses_without_a_model() {
-    let config: super::Config = toml::from_str(super::TEMPLATE).unwrap();
+    let config: super::Config = toml::from_str(&super::template()).unwrap();
     assert!(
         config.models.is_empty() && config.providers.is_empty(),
         "providers are added by /provider or an API key already in the environment"
@@ -44,15 +45,12 @@ fn a_filtered_addition_does_not_become_the_default_model() {
     let config: super::Config = toml::from_str(&text).unwrap();
     assert_eq!(config.default_model, None);
 
-    let root = std::env::temp_dir().join(format!("killi-filtered-add-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::test_temp::TempDir::new("killi-filtered-add");
     let path = root.join("config.toml");
     std::fs::write(&path, text).unwrap();
     super::remove_models(&path, "chatgpt", &[]).unwrap();
     let config: super::Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(config.models.is_empty() && config.default_model.is_none());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -114,7 +112,7 @@ fn a_chatgpt_model_needs_no_key_and_speaks_responses() {
             .to_string()
             .contains("only the Responses API")
     );
-    let template: super::Config = toml::from_str(super::TEMPLATE).unwrap();
+    let template: super::Config = toml::from_str(&super::template()).unwrap();
     assert_eq!(template.chatgpt_model(None), None);
 }
 
@@ -129,8 +127,7 @@ fn a_grok_plan_needs_no_key_and_its_token_goes_only_to_xai() {
     assert_eq!(model.base_url, super::GROK_BASE_URL);
     assert!(!config.missing_key(Some("grok/grok-4.7")));
     assert_eq!(config.first_keyed(), None, "a plan is not a keyed provider");
-    let chat: super::Config =
-        toml::from_str(&format!("{source}protocol = \"openai\"\n")).unwrap();
+    let chat: super::Config = toml::from_str(&format!("{source}protocol = \"openai\"\n")).unwrap();
     assert!(chat.resolve(Some("grok/grok-4.7")).is_err());
 }
 
@@ -173,7 +170,10 @@ fn signing_in_adds_the_provider_and_its_models_once() {
     );
     assert_eq!(model.support_efforts, ["low", "high"]);
     assert_eq!(model.capabilities, ["image_in", "thinking", "tool_use"]);
-    assert_eq!(config.resolve(None).unwrap().plan, Some(super::Plan::ChatGpt));
+    assert_eq!(
+        config.resolve(None).unwrap().plan,
+        Some(super::Plan::ChatGpt)
+    );
 
     let (again, _, existed, none) =
         super::with_models(&text, &chatgpt(vec![plan_model("gpt-a")])).unwrap();
@@ -238,10 +238,18 @@ fn a_model_can_answer_on_its_own_url_and_protocol() {
 }
 
 #[test]
+fn a_provider_ca_file_reaches_the_model_expanded() {
+    let source = "[providers.local]\ntype = \"openai\"\nbase_url = \"https://10.0.0.9:8443/v1\"\napi_key = \"k\"\nca_file = \"~/ca.pem\"\n\n\
+                      [models.\"local/m\"]\nprovider = \"local\"\nmodel = \"m\"\n";
+    let config: super::Config = toml::from_str(source).unwrap();
+    let model = config.resolve(Some("local/m")).unwrap();
+    let expected = super::home().join("ca.pem").display().to_string();
+    assert_eq!(model.ca_file.as_deref(), Some(expected.as_str()));
+}
+
+#[test]
 fn signing_out_takes_only_that_providers_key_lines() {
-    let root = std::env::temp_dir().join(format!("killi-unkey-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::test_temp::TempDir::new("killi-unkey");
     let path = root.join("config.toml");
     std::fs::write(&path, "# mine\n[providers.go]\ntype = \"openai\"\napi_key = \"secret\"\nbase_url = \"u\"\n\n[providers.other]\ntype = \"openai\"\napi_key = \"keep\"\n").unwrap();
     assert!(super::remove_provider_key(&path, "go").unwrap());
@@ -254,7 +262,6 @@ fn signing_out_takes_only_that_providers_key_lines() {
         "{text}"
     );
     assert!(!super::remove_provider_key(&path, "go").unwrap());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -290,7 +297,7 @@ fn step_limits_bound_unattended_turns_by_default_and_zero_turns_them_off() {
         toml::from_str("[agent]\nmax_steps = 0\nmax_steps_interactive = 0\n").unwrap();
     assert_eq!(off.agent.max_steps(), None);
     assert_eq!(off.agent.max_steps_interactive(), None);
-    let template: super::Config = toml::from_str(super::TEMPLATE).unwrap();
+    let template: super::Config = toml::from_str(&super::template()).unwrap();
     assert_eq!(template.agent.max_steps(), Some(super::DEFAULT_MAX_STEPS));
 }
 
@@ -470,322 +477,8 @@ fn missing_key_is_only_for_a_model_whose_provider_has_none() {
 }
 
 #[test]
-fn swarm_settings_are_replaced_in_place_and_kept_apart() {
-    let root = std::env::temp_dir().join(format!("killi-swarm-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(
-        &path,
-        "# my config\n\n[agent]\nswarm = true\npeers = false # keep\n",
-    )
-    .unwrap();
-
-    super::set_swarm(&path, false).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("# my config"), "{text}");
-    assert!(text.contains("swarm = false"), "{text}");
-    assert!(text.contains("peers = false # keep"), "{text}");
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(config.agent.swarm, Some(false));
-
-    super::set_swarm_parallel(&path, 16).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(config.agent.swarm_parallel, Some(16));
-    assert_eq!(config.agent.swarm, Some(false), "swarm stays as it was");
-
-    super::set_swarm(&path, true).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("swarm_parallel = 16"), "{text}");
-    assert!(text.contains("swarm = true"), "{text}");
-
-    let bare = root.join("bare.toml");
-    std::fs::write(&bare, "default_model = \"test/model\"\n").unwrap();
-    super::set_swarm(&bare, false).unwrap();
-    let text = std::fs::read_to_string(&bare).unwrap();
-    assert!(text.contains("[agent]\nswarm = false"), "{text}");
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn removing_models_drops_only_that_providers_stale_ones() {
-    let root = std::env::temp_dir().join(format!("killi-models-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(
-        &path,
-        "# my config\ndefault_model = \"zai/glm-5.3\"\n\n\
-         [providers.zai]\ntype = \"openai\"\napi_key = \"k\"\n\n\
-         [providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n\
-         # keep\n[models.\"zai/glm-5.3\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\n\n\
-         # stale\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n\n\
-         # served\n[models.\"go/kept\"]\nprovider = \"go\"\nmodel = \"kept\"\n",
-    )
-    .unwrap();
-    let dropped = super::remove_models(&path, "go", &["go/kept".to_string()]).unwrap();
-    assert_eq!(dropped, vec!["go/gone".to_string()]);
-    let text = std::fs::read_to_string(&path).unwrap();
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert!(config.models.contains_key("go/kept"), "{text}");
-    assert!(!config.models.contains_key("go/gone"), "{text}");
-    assert!(config.models.contains_key("zai/glm-5.3"), "{text}");
-    assert!(text.contains("# keep"), "{text}");
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn syncing_keeps_custom_aliases_for_served_model_ids() {
-    let root = std::env::temp_dir().join(format!("killi-custom-alias-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(
-        &path,
-        "default_model = \"zai/fast\"\n\n[providers.zai]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"zai/fast\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\nmax_context_size = 123456\n\n[models.\"zai/hidden\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\n\n[models.\"zai/old\"]\nprovider = \"zai\"\nmodel = \"glm-4.5\"\n\n[models_filter.zai]\nexclude = [\"zai/hidden\"]\n",
-    )
-    .unwrap();
-    let config: super::Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let keep = super::kept_models(&config, "zai", &["glm-5.3".to_string()]);
-    assert_eq!(keep, ["zai/fast"]);
-    let dropped = super::remove_models(&path, "zai", &keep).unwrap();
-    assert_eq!(dropped, ["zai/hidden", "zai/old"]);
-    let config: super::Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(config.default_model.as_deref(), Some("zai/fast"));
-    assert_eq!(config.models["zai/fast"].max_context_size, Some(123456));
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn removing_the_default_model_moves_it_to_a_kept_one() {
-    let root = std::env::temp_dir().join(format!("killi-default-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(
-        &path,
-        "default_model = \"go/gone\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n\n[models.\"go/kept\"]\nprovider = \"go\"\nmodel = \"kept\"\n",
-    )
-    .unwrap();
-    let dropped = super::remove_models(&path, "go", &["go/kept".to_string()]).unwrap();
-    assert_eq!(dropped, vec!["go/gone".to_string()]);
-    let config: super::Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(config.default_model.as_deref(), Some("go/kept"));
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn removing_every_model_of_the_default_refuses() {
-    let root = std::env::temp_dir().join(format!("killi-default-gone-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    let text = "default_model = \"go/gone\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n";
-    std::fs::write(&path, text).unwrap();
-    let error = super::remove_models(&path, "go", &[]).unwrap_err();
-    assert!(error.to_string().contains("default_model"), "{error}");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn setting_the_ui_theme_replaces_the_line_adds_the_table_and_keeps_the_rest() {
-    let root = std::env::temp_dir().join(format!("killi-theme-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(&path, "# my config\ndefault_model = \"test/model\"\n\n[ui]\ntheme = \"dark\"\nfullscreen = true\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n").unwrap();
-
-    super::set_ui_theme(&path, "batman").unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("# my config"), "{text}");
-    assert!(text.contains("fullscreen = true"), "{text}");
-    assert!(!text.contains("\"dark\""), "{text}");
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(config.ui.theme.as_deref(), Some("batman"));
-
-    // No [ui] table yet: one is added at the end, and a dotted line gives way to it.
-    std::fs::write(
-        &path,
-        "ui.theme = \"light\"\ndefault_model = \"test/model\"\n",
-    )
-    .unwrap();
-    super::set_ui_theme(&path, "iced-coffee").unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(config.ui.theme.as_deref(), Some("iced-coffee"), "{text}");
-
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn setting_search_replaces_the_table_and_keeps_the_rest() {
-    let root = std::env::temp_dir().join(format!("killi-search-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(&path, "# my config\ndefault_model = \"test/model\"\n\n[search]\nprovider = \"tavily\"\napi_key_env = \"TAVILY_KEY\"\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n").unwrap();
-
-    super::set_search(&path, "searxng", Some("http://localhost:8080"), None).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("# my config\ndefault_model = \"test/model\"\n\n[search]\nprovider = \"searxng\"\nurl = \"http://localhost:8080\"\n"), "{text}");
-    assert!(
-        !text.contains("TAVILY_KEY"),
-        "a key set for another provider is dropped: {text}"
-    );
-    assert!(text.contains("[models.\"test/model\"]"), "{text}");
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(
-        (
-            config.search.provider.as_deref(),
-            config.search.url.as_deref()
-        ),
-        (Some("searxng"), Some("http://localhost:8080"))
-    );
-
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn setting_search_adds_the_table_at_the_end() {
-    let root = std::env::temp_dir().join(format!("killi-search-add-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(&path, "default_model = \"test/model\"\n").unwrap();
-
-    super::set_search(&path, "brave", None, Some("the-key")).unwrap();
-    let config: super::Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-        (
-            config.search.provider.as_deref(),
-            config.search.url.as_deref(),
-            config.search.api_key.as_deref()
-        ),
-        (Some("brave"), None, Some("the-key"))
-    );
-
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn choosing_a_model_rewrites_the_default_model_line() {
-    let root = std::env::temp_dir().join(format!("killi-default-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(&path, "default_model = \"test/first\"\n\n[models.\"test/first\"]\nprovider = \"test\"\nmodel = \"first\"\n").unwrap();
-    super::set_default_model(&path, "test/second").unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        "default_model = \"test/second\"\n\n[models.\"test/first\"]\nprovider = \"test\"\nmodel = \"first\"\n"
-    );
-
-    std::fs::write(
-        &path,
-        "[models.\"test/first\"]\nprovider = \"test\"\nmodel = \"first\"\n",
-    )
-    .unwrap();
-    super::set_default_model(&path, "test/first").unwrap();
-    let config: super::Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(config.default_model.as_deref(), Some("test/first"));
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn setting_a_backup_model_rewrites_the_line_and_none_removes_it() {
-    let root = std::env::temp_dir().join(format!("killi-backup-model-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(&path, "# my config\ndefault_model = \"test/first\"\n\n[models.\"test/first\"]\nprovider = \"test\"\nmodel = \"first\"\n").unwrap();
-
-    super::set_backup_model(&path, Some("test/second")).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("# my config"), "{text}");
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(
-        config.backup_model.as_deref(),
-        Some("test/second"),
-        "the line is added where the file had none"
-    );
-
-    super::set_backup_model(&path, Some("test/first")).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        text.matches("backup_model").count(),
-        1,
-        "a second pick replaces the line, it doesn't add one: {text}"
-    );
-    assert_eq!(
-        toml::from_str::<super::Config>(&text)
-            .unwrap()
-            .backup_model
-            .as_deref(),
-        Some("test/first")
-    );
-
-    super::set_backup_model(&path, None).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        !text.contains("backup_model"),
-        "none takes the line out: {text}"
-    );
-    assert_eq!(
-        toml::from_str::<super::Config>(&text).unwrap().backup_model,
-        None
-    );
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn picking_an_effort_rewrites_the_models_default_effort_line() {
-    let root = std::env::temp_dir().join(format!("killi-effort-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(&path, "# my config\n\n[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"test/model\"]  # my model\nprovider = \"test\"\nmodel = \"model\"\ndefault_effort = \"high\"\n\n[models.\"test/other\"]\nprovider = \"test\"\nmodel = \"other\"\ndefault_effort = \"low\"\n").unwrap();
-
-    super::set_model_effort(&path, "test/model", "medium").unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("[models.\"test/model\"]  # my model\nprovider = \"test\"\nmodel = \"model\"\ndefault_effort = \"medium\""), "the line is replaced in place: {text}");
-    assert!(
-        text.contains("default_effort = \"low\""),
-        "the other model keeps its own: {text}"
-    );
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(
-        config.models["test/model"].default_effort.as_deref(),
-        Some("medium")
-    );
-    assert_eq!(
-        config.resolve(Some("test/model")).unwrap().thinking,
-        super::Thinking::Effort("medium".into())
-    );
-
-    std::fs::write(&path, "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.'test/model']\nprovider = \"test\"\nmodel = \"model\"\n").unwrap();
-    super::set_model_effort(&path, "test/model", "off").unwrap();
-    let config: super::Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-        config.resolve(Some("test/model")).unwrap().thinking,
-        super::Thinking::Off,
-        "a missing line is added under the header, quotes either way"
-    );
-
-    assert!(
-        super::set_model_effort(&path, "test/absent", "low")
-            .unwrap_err()
-            .to_string()
-            .contains("no [models.\"test/absent\"] table")
-    );
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
 fn importing_pi_carries_over_providers_models_and_the_default() {
-    let root = std::env::temp_dir().join(format!("killi-import-pi-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_temp::TempDir::new("killi-import-pi");
     let src = root.join("pi");
     let dst = root.join("killi");
     std::fs::create_dir_all(&src).unwrap();
@@ -854,13 +547,11 @@ fn importing_pi_carries_over_providers_models_and_the_default() {
         !config.missing_key(None),
         "the imported config starts as it is"
     );
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn importing_opencode_carries_over_providers_models_and_mcp() {
-    let root = std::env::temp_dir().join(format!("killi-import-opencode-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::test_temp::TempDir::new("killi-import-opencode");
     let src = root.join("opencode");
     let dst = root.join("killi");
     std::fs::create_dir_all(&src).unwrap();
@@ -934,7 +625,6 @@ fn importing_opencode_carries_over_providers_models_and_mcp() {
         mcp["mcpServers"].get("off").is_none(),
         "a disabled server is left out"
     );
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -999,9 +689,7 @@ fn command_names_are_single_safe_words() {
 
 #[test]
 fn command_link_points_at_the_binary_and_never_overwrites() {
-    let root = std::env::temp_dir().join(format!("killi-command-guide-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::test_temp::TempDir::new("killi-command-guide");
     let exe = root.join("killi");
     std::fs::write(&exe, b"binary").unwrap();
     let exe = std::fs::canonicalize(exe).unwrap();
@@ -1020,14 +708,11 @@ fn command_link_points_at_the_binary_and_never_overwrites() {
             .contains("already exists")
     );
     assert_eq!(std::fs::read(root.join("taken")).unwrap(), b"other");
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn edits_keep_neighbours_and_reparse() {
-    let root = std::env::temp_dir().join(format!("killi-edit-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    let root = crate::test_temp::TempDir::new("killi-edit");
     let path = root.join("config.toml");
     let prompt_block = "system = '''\nYou are kil.\n[models.deep]\n[ providers.other ]\napi_key = \"not a table\"\n'''";
     let text = format!(
@@ -1180,12 +865,11 @@ fn edits_keep_neighbours_and_reparse() {
         "default_model = \"test/model\"\nsearch.provider = \"brave\"\n\n[ providers.test ]  # note\ntype = \"openai\"\n",
         "a refused edit writes nothing"
     );
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn prompt_section_reads_back_as_the_built_in_guidance() {
-    let text = format!("{}{}", super::TEMPLATE, super::prompt_section());
+    let text = format!("{}{}", super::template(), super::prompt_section());
     let config: super::Config = toml::from_str(&text).unwrap();
     assert_eq!(
         config.prompt.system.as_deref(),
@@ -1194,29 +878,4 @@ fn prompt_section_reads_back_as_the_built_in_guidance() {
     assert_eq!(config.guidance(), crate::prompt::DEFAULT);
     let blank: super::Config = toml::from_str("[prompt]\nsystem = \"  \"").unwrap();
     assert_eq!(blank.guidance(), crate::prompt::DEFAULT);
-}
-
-#[test]
-fn an_advisor_model_is_written_beside_the_backup_and_removed_with_its_model() {
-    let root = crate::test_temp::TempDir::new("killi-advisor-model");
-    let path = root.join("config.toml");
-    std::fs::write(&path, "# my config\nbackup_model = \"go/kept\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"go/kept\"]\nprovider = \"go\"\nmodel = \"kept\"\n\n[models.\"go/strong\"]\nprovider = \"go\"\nmodel = \"strong\"\n").unwrap();
-
-    super::set_advisor_model(&path, Some("go/strong")).unwrap();
-    super::set_advisor_model(&path, Some("go/strong")).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(text.matches("advisor_model").count(), 1, "{text}");
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(config.advisor_model.as_deref(), Some("go/strong"));
-    assert_eq!(config.backup_model.as_deref(), Some("go/kept"), "{text}");
-
-    super::remove_models(&path, "go", &["go/kept".to_string()]).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    let config: super::Config = toml::from_str(&text).unwrap();
-    assert_eq!(
-        config.advisor_model, None,
-        "a removed advisor isn't swapped for a weaker model: {text}"
-    );
-    assert_eq!(config.backup_model.as_deref(), Some("go/kept"));
-    assert!(text.contains("# my config"), "{text}");
 }

@@ -131,12 +131,14 @@ async fn a_rejected_key_spent_credit_or_an_unknown_model_switches_to_the_backup(
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_malformed_request_or_a_refusal_keeps_the_primary_and_the_backup() {
+async fn a_malformed_request_is_resent_once_and_keeps_the_primary_and_the_backup() {
     let filtered = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
         sse("partial", "content_filter")
     );
-    for (name, reply, kind) in [
+    // A structural 400/422 gets one resend with the history projected to the strictest shape;
+    // when the provider rejects that too, the session keeps its primary and its backup.
+    for (name, reply, kind, attempts) in [
         (
             "keep-400",
             failing(
@@ -144,6 +146,7 @@ async fn a_malformed_request_or_a_refusal_keeps_the_primary_and_the_backup() {
                 "{\"error\":{\"message\":\"roles must alternate\"}}",
             ),
             ErrorKind::Invalid,
+            2,
         ),
         (
             "keep-422",
@@ -152,19 +155,38 @@ async fn a_malformed_request_or_a_refusal_keeps_the_primary_and_the_backup() {
                 "{\"error\":{\"message\":\"bad schema\"}}",
             ),
             ErrorKind::Invalid,
+            2,
         ),
-        ("keep-refusal", filtered, ErrorKind::Refused),
+        ("keep-refusal", filtered, ErrorKind::Refused, 1),
     ] {
-        let (agent, result) = request_with_backup(name, Some(vec![reply])).await;
+        let sent = match attempts {
+            2 => vec![reply.clone(), reply.clone()],
+            _ => vec![reply.clone()],
+        };
+        let (agent, result) = request_with_backup(name, Some(sent)).await;
         let error = result.unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<ProviderError>().map(|p| p.kind),
-            Some(kind),
-            "{name}"
-        );
+        let provider = error.downcast_ref::<ProviderError>().unwrap();
+        assert_eq!(provider.kind, kind, "{name}");
+        assert_eq!(provider.attempts, attempts, "{name}");
         assert_eq!(agent.model_alias(), "primary", "{name}");
         assert_eq!(agent.backup_alias(), Some("backup"), "{name}");
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_structural_400_is_resent_once_and_the_turn_goes_on() {
+    let rejected = failing(
+        "400 Bad Request",
+        "{\"error\":{\"message\":\"messages: roles must alternate\"}}",
+    );
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
+        sse("fixed", "stop")
+    );
+    let (agent, result) = request_with_backup("resend-fixed", Some(vec![rejected, answer])).await;
+    assert_eq!(result.unwrap().text, "fixed");
+    assert_eq!(agent.model_alias(), "primary");
+    assert_eq!(agent.backup_alias(), Some("backup"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1202,6 +1224,53 @@ async fn interrupted_parallel_agents_keep_finished_reports_on_recovery_and_resum
     .unwrap();
     check(&resumed_again.messages);
     server.abort();
+}
+
+/// A resume counts the child logs its last run left and keeps delegating past them: the
+/// count seeds from the logs that exist, and names past it stay free however many there are.
+#[test]
+fn a_resumed_session_with_many_child_logs_keeps_delegating() {
+    use crate::agent::background::Route;
+    let dir = crate::test_temp::TempDir::new("killi-children-resume");
+    let log = dir.join("session.jsonl");
+    let system = json!({"type": "message", "message": {"role": "system", "content": "sys"}});
+    std::fs::write(&log, format!("{system}\n")).unwrap();
+    let spill = dir.join("session");
+    std::fs::create_dir_all(&spill).unwrap();
+    for n in 1..=101 {
+        std::fs::write(spill.join(format!("agent-{n}.jsonl")), "taken").unwrap();
+    }
+    let (session, report) = Session::resume(&log).unwrap();
+    let mut agent = Agent::resume_reported(
+        test_client(),
+        None,
+        &dir,
+        session,
+        report,
+        Vec::new(),
+        Settings::default(),
+        Controls::default(),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    assert_eq!(agent.children, 101, "a resume counts the children it had");
+    let first = agent
+        .subagent("first", None, false, &Route::default())
+        .unwrap();
+    assert!(
+        first.session.log_path.ends_with("agent-102.jsonl"),
+        "{:?}",
+        first.session.log_path
+    );
+    let second = agent
+        .subagent("second", None, false, &Route::default())
+        .unwrap();
+    assert!(
+        second.session.log_path.ends_with("agent-103.jsonl"),
+        "{:?}",
+        second.session.log_path
+    );
+    assert_eq!(agent.children, 103);
 }
 
 #[test]

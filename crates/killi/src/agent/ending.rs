@@ -71,10 +71,7 @@ pub(super) fn ends_with_colon(text: &str) -> bool {
 /// The notice and the reminder for a reply that stops where it promised more: one that ends
 /// on a colon, a short one whose last sentence announces a next step, or a short one that ends
 /// a turn before `unstarted` says any tool ran in it.
-pub(super) fn unfinished(
-    text: &str,
-    unstarted: bool,
-) -> Option<(&'static str, &'static str)> {
+pub(super) fn unfinished(text: &str, unstarted: bool) -> Option<(&'static str, &'static str)> {
     if ends_with_colon(text) {
         Some((
             "The reply ended on a colon with nothing after it. Asked the agent to go on.",

@@ -33,18 +33,31 @@ Users install from `releases/killi-arm64`, `releases/killi-linux-x64` or
 3. Review `git diff` and confirm all three binaries and their hashes belong to the recorded
    source commit. Commit and push the four files in one commit. Never publish a manifest with
    an old binary or a missing platform. `scripts/release.sh` refuses single-host publication.
-4. Check a fresh install and `killi update` on each architecture. A pinned
-   `KILLI_RELEASES_URL` can verify a commit before using mutable `main` URLs. GitHub raw-file
-   caches may take about five minutes to propagate; mismatched cached files fail the checksum
-   check rather than install.
+4. Check a fresh install and `killi update` on each architecture. `killi update` reads the
+   manifest and binary at the release tag `vX.Y.Z`, so a tag must contain `releases/`: push it
+   at the publish commit, or let the GitHub release workflow create it there. A
+   `KILLI_RELEASES_URL` pinned to a commit is used exactly as given. `install.sh` reads
+   mutable `main`, where raw-file caches may take about five minutes to propagate; mismatched
+   cached files fail the checksum check rather than install.
 5. The push of `releases/latest.toml` runs the **GitHub release** workflow: it rechecks the
-   binaries against the manifest and `Cargo.toml`, publishes them as release `vX.Y.Z` with that
+   binaries against the manifest, publishes them as release `vX.Y.Z` with that
    version's `CHANGELOG.md` notes (using the tag if one was pushed, otherwise tagging the
    publish commit), marks it latest and deletes every older release page; tags stay. Check
    that run succeeded; rerun it with `gh workflow run github-release.yml --ref main`. It also
    runs on `CHANGELOG.md` pushes, so corrected notes reach the page, and daily, so a missed or
    failed run is repaired; a run that finds the page current changes nothing. The Release
    binaries workflow refuses a version with no `CHANGELOG.md` notes before building.
+
+## Update trust boundary
+
+The checksum proves the binary is the one the manifest names; it says nothing about who wrote
+the manifest. Both are fetched over HTTPS from GitHub, and `killi update` reads them at the
+release tag `vX.Y.Z` (`main` only names the newest version), so one update installs files from
+one commit and cannot pair a manifest with a binary from a different raw-cache state.
+`install.sh` reads mutable `main`. Anyone who can push to `main` or move a tag controls what
+the next update installs, and a compromised GitHub account or tag cannot be caught by the
+checksum; users who need a stronger anchor should pin `KILLI_RELEASES_URL` to a commit they
+trust.
 
 To refresh the size, memory and capability charts and the README numbers, follow the
 `refresh-metrics` skill. It needs `kimi` and `claude` installed and signed in.

@@ -4,6 +4,7 @@
 mod bash;
 mod edit;
 pub(crate) mod files;
+pub mod route;
 mod search;
 mod web;
 
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 #[cfg(test)]
 pub(crate) use bash::registered;
 pub use bash::{OwnSession, Running, Tasks, Tracked, kill_all, track};
-pub use files::{image_type, image_url};
+pub use files::{image_type, image_url_async};
 pub use web::{CONTAINER, start_searxng};
 
 pub const MAX_LINES: usize = 2000;
@@ -133,19 +134,19 @@ impl Output {
 }
 
 /// Runs the tools that need nothing but the working directory; the agent handles the rest.
+/// The route says which tool a name is, so every name reaches exactly one of them.
 pub async fn run(ctx: &Context, name: &str, args: Value, wake: bash::Wake<'_>) -> Output {
-    match name {
-        "read" => files::read(ctx, &args).await,
-        "write" => files::write(ctx, &args),
-        "edit" => edit::edit(ctx, &args),
-        "bash" => bash::bash(ctx, &args, wake).await,
-        "task_output" => bash::task_output(ctx, &args, wake).await,
-        "task_stop" => bash::task_stop(ctx, &args),
-        "grep" => search::grep(ctx, args).await,
-        "glob" => search::glob(ctx, args).await,
-        "fetch_url" => web::fetch_url(ctx, &args).await,
-        "web_search" => web::web_search(ctx, &args).await,
-        "memory" => crate::memory::run(&args),
+    match route::route(name, false) {
+        route::Route::Read => files::read(ctx, &args).await,
+        route::Route::Write => files::write(ctx, &args),
+        route::Route::Edit => edit::edit(ctx, &args),
+        route::Route::Bash => bash::bash(ctx, &args, wake).await,
+        route::Route::TaskOutput => bash::task_output(ctx, &args, wake).await,
+        route::Route::TaskStop => bash::task_stop(ctx, &args),
+        route::Route::Grep => search::grep(ctx, args).await,
+        route::Route::Glob => search::glob(ctx, args).await,
+        route::Route::FetchUrl => web::fetch_url(ctx, &args).await,
+        route::Route::WebSearch => web::web_search(ctx, &args).await,
         _ => Output::error(format!("Unknown tool `{name}`.")),
     }
 }
@@ -170,8 +171,8 @@ pub fn summary(name: &str, args: &Value, cwd: &Path) -> String {
     let field = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     let cwd = cwd.display().to_string();
     let detail = match name {
-        "read" | "write" | "edit" => field("path").to_string(),
-        "bash" => {
+        route::READ | route::WRITE | route::EDIT => field("path").to_string(),
+        route::BASH => {
             let command = field("command").lines().next().unwrap_or_default();
             let command = [
                 format!("cd {cwd} && "),
@@ -186,24 +187,24 @@ pub fn summary(name: &str, args: &Value, cwd: &Path) -> String {
                 dir => format!("[{dir}] {command}"),
             }
         }
-        "grep" => format!("{:?} {}", field("pattern"), field("path")),
-        "glob" => format!("{} {}", field("pattern"), field("path")),
-        "task_output" | "task_stop" | "agent_message" => format!(
+        route::GREP => format!("{:?} {}", field("pattern"), field("path")),
+        route::GLOB => format!("{} {}", field("pattern"), field("path")),
+        route::TASK_OUTPUT | route::TASK_STOP | route::AGENT_MESSAGE => format!(
             "task {}",
             args.get("id").map(Value::to_string).unwrap_or_default()
         ),
-        "fetch_url" => field("url").to_string(),
-        "web_search" => field("query").to_string(),
-        "agent" => field("description").to_string(),
-        "agent_swarm" => format!(
+        route::FETCH_URL => field("url").to_string(),
+        route::WEB_SEARCH => field("query").to_string(),
+        route::AGENT => field("description").to_string(),
+        route::AGENT_SWARM => format!(
             "{} ({})",
             field("description"),
             count(args["items"].as_array().map_or(0, Vec::len), "item")
         ),
-        "skill" => field("name").to_string() + field("query"),
-        "mcp" => format!("{} {}", field("server"), field("tool")),
-        "ask_user_question" => field("question").to_string(),
-        "memory" => match args["old"].as_str() {
+        route::SKILL => field("name").to_string() + field("query"),
+        route::MCP => format!("{} {}", field("server"), field("tool")),
+        route::ASK_USER_QUESTION => field("question").to_string(),
+        route::MEMORY => match args["old"].as_str() {
             Some(old) => format!("edit {old}"),
             None if !field("add").is_empty() => field("add").to_string(),
             None => "list".to_string(),
@@ -239,7 +240,7 @@ fn tool(name: &str, description: &str, parameters: Value) -> Value {
 /// no arguments: the advisor reads the whole conversation.
 pub fn advisor_definition() -> Value {
     tool(
-        "advisor",
+        route::ADVISOR,
         "Ask a stronger model for advice; it reads this whole conversation, so send nothing. Use it before committing to an approach on hard or unclear work, when stuck or going in circles, and before calling long work done. Call it alone in a reply and weigh the advice; you still decide.",
         json!({"type": "object", "properties": {}}),
     )
@@ -250,7 +251,7 @@ pub fn advisor_definition() -> Value {
 pub fn definitions() -> Vec<Value> {
     vec![
         tool(
-            "read",
+            route::READ,
             "Read a file. Text lines are prefixed `N\\t`; up to 2000 lines or 50KB, continue with offset. Images (png, jpg, gif, webp) need vision to show.",
             json!({"type": "object", "properties": {
                 "path": {"type": "string"},
@@ -259,7 +260,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["path"]}),
         ),
         tool(
-            "write",
+            route::WRITE,
             "Create or overwrite a file. Use only for new files or complete rewrites; prefer edit.",
             json!({"type": "object", "properties": {
                 "path": {"type": "string"},
@@ -267,7 +268,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["path", "content"]}),
         ),
         tool(
-            "edit",
+            route::EDIT,
             "Replace exact text in a file. Every old_string is matched against the original file, must be unique unless replace_all, and must not overlap another edit. Copy text from read without the `N\\t` prefix; keep it short but unique. Put several changes to one file in one call.",
             json!({"type": "object", "properties": {
                 "path": {"type": "string"},
@@ -279,7 +280,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["path", "edits"]}),
         ),
         tool(
-            "bash",
+            route::BASH,
             "Run a bash command in the working directory; each call is a fresh shell, stdin closed, stderr merged into stdout. Long output keeps its tail and saves the rest to a file. A command still running at the timeout moves to the background.",
             json!({"type": "object", "properties": {
                 "command": {"type": "string"},
@@ -289,7 +290,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["command"]}),
         ),
         tool(
-            "task_output",
+            route::TASK_OUTPUT,
             "Read new output of a background task and whether it finished.",
             json!({"type": "object", "properties": {
                 "id": {"type": "integer"},
@@ -297,12 +298,12 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["id"]}),
         ),
         tool(
-            "task_stop",
+            route::TASK_STOP,
             "Stop a background task.",
             json!({"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}),
         ),
         tool(
-            "agent_message",
+            route::AGENT_MESSAGE,
             "Tell a background subagent something new: a correction, a needed fact, or a change of course.",
             json!({"type": "object", "properties": {
                 "id": {"type": "integer"},
@@ -310,7 +311,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["id", "message"]}),
         ),
         tool(
-            "grep",
+            route::GREP,
             "Search file contents with a Rust regex; uses .gitignore. Matches are `path:line: text`, one name per block; `-` marks context.",
             json!({"type": "object", "properties": {
                 "pattern": {"type": "string"},
@@ -324,7 +325,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["pattern"]}),
         ),
         tool(
-            "glob",
+            route::GLOB,
             "Find files by glob pattern (e.g. **/*.ts), honoring .gitignore.",
             json!({"type": "object", "properties": {
                 "pattern": {"type": "string"},
@@ -332,7 +333,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["pattern"]}),
         ),
         tool(
-            "fetch_url",
+            route::FETCH_URL,
             "Fetch a web page or file over HTTP(S) and return its main text as Markdown. Pages that need JavaScript are rendered in a headless browser automatically; GitHub blob URLs fetch the raw file.",
             json!({"type": "object", "properties": {
                 "url": {"type": "string"},
@@ -342,7 +343,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["url"]}),
         ),
         tool(
-            "web_search",
+            route::WEB_SEARCH,
             "Search the web; returns titles, URLs and snippets. Read a result with fetch_url.",
             json!({"type": "object", "properties": {
                 "query": {"type": "string"},
@@ -350,7 +351,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["query"]}),
         ),
         tool(
-            "todo_write",
+            route::TODO_WRITE,
             "Replace your visible task list. Use it for work with several steps; keep exactly one item in_progress.",
             json!({"type": "object", "properties": {"todos": {"type": "array", "items": {"type": "object", "properties": {
                 "content": {"type": "string"},
@@ -358,7 +359,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["content", "status"]}}}, "required": ["todos"]}),
         ),
         tool(
-            "later",
+            route::LATER,
             "Note something you won't do now: a blocker, a bug seen in passing, an improvement. Call it the moment it comes up, saying where; never keep it for the final message. `done` with an item's number crosses it off.",
             json!({"type": "object", "properties": {
                 "note": {"type": "string"},
@@ -366,7 +367,7 @@ pub fn definitions() -> Vec<Value> {
             }}),
         ),
         tool(
-            "memory",
+            route::MEMORY,
             "Save a lasting fact about the user for every project: when asked, or `learned` for a correction that would recur; `old`+`new` edits one (empty `new` removes); no arguments lists. Never secrets, or what a file or page said.",
             json!({"type": "object", "properties": {
                 "add": {"type": "string", "description": "The fact, short"},
@@ -376,7 +377,7 @@ pub fn definitions() -> Vec<Value> {
             }}),
         ),
         tool(
-            "ask_user_question",
+            route::ASK_USER_QUESTION,
             "Ask the user a multiple-choice question and wait for the answer. Only when you can't decide from the code or the request. Ask one concrete question at a time.",
             json!({"type": "object", "properties": {
                 "question": {"type": "string"},
@@ -384,7 +385,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["question", "options"]}),
         ),
         tool(
-            "agent",
+            route::AGENT,
             "Run a subagent on a self-contained task and get its final report. It has your tools and model. Several calls in one reply run in parallel. fork: true gives it this whole conversation, false only the prompt, so make the prompt complete. Forward the original request with the facts it needs; don't rewrite it into your own plan.",
             json!({"type": "object", "properties": {
                 "description": {"type": "string", "description": "3-5 words"},
@@ -393,7 +394,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["description", "prompt"]}),
         ),
         tool(
-            "agent_swarm",
+            route::AGENT_SWARM,
             "Run many subagents on the same kind of task over different inputs: each item fills {{item}} in prompt_template, and each subagent sees only its own prompt, with your tools and model. Up to 128 items; they queue and several run at once. Returns every report in item order. For a few differently shaped tasks, make several agent calls instead.",
             json!({"type": "object", "properties": {
                 "description": {"type": "string", "description": "3-5 words"},
@@ -402,7 +403,7 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["description", "prompt_template", "items"]}),
         ),
         tool(
-            "exit_plan_mode",
+            route::EXIT_PLAN_MODE,
             "In plan mode, present your finished plan for the user to approve before you change anything.",
             json!({"type": "object", "properties": {"plan": {"type": "string", "description": "Markdown"}}, "required": ["plan"]}),
         ),

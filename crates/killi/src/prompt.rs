@@ -19,10 +19,9 @@ pub struct SystemPrompt {
 
 pub fn build(cwd: &Path, skills: &Skills, guidance: &str, memory: &[String]) -> SystemPrompt {
     let mut text = format!(
-        "{}\n\n# Environment\n- Working directory: {}\n- Date: {}\n- Each bash call starts a fresh shell in the working directory; `cd` doesn't carry over to the next call.\n",
+        "{}\n\n# Environment\n- Working directory: {}\n- Each bash call starts a fresh shell in the working directory; `cd` doesn't carry over to the next call.\n",
         guidance.trim_end(),
         cwd.display(),
-        today()
     );
     let listing = top_level(cwd);
     if !listing.is_empty() {
@@ -150,7 +149,9 @@ fn expand_imports(dir: &Path, text: &str) -> String {
         .join("\n")
 }
 
-fn today() -> String {
+/// The local date as `YYYY-MM-DD`. Told to the model as a reminder instead of living in
+/// the system prompt, which is fixed at startup and would go stale.
+pub(crate) fn today() -> String {
     // SAFETY: `time` and `localtime_r` only write to the locals passed in.
     let tm = unsafe {
         let now = libc::time(std::ptr::null_mut());
@@ -169,6 +170,24 @@ fn today() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_environment_carries_no_baked_date() {
+        let dir = std::env::temp_dir().join(format!("killi-env-date-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let prompt = build(&dir, &Skills::default(), "guide", &[]);
+        assert!(
+            prompt.text.contains("# Environment\n- Working directory: "),
+            "{}",
+            prompt.text
+        );
+        assert!(
+            !prompt.text.contains(&today()),
+            "a date baked into the fixed prompt would go stale: {}",
+            prompt.text
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn top_level_lists_entries_and_skips_ignored_ones() {

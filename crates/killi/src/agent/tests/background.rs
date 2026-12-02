@@ -339,7 +339,11 @@ async fn a_wake_turn_reads_the_report_before_its_prompt_and_is_no_user_prompt() 
     let wake = agent
         .messages
         .iter()
-        .position(|m| m["content"].as_str() == Some(crate::agent::background::WAKE_PROMPT))
+        .position(|m| {
+            m["content"]
+                .as_str()
+                .is_some_and(|text| text.ends_with(crate::agent::background::WAKE_PROMPT))
+        })
         .unwrap();
     assert!(report < wake, "the report comes before the prompt");
     assert!(
@@ -1103,6 +1107,60 @@ async fn a_wait_right_after_one_stopped_for_a_message_is_refused_until_the_model
     assert!(
         waited.contains("is still running") && !waited.contains(UNANSWERED_MESSAGE),
         "{waited}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_result_skipped_for_the_message_does_not_bury_the_stop_a_wait_is_refused_after() {
+    let (controls, mut rx) = attached();
+    let mut agent = idle_agent("bg-buried", controls.clone(), Rc::new(|_| {}));
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    let slow = agent.launch(
+        running_start("slow"),
+        Box::pin(std::future::pending::<(tools::Output, Stats)>()),
+    );
+    let _work = rx.recv().await.unwrap();
+    // A wait stops for the user's message, and the reply's next call is skipped for it: that
+    // skipped result comes last, and the stop behind it must still refuse the next wait.
+    controls
+        .steer
+        .borrow_mut()
+        .push_back(("the plan first, please".into(), Vec::new()));
+    let wait = json!({"id": slow, "wait": 1});
+    let stopped = agent.background_output(slow, &wait).await;
+    assert!(
+        stopped.text.contains(STOPPED_FOR_MESSAGE),
+        "{}",
+        stopped.text
+    );
+    agent
+        .push(json!({"role": "tool", "tool_call_id": "w0", "content": stopped.text}))
+        .unwrap();
+    agent
+        .push(json!({"role": "tool", "tool_call_id": "b1", "content": SKIPPED_FOR_MESSAGE}))
+        .unwrap();
+    agent.before_request().await.unwrap();
+    agent
+        .push(json!({"role": "assistant", "content": "", "tool_calls": [{
+            "id": "w1", "type": "function",
+            "function": {"name": "task_output", "arguments": wait.to_string()}
+        }]}))
+        .unwrap();
+    let from = agent.messages.len();
+    agent
+        .execute_calls(vec![tool_call("w1", "task_output", wait)], false)
+        .await
+        .unwrap();
+    let refused = agent.messages[from..]
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .and_then(|message| message["content"].as_str())
+        .unwrap();
+    assert!(
+        refused.contains(UNANSWERED_MESSAGE) && refused.contains("Reply to it"),
+        "{refused}"
     );
 }
 

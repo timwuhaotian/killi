@@ -102,7 +102,7 @@ async fn drive_turn(
                     ended = &mut turn => break ended,
                     joined = async { snap.as_mut().expect("the snapshot runs").await }, if snap.is_some() => {
                         snap = None;
-                        snapshots.commit_take(snapshot_tree(joined));
+                        snapshots.commit_take(task_result(joined));
                         if let Some(tx) = snap_tx.take() {
                             let _ = tx.send(());
                         }
@@ -122,6 +122,8 @@ async fn drive_turn(
             Some(Ok(tree)) => snapshots.commit_take(tree),
             Some(Err(e)) => {
                 snapshots.commit_take(Err(failed()));
+                // This turn ends here without `finish_turn`: the session goes back to idle.
+                report(TermState::Idle, "");
                 return Err(e);
             }
             None => {}
@@ -135,6 +137,8 @@ async fn drive_turn(
         // Nothing ran, so /undo still goes back to the turn before this one.
         snapshots.forget_after(taken);
         app.live_turn(None);
+        // No `finish_turn` for a turn taken back: the session goes back to idle.
+        report(TermState::Idle, "");
         return Ok(());
     }
     if let Some(why) = &snapshots.skipped {
@@ -174,10 +178,10 @@ async fn drive_turn(
     Ok(())
 }
 
-/// The tree a snapshot's blocking task came back with, or why there is none.
-fn snapshot_tree(joined: Result<Result<Taken>, tokio::task::JoinError>) -> Result<Taken> {
+/// What a blocking task came back with, or why it never did.
+fn task_result<T>(joined: Result<Result<T>, tokio::task::JoinError>) -> Result<T> {
     joined
-        .map_err(|e| anyhow::anyhow!("the snapshot task ended: {e}"))
+        .map_err(|e| anyhow::anyhow!("the task ended: {e}"))
         .and_then(|tree| tree)
 }
 
@@ -212,9 +216,9 @@ where
     );
     let tree = loop {
         tokio::select! {
-            joined = &mut snap => break snapshot_tree(joined),
+            joined = &mut snap => break task_result(joined),
             Some(Ok(event)) = keys.next() => {
-                if snapshot_key(app, event) {
+                if snapshot_key(app, event).await {
                     cancel.cancel();
                     break Err(anyhow::anyhow!("Esc ended the wait for it"));
                 }
@@ -230,6 +234,53 @@ where
     Ok(tree)
 }
 
+/// Waits for an undo's git, started on a blocking thread: the live area says what it waits
+/// for, keeps drawing, and the prompt stays editable. Esc or Ctrl+C gives up on it, so this
+/// undo doesn't happen, and `cancel` stops its git. The snapshot is kept unless the tree
+/// came back, so a canceled undo can be tried again.
+pub(in crate::tui) async fn wait_undo<K, S>(
+    app: &mut App,
+    keys: &mut K,
+    undo: S,
+    cancel: &Cancel,
+) -> Result<Option<Result<Vec<String>>>>
+where
+    K: futures_util::Stream<Item = std::io::Result<TermEvent>> + Unpin,
+    S: Future<Output = Result<Result<Vec<String>>, tokio::task::JoinError>>,
+{
+    tokio::pin!(undo);
+    app.begin_busy();
+    app.running.push(Running {
+        id: "undo".into(),
+        summary: UNDO_WAIT.into(),
+        label: None,
+        started: Instant::now(),
+    });
+    app.draw()?;
+    let mut tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_millis(150),
+        Duration::from_millis(100),
+    );
+    let undone = loop {
+        tokio::select! {
+            joined = &mut undo => break Some(task_result(joined)),
+            Some(Ok(event)) = keys.next() => {
+                if snapshot_key(app, event).await {
+                    cancel.cancel();
+                    break None;
+                }
+                app.draw()?;
+            }
+            _ = tick.tick() => {
+                app.spinner += 1;
+                app.draw()?;
+            }
+        }
+    };
+    app.end_busy();
+    Ok(undone)
+}
+
 /// Gives up on a turn's snapshot when the turn is left, whichever way: by then it was either
 /// recorded or no one waits for it.
 struct GiveUp(Cancel);
@@ -243,9 +294,12 @@ impl Drop for GiveUp {
 /// The live area's row while a turn waits for its undo snapshot.
 const SNAPSHOT_WAIT: &str = "Finishing the undo snapshot… Esc skips it";
 
-/// A key while the snapshot is awaited: true to give up on it. Sending is held back, since
-/// the turn a message would join is over.
-fn snapshot_key(app: &mut App, event: TermEvent) -> bool {
+/// The live area's row while an undo's git runs.
+const UNDO_WAIT: &str = "Putting the tree back… Esc cancels";
+
+/// A key while an undo snapshot or an undo is awaited: true to give up on it. Sending is
+/// held back, since the turn a message would join is over.
+async fn snapshot_key(app: &mut App, event: TermEvent) -> bool {
     if let TermEvent::Key(key) = &event {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let send = (key.code == KeyCode::Enter && !newline_key(key))
@@ -254,7 +308,7 @@ fn snapshot_key(app: &mut App, event: TermEvent) -> bool {
             return false;
         }
     }
-    app.on_key_busy(event)
+    app.on_key_busy(event).await
 }
 
 /// A turn's run of the agent, whichever way it started.

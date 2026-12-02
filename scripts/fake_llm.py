@@ -126,6 +126,17 @@ def text_of(message):
     return content or ""
 
 
+REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+
+
+def without_reminders(text):
+    """The text of a message with the reminder blocks taken out.
+
+    A note rides with the prompt it belongs to, so the prompt has to be read past it.
+    """
+    return REMINDER.sub("", text).strip()
+
+
 def step_for(messages):
     # A conversation that asked for "carefully" keeps its suggestions on their way for a while,
     # so the island the prompt carries meanwhile can be drawn.
@@ -142,9 +153,10 @@ def step_for(messages):
         return {"text": "Fixing `slugify` in `slug.py`, on master. The tests pass now; nothing is committed yet."}
     if messages and "You are now the advisor" in text_of(messages[-1]):
         return {"text": ADVICE}
-    real = [i for i, m in enumerate(messages) if m.get("role") == "user" and not text_of(m).lstrip().startswith("<system-reminder>")]
+    real = [i for i, m in enumerate(messages)
+            if m.get("role") == "user" and without_reminders(text_of(m))]
     start = real[-1] if real else 0
-    prompt = text_of(messages[start]) if messages else ""
+    prompt = without_reminders(text_of(messages[start])) if messages else ""
     if "SWARMCHILD" in prompt:
         steps = child(prompt)
     elif "AGENTS" in prompt:

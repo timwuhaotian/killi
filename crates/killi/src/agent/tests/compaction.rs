@@ -6,12 +6,20 @@ use super::*;
 /// An agent with a system prompt and one request, talking to a stub that answers `times`
 /// summary requests.
 async fn compactable(name: &str, times: usize) -> Agent {
+    compactable_as(name, "test", times).await
+}
+
+/// An agent with a system prompt and one request, talking to a stub that answers `times`
+/// summary requests, as `model`, the name it goes by on the wire.
+async fn compactable_as(name: &str, model: &str, times: usize) -> Agent {
     let url = answering_stub_times("summary", times).await;
+    let mut client = test_client_at("primary", &url);
+    client.model.model = model.into();
     let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
     agent
         .push(json!({"role": "system", "content": "sys"}))
         .unwrap();
-    agent.client = Rc::new(test_client_at("primary", &url));
+    agent.client = Rc::new(client);
     agent
         .push(json!({"role": "user", "content": "build it"}))
         .unwrap();
@@ -155,6 +163,131 @@ async fn a_session_resumed_after_a_compaction_keeps_its_task_list() {
             ("test it", "in_progress"),
             ("document it", "pending"),
         ]
+    );
+}
+
+#[test]
+fn resume_says_which_killi_version_started_the_session() {
+    let dir = crate::test_temp::TempDir::new("killi-resume-version");
+    let log = dir.join("1-1.jsonl");
+    let write = |lines: [Value; 3]| {
+        std::fs::write(
+            &log,
+            lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+        )
+        .unwrap();
+    };
+    let resume = |sink: Sink| {
+        let (locked, report) = Session::resume(&log).unwrap();
+        Agent::resume_reported(
+            test_client(),
+            None,
+            &dir,
+            locked,
+            report,
+            Vec::new(),
+            Settings::default(),
+            Controls::default(),
+            sink,
+        )
+        .unwrap()
+    };
+    let notices = Rc::new(RefCell::new(Vec::new()));
+    let seen = notices.clone();
+    let sink: Sink = Rc::new(move |event| {
+        if let Event::Notice(notice) = event {
+            seen.borrow_mut().push(notice);
+        }
+    });
+    write([
+        json!({"type": "session", "id": "1-1", "version": "0.3.0", "model": "test"}),
+        json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
+        json!({"type": "message", "message": {"role": "user", "content": "hi"}}),
+    ]);
+    let agent = resume(sink);
+    assert!(
+        notices.borrow().iter().any(|notice| {
+            notice.contains("0.3.0") && notice.contains(env!("CARGO_PKG_VERSION"))
+        }),
+        "the notice names both versions: {:?}",
+        notices.borrow()
+    );
+    drop(agent);
+
+    // A log this build wrote reads as its own, and one too old to carry a version is silent.
+    let quiet = Rc::new(RefCell::new(Vec::new()));
+    let seen = quiet.clone();
+    let sink: Sink = Rc::new(move |event| {
+        if let Event::Notice(notice) = event {
+            seen.borrow_mut().push(notice);
+        }
+    });
+    write([
+        json!({"type": "session", "id": "1-1", "version": env!("CARGO_PKG_VERSION"), "model": "test"}),
+        json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
+        json!({"type": "message", "message": {"role": "user", "content": "hi"}}),
+    ]);
+    let agent = resume(sink);
+    assert!(
+        quiet.borrow().is_empty(),
+        "resuming this build's own session stays silent: {:?}",
+        quiet.borrow()
+    );
+    drop(agent);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_resumed_compacted_session_keeps_its_floor_and_does_not_compact_again() {
+    let mut agent = compactable("compact-resume-floor", 1).await;
+    for n in 0..6 {
+        agent
+            .push(json!({"role": "user", "content": format!("{n}: {}", "p".repeat(6_000))}))
+            .unwrap();
+    }
+    agent.compact(None).await.unwrap();
+    let floor = agent.compact_floor;
+    assert!(
+        floor > 10_000,
+        "the kept requests alone are over the limit: {floor}"
+    );
+    let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
+    assert!(
+        log.contains(&format!("\"floor\":{floor}")),
+        "the record carries the floor it left: {log}"
+    );
+    drop(agent);
+
+    let dir = crate::test_temp::TempDir::new("killi-compact-floor-resumed");
+    let path = dir.join("session.jsonl");
+    std::fs::write(&path, log).unwrap();
+    let (locked, report) = Session::resume(&path).unwrap();
+    let mut client = test_client();
+    client.model.max_output = Some(1_000);
+    let mut resumed = Agent::resume_reported(
+        client,
+        None,
+        &dir,
+        locked,
+        report,
+        Vec::new(),
+        Settings {
+            compact_at: Some(10_000),
+            ..Settings::default()
+        },
+        Controls::default(),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    assert_eq!(
+        resumed.compact_floor, floor,
+        "the floor survives the resume"
+    );
+    // What the first resumed request bills for the replayed history, as `account` sets it.
+    resumed.stats.context = floor;
+    resumed.accounted_messages = resumed.messages.len();
+    assert!(
+        !resumed.compaction_due(),
+        "the first step doesn't compact the history the log left again"
     );
 }
 
@@ -388,7 +521,7 @@ async fn a_compaction_keeps_the_newest_steps_word_for_word() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn kept_steps_lose_their_signed_thinking_and_nothing_else() {
-    let mut agent = compactable("compact-tail-thinking", 1).await;
+    let mut agent = compactable_as("compact-tail-thinking", "claude-opus-4-6", 1).await;
     push_step(&mut agent, "old", &"x".repeat(60_000));
     agent
         .push(json!({
@@ -423,6 +556,63 @@ async fn kept_steps_lose_their_signed_thinking_and_nothing_else() {
         agent.messages[4],
         json!({"role": "assistant", "content": "done"}),
         "a list left empty goes with its blocks"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_budget_thinking_claude_keeps_the_signed_thinking_in_its_kept_steps() {
+    let mut agent = compactable_as(
+        "compact-tail-budget-thinking",
+        "claude-sonnet-4-5-20250929",
+        1,
+    )
+    .await;
+    push_step(&mut agent, "old", &"x".repeat(60_000));
+    agent
+        .push(json!({
+            "role": "assistant",
+            "content": "",
+            "reasoning_items": [
+                {"type": "thinking", "thinking": "hm", "signature": "sig"},
+                {"type": "redacted_thinking", "data": "d"},
+            ],
+            "tool_calls": [{"id": "new", "type": "function", "function": {"name": "read", "arguments": "{}"}}],
+        }))
+        .unwrap();
+    agent
+        .push(json!({"role": "tool", "tool_call_id": "new", "content": "1\tbeta"}))
+        .unwrap();
+    agent.compact(None).await.unwrap();
+    assert_eq!(
+        agent.messages[2]["reasoning_items"],
+        json!([
+            {"type": "thinking", "thinking": "hm", "signature": "sig"},
+            {"type": "redacted_thinking", "data": "d"},
+        ]),
+        "a budget-mode Claude is sent the thinking its history was built with"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_anthropic_compatible_endpoint_keeps_the_reasoning_in_its_kept_steps() {
+    let mut agent = compactable_as("compact-tail-compatible", "kimi-k2-0905-preview", 1).await;
+    push_step(&mut agent, "old", &"x".repeat(60_000));
+    agent
+        .push(json!({
+            "role": "assistant",
+            "content": "",
+            "reasoning_items": [{"type": "thinking", "thinking": "hm"}],
+            "tool_calls": [{"id": "new", "type": "function", "function": {"name": "read", "arguments": "{}"}}],
+        }))
+        .unwrap();
+    agent
+        .push(json!({"role": "tool", "tool_call_id": "new", "content": "1\tbeta"}))
+        .unwrap();
+    agent.compact(None).await.unwrap();
+    assert_eq!(
+        agent.messages[2]["reasoning_items"],
+        json!([{"type": "thinking", "thinking": "hm"}]),
+        "Kimi is sent the reasoning its history was built with"
     );
 }
 

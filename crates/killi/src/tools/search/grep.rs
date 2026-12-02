@@ -197,7 +197,7 @@ pub(super) fn stream_content(
         // context after it, since the lines between are context it would print anyway.
         let in_pending = pending.as_ref().is_some_and(|chunk| {
             (chunk.from..=chunk.to).contains(&number)
-                || ( matched && number.saturating_sub(context) <= chunk.to )
+                || (matched && number.saturating_sub(context) <= chunk.to)
         });
         let need_line = matched || in_pending || context > 0;
         if need_line {

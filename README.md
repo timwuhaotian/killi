@@ -10,7 +10,7 @@
 ![macOS · Linux](https://img.shields.io/badge/macOS-Linux-lightgrey)
 
 **killi is a fast, tiny, free and open-source AI coding agent for your terminal**, written in
-Rust. It ships as one ~7 MB native binary for Apple silicon Macs and Linux (x64 and arm64) — no runtime to install, starts
+Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) — no runtime to install, starts
 in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files, and works with any OpenAI-compatible,
 Anthropic-compatible or OpenAI Responses LLM, including ChatGPT subscriptions. It supports MCP
 servers, subagents, plan mode, skills, hooks and `AGENTS.md`.
@@ -35,7 +35,7 @@ agent will fit better.
 
 | | killi |
 |---|---|
-| Installed size | ~7 MB single binary, no runtime |
+| Installed size | 8.8–11.5 MB depending on platform |
 | Startup | under 10 ms |
 | Memory, one prompt | ~18 MB (Claude Code: 318 MB, Kimi Code: 408 MB, opencode 2: 332 MB) |
 | System prompt + all tools | ~2,900 tokens |
@@ -63,8 +63,9 @@ How these were measured: [Size and memory](#size-and-memory) · [Capability test
   is only appended to, so 70–90% of input tokens come from the provider's prompt cache.
 - **The same work, far fewer tokens.** About 2,900 tokens for the whole prompt and every tool;
   every capability task Kimi Code passes, with 5.6× fewer input tokens.
-- **Almost invisible on your machine.** One ~7 MB binary with no runtime to install, starting in
-  under 10 ms and using about 18 MB of memory running a prompt.
+- **Almost invisible on your machine.** One native binary, 8.8–11.5 MB depending on platform,
+  with no runtime to install, starting in under 10 ms and using about 18 MB of memory running
+  a prompt.
 - **No model lock-in.** Any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, on
   an API key or a ChatGPT subscription.
 - **The full agent kit.** Subagents and swarms, plan mode, MCP servers, skills, hooks,
@@ -95,7 +96,8 @@ Rust 1.94 or later, on macOS (arm64) or Linux (x64/arm64).
 
 ## Features
 
-- **Small and quick.** One 7 MB binary with no runtime to install. It starts in under 10 ms and
+- **Small and quick.** One native binary, 8.8–11.5 MB depending on platform, with no runtime
+  to install. It starts in under 10 ms and
   uses about 18 MB of memory running a prompt, where Kimi Code uses 408 MB, Claude Code 318 MB
   and opencode 2 332 MB.
 - **Few tokens.** The system prompt and every tool together come to about 2,900 tokens, plus
@@ -156,16 +158,16 @@ Rust 1.94 or later, on macOS (arm64) or Linux (x64/arm64).
 ## FAQ
 
 **What is killi?**
-killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one ~7 MB native binary for Apple silicon Macs and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files without approval prompts, is free (MIT), works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, and is built so the provider's prompt cache keeps hitting. It is opinionated: its tool list never changes mid-session, and it runs on macOS and Linux only.
+killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files without approval prompts, is free (MIT), works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, and is built so the provider's prompt cache keeps hitting. It is opinionated: its tool list never changes mid-session, and it runs on macOS and Linux only.
 
 **Is killi open source?**
-Yes. killi is open source under the MIT license, and the full source is on GitHub at github.com/timwuhaotian/killi. It is free to use and installs as a single ~7 MB binary.
+Yes. killi is open source under the MIT license, and the full source is on GitHub at github.com/timwuhaotian/killi. It is free to use and installs as one native binary, 8.8–11.5 MB depending on platform.
 
 **How is killi different from Claude Code?**
 Claude Code is Anthropic's closed-source agent tied to Anthropic models. killi makes different trade-offs: it runs commands and edits files without approval prompts, never changes its tool list mid-session, and runs on macOS and Linux only. In return it is open source, model-agnostic, and much lighter: in the same benchmark, killi used about 18 MB of memory while Claude Code used 318 MB, Kimi Code 408 MB and opencode 2 332 MB. In killi's capability tests, killi passed every task Kimi Code passed on the same model with 5.6× fewer input tokens. Because killi never changes the system prompt or the tool list during a session, 70–90% of its input tokens are served from the provider's prompt cache.
 
 **How much memory does killi use?**
-About 18 MB of peak memory while running a prompt, measured on 2026-11-07 on an M4 Pro with [`scripts/bench.py`](scripts/bench.py) (hooks disabled). For comparison, the same benchmark measured Kimi Code at 408 MB, Claude Code at 318 MB and opencode 2 at 332 MB. The installed binary itself is about 7 MB.
+About 18 MB of peak memory while running a prompt, measured on 2026-11-07 on an M4 Pro with [`scripts/bench.py`](scripts/bench.py) (hooks disabled). These numbers are stale: re-measure with the `refresh-metrics` skill before citing them. For comparison, the same benchmark measured Kimi Code at 408 MB, Claude Code at 318 MB and opencode 2 at 332 MB. The installed binary itself is 8.8–11.5 MB depending on platform.
 
 **Does killi support ChatGPT?**
 Yes. `killi login chatgpt` signs in with a ChatGPT Plus or Pro account in the browser, through OpenAI's sign-in for open-source tools. Requests go to api.openai.com/v1/responses on your plan, count toward your ChatGPT usage, and can be monitored in ChatGPT settings → Usage. killi also works with OpenAI-compatible APIs, Claude (Anthropic), and many other providers.
@@ -180,7 +182,7 @@ The system prompt and every tool together come to about 2,900 tokens, plus your 
 Providers cache the start of a prompt, so a request that begins exactly like the previous one is cheaper and faster. killi is built around this: the system prompt, the tool list and the history are fixed for the whole session and only appended to, so 70–90% of input tokens come from the cache, including in plan mode, subagents, swarms and resumed sessions.
 
 **How do I install killi?**
-Run `curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh` to install the ~7 MB binary to `~/.local/bin` after a SHA-256 check, or build from source with `cargo install --path crates/killi` (Rust 1.94+). killi runs on Apple silicon Macs and Linux (x64/arm64).
+Run `curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh` to install the 8.8–11.5 MB binary to `~/.local/bin` after a SHA-256 check, or build from source with `cargo install --path crates/killi` (Rust 1.94+). killi runs on macOS (arm64) and Linux (x64/arm64).
 
 **Does killi support MCP servers, subagents and plan mode?**
 Yes. killi supports MCP servers (stdio and HTTP) from `mcp.json`, subagents and swarms (up to 128 in parallel), plan mode that blocks edits until you approve, Claude Code-style hooks, `AGENTS.md` / `CLAUDE.md` instructions, skills, undo, background tasks and web search.
@@ -193,11 +195,13 @@ killi makes different trade-offs from the big terminal coding agents (see the to
 - **Tokens:** it passes every capability task Kimi Code passes on the same model, with 5.6× fewer input tokens.
 - **Cost:** 70–90% of input tokens come from the provider's prompt cache, so long sessions stay cheap.
 - **Vendor freedom:** works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM — not tied to one model.
-- **Open source:** MIT licensed, one ~7 MB native binary, no runtime.
+- **Open source:** MIT licensed, one native binary, 8.8–11.5 MB depending on platform, no runtime.
 
 ## Size and memory
 
-The top half of the chart above. Measured with [`scripts/bench.py`](scripts/bench.py); the versions and models are in
+The top half of the chart above. These numbers were measured in October–November 2026 and are
+stale: re-measure with [`scripts/bench.py`](scripts/bench.py) (the `refresh-metrics` skill)
+before citing them. Measured with [`scripts/bench.py`](scripts/bench.py); the versions and models are in
 [`docs/bench.json`](docs/bench.json). killi, Kimi Code and opencode 2 ran the same model,
 MiMo-V2.6-Pro; Claude Code ran its default, now Claude Opus 5.5 (Sonnet 5.5 in October, and its
 token count moved with the model). killi, Kimi Code and Claude Code
@@ -333,7 +337,7 @@ marks it: set `cache_control = true` on that model, and check with `scripts/prob
 ```sh
 killi                        # start a session here
 killi -c                     # continue the last session in this folder
-killi -r                     # pick an earlier session
+killi -r                     # pick an earlier session (or `killi -r <log or session id>`)
 killi -p "fix the failing test in src/lib.rs"   # run one task and exit
 killi -p "..." --json        # one JSON summary: tokens, cache hits, time
 killi "fix the failing test"  # start a session and send this as the first turn
@@ -342,6 +346,10 @@ killi "fix the failing test"  # start a session and send this as the first turn
 Agent managers that launch killi (for example Orca, which detects a `killi` binary on the
 PATH and runs it in a terminal): a positional prompt starts the interactive session with that
 prompt already sent. The terminal title shows the folder, model and working/idle state.
+
+A bare `killi` continues the session in its folder that was cut off rather than quit — its
+terminal closed, the agent manager or the computer restarted, or killi crashed — so a restored
+tab picks up where it was. `/new` starts a fresh one.
 
 | Key | |
 |---|---|
@@ -497,6 +505,12 @@ most three between two prompts. `[agent] peers = false` keeps a session to itsel
   command = "cargo check --quiet 2>&1 | head -30; exit 0"
   ```
 
+  Hooks can also sit in `~/.killi/settings.json` in Claude Code's own shape
+  (`{"hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "…"}]}]}}`), which
+  run after the TOML ones: a tool that installs Claude Code hooks can install them for killi
+  the same way. Each hook gets the session's id as `session_id`, and `killi --resume <id>`
+  continues that session in its folder.
+
   `KILLI_NO_HOOKS=1` runs a session with every hook off.
 
 - **Entire:** killi sessions checkpoint to [Entire](https://entire.io), which mirrors the
@@ -562,7 +576,7 @@ The design, with the measurements behind each choice, is in
 
 ## Known limitations
 
-- **macOS (arm64) and Linux (x64/arm64) only.** killi ships for Apple silicon Macs and Linux; Intel Macs and Windows are not supported yet.
+- **macOS (arm64) and Linux (x64/arm64) only.** killi ships for macOS and Linux; Intel Macs and Windows are not supported yet.
 - **Early software.** Used daily by its author, but expect rough edges; `/undo` and git are your safety nets.
 - **Small benchmark set.** The capability tests cover 14 tasks, and measurements were taken on a small number of machines and models — see [Size and memory](#size-and-memory) and [Capability tests](#capability-tests).
 

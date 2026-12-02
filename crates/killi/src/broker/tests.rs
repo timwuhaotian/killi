@@ -19,7 +19,7 @@ fn a_loose_existing_socket_folder_is_tightened() {
     let dir = std::env::temp_dir().join(format!("killi-broker-loose-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    ensure_socket_dir(&dir.join("broker.sock")).unwrap();
+    ensure_socket_dir(&dir.join("broker.sock"), "broker socket").unwrap();
     let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700, "{mode:o}");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -31,7 +31,7 @@ fn the_socket_folder_is_created_for_this_user_alone() {
     let socket = std::env::temp_dir()
         .join(format!("killi-broker-test-{}", std::process::id()))
         .join("broker.sock");
-    ensure_socket_dir(&socket).unwrap();
+    ensure_socket_dir(&socket, "broker socket").unwrap();
     let mode = std::fs::metadata(socket.parent().unwrap())
         .unwrap()
         .permissions()
@@ -70,7 +70,7 @@ async fn a_running_server_is_reused() {
 #[tokio::test(flavor = "current_thread")]
 async fn only_this_users_processes_pass_the_peer_check() {
     let dir = std::env::temp_dir().join(format!("killi-broker-peer-{}", std::process::id()));
-    ensure_socket_dir(&dir.join("broker.sock")).unwrap();
+    ensure_socket_dir(&dir.join("broker.sock"), "broker socket").unwrap();
     let socket = dir.join("test.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let accepted = tokio::spawn(async move { listener.accept().await.map(|(stream, _)| stream) });
@@ -250,7 +250,7 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
     let tmp = crate::test_temp::TempDir::new("kb");
     let launch = bash(SERVER, &tmp);
     let real = tmp.join("r");
-    ensure_socket_dir(&real.join("broker.sock")).unwrap();
+    ensure_socket_dir(&real.join("broker.sock"), "broker socket").unwrap();
     let _listener = UnixListener::bind(real.join("broker.sock")).unwrap();
     let link = tmp.join("l");
     std::os::unix::fs::symlink(&real, &link).unwrap();
@@ -263,7 +263,7 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
     );
 
     let plain = tmp.join("p");
-    ensure_socket_dir(&plain.join("broker.sock")).unwrap();
+    ensure_socket_dir(&plain.join("broker.sock"), "broker socket").unwrap();
     std::fs::write(plain.join("broker.sock"), "").unwrap();
     let error = attach(&plain.join("broker.sock"), &launch, false, None)
         .await
@@ -276,7 +276,7 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
 
 /// A broker that answers every launch line with `answer`.
 fn fake_broker(socket: &Path, answer: &'static str) {
-    ensure_socket_dir(socket).unwrap();
+    ensure_socket_dir(socket, "broker socket").unwrap();
     let listener = UnixListener::bind(socket).unwrap();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -364,7 +364,7 @@ async fn a_server_that_takes_a_long_line_slowly_is_left_alone() {
 
 /// A broker on `socket` with `limits`, serving clients as `serve` does.
 fn test_broker(socket: &Path, limits: Limits) -> Arc<Broker> {
-    ensure_socket_dir(socket).unwrap();
+    ensure_socket_dir(socket, "broker socket").unwrap();
     let listener = UnixListener::bind(socket).unwrap();
     let broker = Arc::new(Broker {
         limits,
