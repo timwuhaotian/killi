@@ -19,6 +19,9 @@ Generalize the existing skill-only `UNSTARTED` branch (decision 83) to every tur
 
 - If a turn has made **no tool call yet** (`!called` in `turn.rs`), the reply is short
   (≤ 200 chars, existing `is_short`) and not a question, the turn does not end on it.
+  As built, this covers the user's own turns (`typed`: depth 0, not a peer task or a
+  wake) and not a reply continuing a cut-off long one: subagent and pair-role short
+  replies are reports another agent consumes, and a continuation has already started.
   `UNSTARTED` (reworded, no longer skill-specific) asks once: start the work with a
   tool call, or confirm in one short sentence that the reply is the final answer.
 - The unstarted branch fires **at most once per turn** (own flag `told_unstarted` in

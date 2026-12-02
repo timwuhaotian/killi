@@ -5,6 +5,8 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+- A turn of yours that ends on a short reply before any tool ran is sent back once, whatever words it stopped on: the model is told to start the work with a tool call or confirm in one sentence that the reply is the whole answer. This generalizes the guard that covered only skill turns, so an announcement in any phrasing or language (a bare “查 U 盘文件系统格式和 Linux 兼容性。”) no longer ends the turn. Subagents, pair roles and peer tasks are exempt — their short replies are reports — and a genuine short answer costs one confirming request.
+
 ## 0.9.34 — 2026-12-02
 
 - A provider that counts its whole output as reasoning (`reasoning == completion - 1`) no longer produces a false "reasoning was hidden" warning or loss count. The log keeps whether reasoning actually arrived separate from whether billing proves it was withheld; `scripts/sessions.py` applies the same exclusion to older logs.
