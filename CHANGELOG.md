@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.12.1 — 2026-12-02
+
+- A provider can name a `ca_file`: a PEM certificate the client trusts on top of the public roots, so an endpoint on a private CA — a self-hosted model server on a LAN or VPN, such as a vLLM behind `https://10.x.x.x` — works without dropping TLS verification.
+
 ## 0.12.0 — 2026-12-02
 
 - Hooks can also be listed in `~/.killi/settings.json` in Claude Code's own shape, after the ones in `config.toml`, so a tool that installs Claude Code hooks — an agent manager such as Orca — can install them for killi the same way.

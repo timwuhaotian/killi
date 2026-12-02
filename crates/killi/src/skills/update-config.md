@@ -46,8 +46,10 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
   `api_key` or `api_key_env` (the name of an environment variable, which wins when both are
   set), `custom_headers = { "X-Name" = "value" }`, `tool_names = { bash = "run_command" }`
   (every protocol sends the mapped names and reads replies back under killi's, for an API
-  that refuses another client's tool names), and `session_header` (a header that carries
-  the conversation's ID on every request, such as OpenCode Go's `x-opencode-session`).
+  that refuses another client's tool names), `session_header` (a header that carries
+  the conversation's ID on every request, such as OpenCode Go's `x-opencode-session`), and
+  `ca_file` (a PEM certificate trusted on top of the public roots, for an endpoint on a
+  private CA such as a self-hosted server on a LAN or VPN; `~/` expands).
   `killi login` signs in to one of four services: `chatgpt` and `command-code` in the
   browser (command-code falls back to a pasted key), `opencode-go` with the key from its
   console (pasted, or `$OPENCODE_API_KEY` when confirmed) and `muse-code` with the muse

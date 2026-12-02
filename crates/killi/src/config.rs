@@ -353,6 +353,9 @@ pub struct Provider {
     /// A header that carries the conversation's ID on every request, for a gateway that routes
     /// and caches by it (OpenCode Go reads `x-opencode-session`).
     pub session_header: Option<String>,
+    /// A PEM certificate trusted for this provider on top of the public roots, for an endpoint
+    /// on a private CA (a self-hosted server on a LAN or VPN). `~/` is expanded.
+    pub ca_file: Option<String>,
 }
 
 impl Provider {
@@ -413,6 +416,8 @@ pub struct ResolvedModel {
     pub tool_names: BTreeMap<String, String>,
     /// The provider's `session_header`, sent with the session's ID.
     pub session_header: Option<String>,
+    /// The provider's `ca_file`, expanded: an extra root certificate the client trusts.
+    pub ca_file: Option<String>,
     pub max_output: Option<u64>,
     pub context_window: Option<u64>,
     pub images: bool,
@@ -438,6 +443,7 @@ impl ResolvedModel {
             headers: Default::default(),
             tool_names: Default::default(),
             session_header: None,
+            ca_file: None,
             max_output: None,
             context_window: None,
             images: false,
@@ -466,6 +472,7 @@ impl std::fmt::Debug for ResolvedModel {
             .field("headers", &self.headers)
             .field("tool_names", &self.tool_names)
             .field("session_header", &self.session_header)
+            .field("ca_file", &self.ca_file)
             .field("max_output", &self.max_output)
             .field("context_window", &self.context_window)
             .field("images", &self.images)

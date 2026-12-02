@@ -238,6 +238,16 @@ fn a_model_can_answer_on_its_own_url_and_protocol() {
 }
 
 #[test]
+fn a_provider_ca_file_reaches_the_model_expanded() {
+    let source = "[providers.local]\ntype = \"openai\"\nbase_url = \"https://10.0.0.9:8443/v1\"\napi_key = \"k\"\nca_file = \"~/ca.pem\"\n\n\
+                      [models.\"local/m\"]\nprovider = \"local\"\nmodel = \"m\"\n";
+    let config: super::Config = toml::from_str(source).unwrap();
+    let model = config.resolve(Some("local/m")).unwrap();
+    let expected = super::home().join("ca.pem").display().to_string();
+    assert_eq!(model.ca_file.as_deref(), Some(expected.as_str()));
+}
+
+#[test]
 fn signing_out_takes_only_that_providers_key_lines() {
     let root = crate::test_temp::TempDir::new("killi-unkey");
     let path = root.join("config.toml");

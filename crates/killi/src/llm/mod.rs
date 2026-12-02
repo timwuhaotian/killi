@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -269,11 +269,19 @@ impl From<crate::login::TokenError> for Failure {
 
 impl Client {
     pub fn new(model: ResolvedModel) -> Result<Self> {
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(30))
-            .read_timeout(Duration::from_secs(300))
-            .build()?;
+            .read_timeout(Duration::from_secs(300));
+        if let Some(ca_file) = &model.ca_file {
+            let pem = std::fs::read(ca_file)
+                .with_context(|| format!("could not read ca_file {ca_file}"))?;
+            builder = builder.add_root_certificate(
+                reqwest::Certificate::from_pem(&pem)
+                    .with_context(|| format!("ca_file {ca_file} is not a PEM certificate"))?,
+            );
+        }
+        let http = builder.build()?;
         Ok(Self {
             http,
             model,
