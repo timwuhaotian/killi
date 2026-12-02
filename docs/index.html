@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>killi — fast, tiny, open-source AI coding agent for the terminal (Rust)</title>
-<meta name="description" content="killi is an open-source AI coding agent for the terminal, written in Rust. One 8.7–11.4 MB binary depending on platform, ~18 MB memory, 70–90% prompt-cache hits. Works with ChatGPT, Claude and any OpenAI/Anthropic-compatible LLM. MCP servers, subagents, plan mode.">
-<meta property="og:title" content="killi — the 8.7–11.4 MB AI coding agent">
+<meta name="description" content="killi is an open-source AI coding agent for the terminal, written in Rust. One 8.8–11.5 MB binary depending on platform, ~18 MB memory, 70–90% prompt-cache hits. Works with ChatGPT, Claude and any OpenAI/Anthropic-compatible LLM. MCP servers, subagents, plan mode.">
+<meta property="og:title" content="killi — the 8.8–11.5 MB AI coding agent">
 <meta property="og:description" content="18 MB RAM · 2,900-token system prompt · 70–90% prompt-cache hits. Open source (MIT). Works with ChatGPT and Claude.">
 <meta property="og:url" content="https://timwuhaotian.github.io/killi/">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://raw.githubusercontent.com/timwuhaotian/killi/main/docs/icon.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="killi — the 8.7–11.4 MB AI coding agent">
+<meta name="twitter:title" content="killi — the 8.8–11.5 MB AI coding agent">
 <meta name="twitter:description" content="18 MB RAM · 2,900-token system prompt · 70–90% prompt-cache hits. Open source (MIT). Works with ChatGPT and Claude.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,7 +26,7 @@
       "name": "What is killi?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.7–11.4 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files like Claude Code or opencode, and works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, including ChatGPT subscriptions."
+        "text": "killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files like Claude Code or opencode, and works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, including ChatGPT subscriptions."
       }
     },
     {
@@ -42,7 +42,7 @@
       "name": "How much memory does killi use?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "About 18 MB of peak memory while running a prompt, measured with scripts/bench.py on an M4 Pro. These numbers are stale: re-measure with the refresh-metrics skill before citing them. In the same benchmark, Kimi Code used 408 MB, Claude Code 318 MB and opencode 2 332 MB. The installed binary is 8.7–11.4 MB depending on platform."
+        "text": "About 18 MB of peak memory while running a prompt, measured with scripts/bench.py on an M4 Pro. These numbers are stale: re-measure with the refresh-metrics skill before citing them. In the same benchmark, Kimi Code used 408 MB, Claude Code 318 MB and opencode 2 332 MB. The installed binary is 8.8–11.5 MB depending on platform."
       }
     },
     {
@@ -58,7 +58,7 @@
       "name": "Is killi open source?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. killi is open source under the MIT license at github.com/timwuhaotian/killi, free to use, and installs as one native binary, 8.7–11.4 MB depending on platform, for macOS and Linux."
+        "text": "Yes. killi is open source under the MIT license at github.com/timwuhaotian/killi, free to use, and installs as one native binary, 8.8–11.5 MB depending on platform, for macOS and Linux."
       }
     },
     {
@@ -74,7 +74,7 @@
       "name": "How do I install killi?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Run curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh to install the 8.7–11.4 MB binary to ~/.local/bin after a SHA-256 check, or build from source with cargo install --path crates/killi (Rust 1.94+). killi currently runs on macOS (arm64) and Linux (x64/arm64)."
+        "text": "Run curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh to install the 8.8–11.5 MB binary to ~/.local/bin after a SHA-256 check, or build from source with cargo install --path crates/killi (Rust 1.94+). killi currently runs on macOS (arm64) and Linux (x64/arm64)."
       }
     }
   ]
@@ -182,7 +182,7 @@ footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--rule
 
   <section class="hero">
     <h2>killi — a fast, tiny AI coding agent for your terminal</h2>
-    <p class="tagline">Written in Rust · one native binary, 8.7–11.4 MB depending on platform · ~18 MB RAM · 70–90% prompt-cache hits<br>
+    <p class="tagline">Written in Rust · one native binary, 8.8–11.5 MB depending on platform · ~18 MB RAM · 70–90% prompt-cache hits<br>
     Works with ChatGPT, Claude and any OpenAI/Anthropic-compatible LLM · MCP, subagents, plan mode, skills, hooks, AGENTS.md</p>
     <div class="install"><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh</div>
     <p class="note">macOS (arm64) and Linux (x64/arm64) · MIT licensed · <a href="https://github.com/timwuhaotian/killi">GitHub</a></p>
@@ -203,7 +203,7 @@ footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--rule
     <table>
       <thead><tr><th></th><th>killi</th><th>Claude Code</th><th>Kimi Code</th><th>opencode 2</th></tr></thead>
       <tbody>
-        <tr><td>Installed size</td><td class="killi">8.7–11.4 MB</td><td>307 MB</td><td>188 MB</td><td>204 MB</td></tr>
+        <tr><td>Installed size</td><td class="killi">8.8–11.5 MB</td><td>307 MB</td><td>188 MB</td><td>204 MB</td></tr>
         <tr><td>Startup</td><td class="killi">&lt; 10 ms</td><td>72 ms</td><td>369 ms</td><td>77 ms</td></tr>
         <tr><td>Memory, one prompt</td><td class="killi">~18 MB</td><td>318 MB</td><td>408 MB</td><td>332 MB</td></tr>
         <tr><td>System prompt + tools</td><td class="killi">~2,900 tokens</td><td>—</td><td>—</td><td>—</td></tr>
@@ -218,7 +218,7 @@ footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--rule
   <section class="features" id="features">
     <h2>Features</h2>
     <ul>
-      <li><b>Small and quick.</b> One native binary, 8.7–11.4 MB depending on platform, no runtime; starts in under 10 ms.</li>
+      <li><b>Small and quick.</b> One native binary, 8.8–11.5 MB depending on platform, no runtime; starts in under 10 ms.</li>
       <li><b>Few tokens.</b> ~2,900-token system prompt and tools; 5.6× fewer input tokens than Kimi Code on the same evals.</li>
       <li><b>Cache-friendly by design.</b> Fixed system prompt and tool list, append-only history: 70–90% of input tokens come from the provider's prompt cache.</li>
       <li><b>Any LLM.</b> OpenAI-compatible, Anthropic-compatible or OpenAI Responses; ChatGPT, OpenCode Go, Muse Code and Command Code subscriptions.</li>
@@ -232,11 +232,11 @@ footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--rule
     <h2>FAQ</h2>
     <details open>
       <summary>What is killi?</summary>
-      <p>killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.7–11.4 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. Like Claude Code, Codex CLI, opencode or Kimi Code, it reads your code, runs commands and edits files, but it is free (MIT), works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, and is built so the provider's prompt cache keeps hitting.</p>
+      <p>killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. Like Claude Code, Codex CLI, opencode or Kimi Code, it reads your code, runs commands and edits files, but it is free (MIT), works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, and is built so the provider's prompt cache keeps hitting.</p>
     </details>
     <details>
       <summary>Is killi open source?</summary>
-      <p>Yes. killi is open source under the MIT license, and the full source is on GitHub at github.com/timwuhaotian/killi. It is free to use and installs as one native binary, 8.7–11.4 MB depending on platform.</p>
+      <p>Yes. killi is open source under the MIT license, and the full source is on GitHub at github.com/timwuhaotian/killi. It is free to use and installs as one native binary, 8.8–11.5 MB depending on platform.</p>
     </details>
     <details>
       <summary>How is killi different from Claude Code?</summary>
@@ -244,7 +244,7 @@ footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--rule
     </details>
     <details>
       <summary>How much memory does killi use?</summary>
-      <p>About 18 MB of peak memory while running a prompt, measured on 2026-11-07 on an M4 Pro with scripts/bench.py (hooks disabled). These numbers are stale: re-measure with the refresh-metrics skill before citing them. For comparison, the same benchmark measured Kimi Code at 408 MB, Claude Code at 318 MB and opencode 2 at 332 MB. The installed binary itself is 8.7–11.4 MB depending on platform.</p>
+      <p>About 18 MB of peak memory while running a prompt, measured on 2026-11-07 on an M4 Pro with scripts/bench.py (hooks disabled). These numbers are stale: re-measure with the refresh-metrics skill before citing them. For comparison, the same benchmark measured Kimi Code at 408 MB, Claude Code at 318 MB and opencode 2 at 332 MB. The installed binary itself is 8.8–11.5 MB depending on platform.</p>
     </details>
     <details>
       <summary>Does killi support ChatGPT?</summary>

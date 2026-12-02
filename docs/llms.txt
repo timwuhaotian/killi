@@ -1,7 +1,7 @@
 # killi
 
 > killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It is a
-> single native binary, 8.7–11.4 MB depending on platform, for macOS (Apple silicon) and Linux
+> single native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux
 > (x64 and arm64); it starts in under 10 ms, uses about 18 MB of
 > RAM while running a prompt, and is designed so 70–90% of input tokens hit the provider's prompt
 > cache. It works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM —
