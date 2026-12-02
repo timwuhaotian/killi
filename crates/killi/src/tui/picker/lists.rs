@@ -1,7 +1,7 @@
 //! The lists killi offers: sessions, models, themes, MCP servers and the rest.
 
 use super::super::*;
-use super::{prune_choices, session_note};
+use super::{prune_choices, session_prompts};
 
 impl App {
     pub(in crate::tui) fn open_session_picker(&mut self, cwd: &Path) {
@@ -19,16 +19,24 @@ impl App {
             .take(20)
             .map(|s| {
                 let age = s.modified.elapsed().map(ago).unwrap_or_default();
-                let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-                let prompt = flat(&s.first_prompt);
-                let state =
+                let prompt = session_prompts(&s.first_prompt, &s.last_prompt);
+                let counts = format!(
+                    "{} prompt{}",
+                    s.prompts,
+                    if s.prompts == 1 { "" } else { "s" }
+                );
+                let running =
                     crate::session::is_locked(&s.path).then(|| match running.get(&s.path) {
                         Some(pid) => format!("running (pid {pid})"),
                         None => "running".to_string(),
                     });
+                let note = match running {
+                    Some(state) => format!("{state} · {counts}"),
+                    None => counts,
+                };
                 (
-                    format!("{age:>8}  {}", crate::llm::truncate(&prompt, 70)),
-                    session_note(state, s.prompts, &flat(&s.last_prompt)),
+                    format!("{age:>8}  {prompt}"),
+                    note,
                     PickerChoice::Session(s.path),
                 )
             })

@@ -12,16 +12,23 @@ pub(super) use core::{ModelPick, Picker, PickerChoice};
 pub(super) use provider::{CustomFlow, ProviderFlow};
 pub(super) use search::SearchFlow;
 
-/// The note beside a session in the /resume list: whether another killi has it open, the
-/// prompt count, and the newest prompt, so sessions that began alike (or in another tab of
-/// the same folder) are told apart by where they left off.
-pub(super) fn session_note(state: Option<String>, prompts: usize, last: &str) -> String {
-    let counts = format!("{prompts} prompt{}", if prompts == 1 { "" } else { "s" });
-    let mut parts: Vec<String> = state.into_iter().chain([counts]).collect();
-    if prompts > 1 && !last.is_empty() {
-        parts.push(format!("last: {}", crate::llm::truncate(last, 60)));
+/// A session's row in the resume list: how it began and, once it has moved on, where it
+/// was left, so sessions of one folder that began alike (five tabs, one task shape) still
+/// read differently.
+pub(super) fn session_prompts(first: &str, last: &str) -> String {
+    let (first, last) = (one_line(first), one_line(last));
+    if first == last {
+        return crate::llm::truncate(&first, 70).to_string();
     }
-    parts.join(" · ")
+    format!(
+        "{} → {}",
+        crate::llm::truncate(&first, 32),
+        crate::llm::truncate(&last, 36)
+    )
+}
+
+fn one_line(prompt: &str) -> String {
+    prompt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The /web-search-config list: each service behind `web_search`, what it needs, and a mark

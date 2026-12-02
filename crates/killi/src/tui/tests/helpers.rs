@@ -2,7 +2,7 @@ use super::super::commands::is_command;
 use super::super::notify::{
     TermState, base64, notification_sequence, osc9_sequence, shows_osc9, status_sequence,
 };
-use super::super::picker::{PickerChoice, prune_choices, search_options, session_note};
+use super::super::picker::{PickerChoice, prune_choices, search_options, session_prompts};
 use super::super::run::wants_recap;
 use super::super::start::{crash_line, parse_background, parse_ground};
 use super::super::turn::{aside_question, leaves_something_for_later, take_sent};
@@ -101,16 +101,19 @@ fn a_terminal_without_osc9_gets_a_plain_bell_never_a_script() {
 }
 
 #[test]
-fn a_session_note_ends_on_the_last_prompt_when_there_are_several() {
-    assert_eq!(session_note(None, 1, "fix it"), "1 prompt");
+fn the_resume_list_tells_sessions_that_began_alike_by_where_they_were_left() {
     assert_eq!(
-        session_note(None, 3, "now the tests"),
-        "3 prompts · last: now the tests"
+        session_prompts("fix the build", "fix the build"),
+        "fix the build"
     );
     assert_eq!(
-        session_note(Some("running (pid 7)".into()), 2, "ship it"),
-        "running (pid 7) · 2 prompts · last: ship it"
+        session_prompts("fix the  build", "now\tadd a test for it"),
+        "fix the build → now add a test for it"
     );
+    let long = "x".repeat(200);
+    let row = session_prompts(&long, &long.replace('x', "y"));
+    assert_eq!(row.chars().filter(|c| *c == 'x').count(), 32);
+    assert_eq!(row.chars().filter(|c| *c == 'y').count(), 36);
 }
 
 #[test]
