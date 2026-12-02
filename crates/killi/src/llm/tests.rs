@@ -522,7 +522,7 @@ fn a_cut_off_call_in_history_is_sent_back_valid_by_every_protocol() {
         let send = || {
             let prepared = match protocol {
                 Protocol::OpenAi => openai::prepare(&model, &history, &[], "k"),
-                Protocol::Anthropic => anthropic::prepare(&model, &history, &[]),
+                Protocol::Anthropic => anthropic::prepare(&model, &history, &[], &Default::default()),
                 Protocol::Responses => responses::prepare(&model, &history, &[], "k"),
                 Protocol::CommandCode => commandcode::prepare(&model, &history, &[], "k"),
             };
@@ -683,18 +683,26 @@ fn malformed_json_and_unconsumed_stream_tails_are_transient() {
 }
 
 #[test]
-fn empty_replies_follow_their_termination_reason() {
+fn text_less_replies_are_asked_again_unless_truncated_or_refused() {
     let empty = |reason: Option<&str>| Reply {
         finish_reason: reason.map(str::to_string),
         ..Reply::default()
     };
-    assert!(validate_reply(empty(Some("stop"))).is_ok());
-    let reasoning_only = Reply {
+    // Nothing to commit and the turn might go on: ask again instead of ending silently.
+    assert!(validate_reply(empty(Some("stop"))).unwrap_err().retryable);
+    assert!(
+        validate_reply(empty(Some("tool_calls")))
+            .unwrap_err()
+            .retryable
+    );
+    assert!(validate_reply(empty(None)).unwrap_err().retryable);
+    let thought_only = Reply {
         reasoning: "plan".into(),
-        finish_reason: Some("length".into()),
+        finish_reason: Some("stop".into()),
         ..Reply::default()
     };
-    assert!(validate_reply(reasoning_only).is_ok());
+    assert!(validate_reply(thought_only).unwrap_err().retryable);
+    // Cut off at the output limit: kept for the agent's CUT_THINKING reminder.
     assert_eq!(
         validate_reply(empty(Some("length")))
             .unwrap()
@@ -702,17 +710,20 @@ fn empty_replies_follow_their_termination_reason() {
             .as_deref(),
         Some("length")
     );
-    assert!(validate_reply(empty(None)).unwrap_err().retryable);
-    assert!(
-        !validate_reply(empty(Some("content_filter")))
-            .unwrap_err()
-            .retryable
-    );
-    assert!(
-        !validate_reply(empty(Some("refusal")))
-            .unwrap_err()
-            .retryable
-    );
+    let cut_thought = Reply {
+        reasoning: "plan".into(),
+        finish_reason: Some("length".into()),
+        ..Reply::default()
+    };
+    assert!(validate_reply(cut_thought).is_ok());
+    // A filter or refusal keeps its own path: a hard error, not a retry.
+    for reason in ["content_filter", "refusal"] {
+        let failure = validate_reply(empty(Some(reason))).unwrap_err();
+        assert_eq!(
+            (failure.kind, failure.retryable),
+            (ErrorKind::Refused, false)
+        );
+    }
 }
 
 #[test]
@@ -936,6 +947,61 @@ async fn a_connection_failure_can_recover_on_retry() {
         .unwrap();
     assert_eq!(retries, 1);
     assert_eq!(arrivals.lock().unwrap().len(), 2);
+}
+
+/// An event stream that carries nothing but a termination reason.
+fn sse_finish_only(reason: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+         data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"{reason}\"}}]}}\n\n\
+     data: [DONE]\n\n"
+    )
+}
+
+/// A stop that committed nothing is asked again instead of ending the turn silently.
+#[tokio::test]
+async fn a_reply_with_nothing_to_commit_is_asked_again() {
+    let thought_only = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
+                        data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"plan\"},\"finish_reason\":\"stop\"}]}\n\n\
+                        data: [DONE]\n\n"
+        .into();
+    let (url, arrivals) = serve(vec![sse_finish_only("stop"), thought_only, sse_ok()]).await;
+    let client = Client::new(test_model(&url)).unwrap();
+    let mut retries = 0;
+    let reply = client
+        .complete(
+            &[serde_json::json!({"role": "user", "content": "hi"})],
+            &[],
+            "k",
+            &mut |delta| {
+                if matches!(delta, Delta::Retry { .. }) {
+                    retries += 1;
+                }
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.text, "ok");
+    assert_eq!((retries, arrivals.lock().unwrap().len()), (2, 3));
+}
+
+/// A filtered reply is a hard error on its first attempt, never an empty turn or a retry.
+#[tokio::test]
+async fn a_filtered_empty_reply_is_an_error_not_a_retry() {
+    let (url, arrivals) = serve(vec![sse_finish_only("content_filter"), sse_ok()]).await;
+    let client = Client::new(test_model(&url)).unwrap();
+    let error = client
+        .complete(
+            &[serde_json::json!({"role": "user", "content": "hi"})],
+            &[],
+            "k",
+            &mut |_| {},
+        )
+        .await
+        .unwrap_err();
+    let provider = error.downcast_ref::<ProviderError>().unwrap();
+    assert_eq!((provider.kind, provider.attempts), (ErrorKind::Refused, 1));
+    assert_eq!(arrivals.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

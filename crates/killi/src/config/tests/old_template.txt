@@ -1,0 +1,52 @@
+# killi's config. Models are named "<provider>/<model>". Add one from inside a session
+# with /provider, or copy another agent's setup with `killi import`; /model picks one.
+#
+# To write one by hand, uncomment a block below and set default_model.
+#
+# default_model = "openai/gpt-5.5"
+#
+# [providers.openai]
+# type = "openai"                 # OpenAI chat completions, and compatible APIs
+# base_url = "https://api.openai.com/v1"
+# api_key_env = "OPENAI_API_KEY"  # or: api_key = "..."
+#
+# [providers.anthropic]
+# type = "anthropic"              # Anthropic Messages, and compatible APIs
+# api_key_env = "ANTHROPIC_API_KEY"
+#
+# [models."openai/gpt-5.5"]
+# provider = "openai"
+# model = "gpt-5.5"
+# protocol = "openai_responses"   # use the Responses API for this model
+# max_context_size = 400000
+# max_output_size = 128000
+# capabilities = ["image_in", "thinking", "tool_use"]
+#
+# [models."anthropic/claude-sonnet-5-5"]
+# provider = "anthropic"
+# model = "claude-sonnet-5-5"
+# max_context_size = 1000000
+# max_output_size = 128000
+# capabilities = ["image_in", "thinking", "tool_use"]
+#
+# To use your ChatGPT plan, or an OpenCode Go, Muse Code or Command Code subscription, run
+# `killi login`: it signs in and adds that provider with its models here.
+
+# [thinking]
+# enabled = false              # turns reasoning off everywhere; each model's default_effort
+#                              # (what /effort last picked) is used otherwise
+
+[agent]
+swarm = true                    # start in swarm mode: split work across subagents; false turns it off
+swarm_parallel = 8              # subagents a swarm runs at once
+subagent_timeout = 30           # minutes a subagent may run before it is stopped; 0 for no limit
+verbosity = "normal"            # how long replies run; "ultra-concise" keeps them to the fewest words
+# mode = "orchestrate"          # every subagent runs in the background while you keep talking; default "focus"
+peers = true                    # other killi sessions here can see this one, ask it and message it
+# max_steps = 200               # requests a turn no one watches (-p, subagents, peer tasks) makes before it wraps up; 0 = no limit
+# max_steps_interactive = 0     # the same for a turn you watch in the terminal; default 0, no limit
+
+# Keep a provider to the models you want. A provider without an entry keeps every model.
+# [models_filter.zai]
+# include = ["glm-5.3", "glm-5.3-flash"]   # aliases or model ids; a trailing * is a prefix
+# exclude = ["glm-5.3-preview"]

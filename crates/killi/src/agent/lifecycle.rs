@@ -106,6 +106,10 @@ impl Agent {
         agent.accounted_messages = loaded.messages.len();
         agent.messages = Rc::new(loaded.messages);
         agent.stats.context = loaded.context;
+        // The floor the log's last compaction measured from the replayed history. Without it
+        // the first request's bill for that history reads as new growth, and a history the
+        // compaction couldn't shrink below is compacted again on every resume.
+        agent.compact_floor = loaded.floor;
         // The prompt in the log is from when the session started: point the model at the
         // current list when the saved memory differs now, since the prompt won't change.
         let current = crate::memory::section(&crate::memory::list());
@@ -137,6 +141,16 @@ impl Agent {
             (agent.sink)(Event::Notice(format!(
                 "Skipped {skipped} unreadable log {} while resuming; part of the conversation may be missing.",
                 if skipped == 1 { "line" } else { "lines" }
+            )));
+        }
+        if let Some(version) = loaded
+            .version
+            .as_deref()
+            .filter(|version| *version != env!("CARGO_PKG_VERSION"))
+        {
+            (agent.sink)(Event::Notice(format!(
+                "This session was started by killi {version}; you are resuming it with killi {}. Its tool calls and settings may not match this build.",
+                env!("CARGO_PKG_VERSION")
             )));
         }
         if let Some(logged) = super::restore::logged_cwd(&log)
@@ -189,6 +203,9 @@ impl Agent {
     ) -> Self {
         let settings_files = settings.instruction_files.clone();
         let ctx = tools::Context::new(cwd.to_path_buf(), session.dir.clone());
+        // A resumed session keeps delegating past the logs its earlier children left, instead
+        // of restarting at agent-1 among names in use.
+        let children = session.child_logs();
         ctx.images.set(client.model.images);
         *ctx.search.borrow_mut() = settings.search.clone();
         let swarm_parallel = Cell::new(settings.swarm_parallel.max(1));
@@ -237,11 +254,12 @@ impl Agent {
             route: Default::default(),
             cut_off: Rc::default(),
             paused: Default::default(),
-            children: 0,
+            children,
             pair: None,
             pair_exec: false,
             current_reply: 0,
             session_started: false,
+            date: String::new(),
             snapshot_wait: None,
             instructions: crate::prompt::Instructions::new(
                 cwd,

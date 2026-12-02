@@ -95,8 +95,8 @@ fn ctrl_s_sends_the_typed_text_once_with_its_images() {
     assert!(app.send_now_prompt().is_none(), "the queue is drained");
 }
 
-#[test]
-fn ctrl_s_during_a_swarm_queues_first_and_interrupts_on_the_second_press() {
+#[tokio::test(flavor = "current_thread")]
+async fn ctrl_s_during_a_swarm_queues_first_and_interrupts_on_the_second_press() {
     let mut app = test_app();
     app.busy = Some(Instant::now());
     app.swarm = Some(swarm::Swarm::new(
@@ -106,7 +106,7 @@ fn ctrl_s_during_a_swarm_queues_first_and_interrupts_on_the_second_press() {
     ));
     app.editor.insert("hello");
     let send = || TermEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
-    assert!(!app.on_key_busy(send()), "the swarm keeps running");
+    assert!(!app.on_key_busy(send()).await, "the swarm keeps running");
     assert!(!app.send_now && app.swarm_send_armed);
     assert_eq!(app.queued, ["hello".to_string()]);
     assert_eq!(app.controls.steer.borrow().len(), 1);
@@ -117,14 +117,17 @@ fn ctrl_s_during_a_swarm_queues_first_and_interrupts_on_the_second_press() {
         "{:?}",
         app.pending
     );
-    assert!(app.on_key_busy(send()), "the second press sends now");
+    assert!(
+        app.on_key_busy(send()).await,
+        "the second press sends now"
+    );
     assert!(app.send_now);
 
     let mut idle = test_app();
     idle.busy = Some(Instant::now());
     idle.editor.insert("hello");
     assert!(
-        idle.on_key_busy(send()),
+        idle.on_key_busy(send()).await,
         "no swarm: still interrupts at once"
     );
     assert!(idle.send_now);
@@ -425,6 +428,18 @@ fn the_swarm_argument_menu_offers_modes_and_parallel_counts() {
 }
 
 #[test]
+fn the_swarm_menu_marks_the_configured_default() {
+    let choices = super::super::picker::swarm_choices();
+    let default = crate::config::DEFAULT_SWARM_PARALLEL;
+    let marked: Vec<&str> = choices
+        .iter()
+        .filter(|item| item.description.contains("(default)"))
+        .map(|item| item.value.as_str())
+        .collect();
+    assert_eq!(marked, [format!("parallel {default}").as_str()], "{choices:?}");
+}
+
+#[test]
 fn the_model_picker_skips_models_whose_provider_has_no_key() {
     let mut app = test_app();
     let config: Config = toml::from_str(
@@ -482,12 +497,25 @@ fn ctrl_l_starts_the_screen_over() {
 }
 
 #[test]
-fn ctrl_c_arms_an_exit_hint_instead_of_printing_one() {
+fn page_keys_scroll_only_in_fullscreen() {
+    let mut app = test_app();
+    let page = KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE);
+    assert!(
+        !app.page_key(&page),
+        "inline mode leaves PageUp to the terminal"
+    );
+    app.fullscreen = true;
+    assert!(app.page_key(&page), "fullscreen scrolls the conversation");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn ctrl_c_arms_an_exit_hint_instead_of_printing_one() {
     let mut app = test_app();
     app.on_key_idle(TermEvent::Key(KeyEvent::new(
         KeyCode::Char('c'),
         KeyModifiers::CONTROL,
-    )));
+    )))
+    .await;
     assert!(app.exit_armed.is_some());
     assert!(
         app.pending.is_empty(),
@@ -662,20 +690,20 @@ fn a_theme_preview_repaints_the_banner_still_on_screen() {
     // scene in scripts/frames.py rather than here.
 }
 
-#[test]
-fn a_provider_key_applies_as_it_is_answered() {
+#[tokio::test(flavor = "current_thread")]
+async fn a_provider_key_applies_as_it_is_answered() {
     let mut app = test_app();
     app.provider_pick("muse-code");
     let key = |code| TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE));
     for c in "LLM|1|k".chars() {
         assert!(matches!(
-            app.on_key_idle(key(KeyCode::Char(c))),
+            app.on_key_idle(key(KeyCode::Char(c))).await,
             Idle::Continue
         ));
     }
     assert!(
         matches!(
-            app.on_key_idle(key(KeyCode::Enter)),
+            app.on_key_idle(key(KeyCode::Enter)).await,
             Idle::Input(Input::Provider(preset, answer)) if preset == "muse-code" && answer == "LLM|1|k"
         ),
         "the key is written now, not with the next message"
@@ -2018,6 +2046,57 @@ async fn the_undo_snapshot_wait_has_a_row_of_its_own_at_any_width() {
             shown
                 .iter()
                 .any(|row| row.starts_with("◐ Finishing the undo snapshot… Esc skips it")),
+            "{shown:?}"
+        );
+        assert!(
+            shown.iter().all(|row| text::width(row) <= width),
+            "{shown:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn esc_gives_up_on_a_slow_undo() {
+    use futures_util::stream;
+    let mut app = test_app();
+    let esc = TermEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    let mut keys = stream::iter(vec![Ok(esc)]).chain(stream::pending());
+    // An undo that never ends, as a huge tree on a slow disk.
+    let never = std::future::pending();
+    let cancel = crate::snapshot::Cancel::default();
+    let undone = run::wait_undo(&mut app, &mut keys, never, &cancel)
+        .await
+        .unwrap();
+    assert!(undone.is_none(), "Esc canceled the undo");
+    assert!(cancel.is_set(), "the undo's git is stopped");
+    assert!(app.running.is_empty(), "the wait's row goes with it");
+    assert!(app.busy.is_none(), "the spinner goes with it");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_undo_wait_has_a_row_of_its_own_at_any_width() {
+    use futures_util::stream;
+    for width in [80, 60] {
+        let mut app = test_app();
+        app.width = width;
+        let mut keys = stream::pending();
+        // Polled once and dropped mid-wait, the row it put up is still there to draw.
+        {
+            let cancel = crate::snapshot::Cancel::default();
+            let waiting = run::wait_undo(&mut app, &mut keys, std::future::pending(), &cancel);
+            tokio::pin!(waiting);
+            tokio::select! {
+                _ = &mut waiting => panic!("the undo never finishes"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+        assert_eq!(app.running.len(), 1);
+        let (live, _, _) = app.live();
+        let shown: Vec<String> = live.iter().map(|row| unstyled(row)).collect();
+        assert!(
+            shown
+                .iter()
+                .any(|row| row.starts_with("◐ Putting the tree back… Esc cancels")),
             "{shown:?}"
         );
         assert!(

@@ -4,6 +4,9 @@ name: GitHub release
 # GitHub Release page and deletes older ones, so the page never lags behind `killi update`.
 # CHANGELOG.md pushes carry corrected notes over; the daily run repairs any missed or
 # failed run. A run that finds the page current changes nothing.
+#
+# Actions are pinned to full commit SHAs; the trailing comment names the ref the SHA was
+# resolved from.
 on:
   push:
     branches: [main]
@@ -24,11 +27,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.11'
       - run: python3 -B -m unittest -v scripts.test_github_release

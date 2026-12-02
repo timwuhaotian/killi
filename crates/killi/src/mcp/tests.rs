@@ -670,7 +670,7 @@ done"#;
 
 /// A broker that answers every launch line with `answer`.
 fn fake_broker(socket: &Path, answer: &'static str) {
-    crate::broker::ensure_socket_dir(socket).unwrap();
+    crate::broker::ensure_socket_dir(socket, "broker socket").unwrap();
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
     tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
@@ -714,7 +714,7 @@ async fn a_broker_that_gave_up_on_the_server_is_reported_not_worked_around() {
 async fn after_a_timeout_the_next_attach_tells_the_broker_how_long_it_waited() {
     let tmp = crate::test_temp::TempDir::new("km");
     let socket = tmp.join("r").join("broker.sock");
-    crate::broker::ensure_socket_dir(&socket).unwrap();
+    crate::broker::ensure_socket_dir(&socket, "broker socket").unwrap();
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let (seen, mut lines) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {

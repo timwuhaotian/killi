@@ -60,24 +60,44 @@ async fn a_download_past_the_limit_is_refused() {
 
 /// Serves each response once, in order, and returns the base URL.
 async fn serve(responses: Vec<String>) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
         for response in responses {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut discard = [0u8; 1024];
-            let _ = socket.read(&mut discard).await;
+            let _ = read_head(&mut socket).await;
             let _ = socket.write_all(response.as_bytes()).await;
         }
     });
     url
 }
 
+/// Reads a request's head, however many TCP segments it arrives in, so a request split
+/// across reads is answered instead of mistaken for another path.
+async fn read_head(socket: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt;
+
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        match socket.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                head.extend_from_slice(&chunk[..n]);
+                if head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&head).to_string()
+}
+
 fn respond(status: &str, body: &str) -> String {
     format!(
-        "HTTP/1.1 {status}\r\ncontent-length: {}\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )
 }
@@ -130,7 +150,7 @@ async fn a_404_is_not_retried() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_newer_release_comes_with_the_changelog_above_the_releases_folder() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/main/releases", listener.local_addr().unwrap());
@@ -139,9 +159,7 @@ async fn a_newer_release_comes_with_the_changelog_above_the_releases_folder() {
     tokio::spawn(async move {
         loop {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = [0u8; 1024];
-            let n = socket.read(&mut request).await.unwrap_or(0);
-            let request = String::from_utf8_lossy(&request[..n]).to_string();
+            let request = read_head(&mut socket).await;
             let response = if request.starts_with("GET /main/releases/latest.toml ") {
                 respond("200 OK", "version = \"0.2.0\"\nsha256 = \"abc\"\n")
             } else if request.starts_with("GET /main/CHANGELOG.md ") {
@@ -246,6 +264,37 @@ async fn latest_falls_back_to_the_legacy_checksum() {
         super::latest(&http, &base).await.unwrap(),
         ("9.9.9".to_string(), "legacy".to_string())
     );
+}
+
+#[test]
+fn updates_are_read_at_the_release_tag_unless_overridden() {
+    assert_eq!(
+        super::releases(super::RELEASES_URL, "0.9.34"),
+        "https://raw.githubusercontent.com/timwuhaotian/killi/refs/tags/v0.9.34/releases"
+    );
+    let mirror = "http://127.0.0.1:1/main/releases";
+    assert_eq!(super::releases(mirror, "0.9.34"), mirror);
+}
+
+#[test]
+fn staging_refuses_a_name_that_already_exists() {
+    let tmp = crate::test_temp::TempDir::new("killi-update-stage");
+    let staging = tmp.join("staged");
+    std::fs::write(&staging, "old").unwrap();
+    assert!(super::stage(&staging, b"new").is_err());
+    assert_eq!(std::fs::read_to_string(&staging).unwrap(), "old");
+}
+
+#[test]
+fn staging_does_not_follow_a_symlink() {
+    let tmp = crate::test_temp::TempDir::new("killi-update-stage-symlink");
+    let victim = tmp.join("victim");
+    let staging = tmp.join("staged");
+    std::fs::write(&victim, "keep").unwrap();
+    std::os::unix::fs::symlink(&victim, &staging).unwrap();
+    assert!(super::stage(&staging, b"new").is_err());
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+    assert!(staging.is_symlink());
 }
 
 fn transfer(done: u64, total: Option<u64>) -> Option<Transfer> {

@@ -163,6 +163,60 @@ async fn a_request_reaches_the_session_and_its_reply_comes_back() {
     fs::remove_dir_all(socket.parent().unwrap()).unwrap();
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn the_socket_folder_is_this_users_own_and_private() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = scratch("private");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let _incoming = listen(&dir.join("9.sock")).unwrap();
+    let meta = fs::metadata(&dir).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o700, "a loose folder");
+    // SAFETY: getuid has no preconditions and can't fail.
+    assert_eq!(meta.uid(), unsafe { libc::getuid() });
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_symlinked_socket_folder_is_refused() {
+    let tmp = scratch("linkdir");
+    let real = tmp.join("real");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, tmp.join("link")).unwrap();
+    let error = listen(&tmp.join("link/1.sock"))
+        .expect_err("a symlinked folder is refused");
+    assert!(
+        error.to_string().contains("not this user's own folder"),
+        "{error:#}"
+    );
+    fs::remove_dir_all(tmp).unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn listen_and_send_refuse_a_pre_created_foreign_socket() {
+    let dir = scratch("fakesock");
+    fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("41.sock");
+    fs::write(&socket, "").unwrap();
+    let error = listen(&socket).expect_err("a plain file is refused");
+    assert!(
+        error.to_string().contains("not this user's session socket"),
+        "{error:#}"
+    );
+    let to = Entry {
+        pid: 41,
+        socket: Some(socket.clone()),
+        ..Entry::default()
+    };
+    let error = send(&to, Request::Status).await.unwrap_err();
+    assert!(
+        error.to_string().contains("not this user's session socket"),
+        "{error:#}"
+    );
+    assert!(follow(&to, Request::List).await.is_err(), "follow refuses it too");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn requests_keep_their_shape_on_the_wire() {
     let line = serde_json::to_string(&Envelope {

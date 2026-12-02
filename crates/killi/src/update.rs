@@ -17,10 +17,14 @@ use crate::tui::text::{DIM, LAGOON, RESET, plain, width, wrap};
 
 pub(crate) mod notes;
 
-/// Where releases are published; `KILLI_RELEASES_URL` points elsewhere, e.g. a local mirror.
-/// The raw host directly: `github.com/.../raw/...` only redirects here, and that hop is the
-/// one that answers 504 when GitHub's front door is having a bad minute.
+/// Where the newest version is announced; `KILLI_RELEASES_URL` points elsewhere, e.g. a local
+/// mirror. The raw host directly: `github.com/.../raw/...` only redirects here, and that hop
+/// is the one that answers 504 when GitHub's front door is having a bad minute.
 const RELEASES_URL: &str = "https://raw.githubusercontent.com/timwuhaotian/killi/main/releases";
+/// The published site. `main` only names the newest version; the manifest and binary a version
+/// installs are read at its release tag instead, so one update is made of one commit's files and
+/// can't mix a manifest and a binary from different raw-cache states.
+const SITE: &str = "https://raw.githubusercontent.com/timwuhaotian/killi";
 /// The release binary and its checksum key for this host.
 #[cfg(target_os = "macos")]
 const BINARY: &str = "killi-arm64";
@@ -112,9 +116,14 @@ async fn install_with(
 ) -> Result<std::path::PathBuf> {
     let exe = fs::canonicalize(std::env::current_exe()?)?;
     let staging = exe.with_file_name(format!(".killi-update-{}", std::process::id()));
-    let bytes = download(status, http, &format!("{base}/{BINARY}"), version).await?;
-    fs::write(&staging, &bytes)
-        .with_context(|| format!("could not write {}", staging.display()))?;
+    let bytes = download(
+        status,
+        http,
+        &format!("{}/{BINARY}", releases(base, version)),
+        version,
+    )
+    .await?;
+    stage(&staging, &bytes)?;
     let (sha256, version) = (sha256.to_string(), version.to_string());
     let (staged, target) = (staging.clone(), exe.clone());
     // Checking hashes the staged binary and runs it: off the runtime's thread, so a session's
@@ -129,6 +138,23 @@ async fn install_with(
         let _ = fs::remove_file(&staging);
     }
     result.map(|()| exe)
+}
+
+/// Writes `bytes` into a new file at `staging`. `create_new` refuses a name that already
+/// exists and never follows a symlink, so the predictable staging name can't be pointed at
+/// another file to be overwritten.
+fn stage(staging: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(staging)
+        .with_context(|| format!("could not create {}", staging.display()))?;
+    if let Err(error) = file.write_all(bytes) {
+        // `create_new` made this file, so removing it on a failed write leaves nothing behind.
+        let _ = fs::remove_file(staging);
+        return Err(error).with_context(|| format!("could not write {}", staging.display()));
+    }
+    Ok(())
 }
 
 /// A published version newer than this one, offered by a session: what installing it needs,
@@ -189,13 +215,29 @@ pub async fn install(release: Release) -> Result<()> {
 async fn changelog(http: &reqwest::Client, base: &str) -> Result<String> {
     let url = reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/')))?
         .join("../CHANGELOG.md")?;
-    Ok(http
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?)
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let fetched = async {
+            http.get(url.clone())
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await
+                .map_err(anyhow::Error::from)
+        }
+        .await;
+        match fetched {
+            Ok(text) => return Ok(text),
+            Err(error) if attempt < ATTEMPTS && retryable(&error) => {
+                tokio::time::sleep(backoff(attempt)).await;
+            }
+            Err(error) => {
+                return Err(error.context(format!("could not fetch the changelog at {url}")));
+            }
+        }
+    }
 }
 
 /// Whether a failed fetch is worth trying again: a 5xx, a 429, or no answer at all.
@@ -217,8 +259,32 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_secs(1 << (attempt - 1))
 }
 
+/// The directory `version`'s files are read from: its release tag on the published site, so the
+/// manifest, checksum and binary are frozen by one commit; `base` itself when it is a
+/// `KILLI_RELEASES_URL` override, which serves exactly what it is told.
+fn releases(base: &str, version: &str) -> String {
+    if base != RELEASES_URL {
+        return base.to_string();
+    }
+    format!("{SITE}/refs/tags/v{version}/releases")
+}
+
 /// The published version and the SHA-256 of its binary, from `latest.toml`.
 async fn latest(http: &reqwest::Client, base: &str) -> Result<(String, String)> {
+    if base != RELEASES_URL {
+        return manifest(http, base).await;
+    }
+    // `main` only names the newest version; the tag says what that version holds.
+    let (version, _) = manifest(http, base).await?;
+    let (tagged, sha256) = manifest(http, &releases(base, &version)).await?;
+    if tagged != version {
+        bail!("the release tag for {version} serves {tagged}; refusing the update");
+    }
+    Ok((version, sha256))
+}
+
+/// The version and this host's SHA-256 a `latest.toml` under `base` declares.
+async fn manifest(http: &reqwest::Client, base: &str) -> Result<(String, String)> {
     let url = format!("{base}/latest.toml");
     let mut attempt = 0;
     let text = loop {

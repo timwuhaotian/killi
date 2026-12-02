@@ -61,7 +61,7 @@ use yaml::read_yaml;
 #[cfg(test)]
 use command::{agree, create_command_link, rows, valid_command_name};
 #[cfg(test)]
-use guide::{TEMPLATE, starting_config};
+use guide::{starting_config, template};
 #[cfg(test)]
 use import::{
     import_claude_from, import_codex_from, import_gemini_from, import_omp_from,
@@ -248,8 +248,18 @@ pub struct AgentConfig {
     pub max_steps_interactive: Option<u32>,
 }
 
-/// Requests an unattended turn makes before it wraps up, unless `[agent] max_steps` says.
-pub const DEFAULT_MAX_STEPS: u32 = 200;
+/// The runtime defaults, defined once so every part of killi reads the same numbers.
+pub(crate) const DEFAULT_MAX_STEPS: u32 = 200;
+/// Subagents an `agent_swarm` call runs at once.
+pub(crate) const DEFAULT_SWARM_PARALLEL: usize = 8;
+/// Minutes a subagent may run before it is stopped and reported as timed out.
+pub(crate) const DEFAULT_SUBAGENT_TIMEOUT_MINUTES: u64 = 30;
+/// Seconds a turn must take before it notifies.
+pub(crate) const DEFAULT_NOTIFY_AFTER_SECONDS: u64 = 10;
+/// The compaction limit for a model whose context window is unknown.
+pub(crate) const DEFAULT_COMPACT_AT: u64 = 256_000;
+/// Whether a session recaps itself after each turn that used tools.
+pub(crate) const DEFAULT_RECAP: bool = true;
 
 impl AgentConfig {
     /// The step limit for a turn no one watches; `None` when turned off.

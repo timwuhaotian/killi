@@ -261,3 +261,67 @@ fn the_thread_is_stable_per_session_and_today_is_a_date() {
     assert_eq!(date.len(), 10, "{date}");
     assert!(date.starts_with("202"), "{date}");
 }
+
+/// The messages a fixed history goes out as, written out in full: the provider's own tool
+/// names, the image the model cannot see turned into text, and the same bytes every time.
+#[test]
+fn the_prepared_body_is_the_same_every_time() {
+    let mut model = model();
+    model.images = false;
+    model.tool_names = BTreeMap::from([("bash".to_string(), "run_command".to_string())]);
+    let messages = vec![
+        json!({"role": "system", "content": "rules"}),
+        json!({"role": "user", "content": [
+            {"type": "text", "text": "look"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        ]}),
+        json!({"role": "assistant", "content": "on it", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{\"cmd\":\"ls\"}"}},
+        ]}),
+        json!({"role": "tool", "tool_call_id": "c1", "content": "out"}),
+    ];
+    let tools = vec![json!({"type": "function", "function": {
+        "name": "bash", "description": "Run", "parameters": {"type": "object"},
+    }})];
+    let body: Value =
+        serde_json::from_slice(&prepare(&model, &messages, &tools, "k").unwrap().body).unwrap();
+    assert_eq!(
+        body["params"]["messages"],
+        json!([
+            {"role": "user", "content": [
+                {"type": "text", "text": "look"},
+                {"type": "text", "text": "[image omitted: this model can't see images]"},
+            ]},
+            {"role": "assistant", "content": [
+                {"type": "text", "text": "on it"},
+                {"type": "tool-call", "toolCallId": "c1", "toolName": "run_command",
+                 "input": {"cmd": "ls"}},
+            ]},
+            {"role": "tool", "content": [
+                {"type": "tool-result", "toolCallId": "c1", "toolName": "run_command",
+                 "output": {"type": "text", "value": "out"}},
+            ]},
+        ])
+    );
+    assert_eq!(
+        body["params"]["tools"],
+        json!([{"name": "run_command", "description": "Run", "input_schema": {"type": "object"}}])
+    );
+    assert_eq!(
+        body["params"]["system"],
+        json!([{"type": "text", "text": "rules"}])
+    );
+}
+
+/// A provider that floods the reply with tool calls cannot grow it without bound.
+#[test]
+fn a_flood_of_streamed_calls_is_capped() {
+    let mut parser = Parser::default();
+    let mut reply = Reply::default();
+    let mut sink = |_: Delta| {};
+    for i in 0..MAX_STREAMED_CALLS + 20 {
+        let event = json!({"type": "tool-input-start", "id": format!("c{i}"), "toolName": "read"});
+        parser.event(&event, &mut reply, &mut sink).unwrap();
+    }
+    assert_eq!(reply.tool_calls.len(), MAX_STREAMED_CALLS);
+}

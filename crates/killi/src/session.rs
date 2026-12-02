@@ -95,6 +95,20 @@ impl Session {
         Self::numbered(&self.dir, "agent", n)
     }
 
+    /// How many `agent-N.jsonl` logs this session's folder holds: a resumed session seeds its
+    /// children count with it, so its next subagent's log is named past the ones earlier ones
+    /// took instead of colliding with them first.
+    pub fn child_logs(&self) -> usize {
+        fs::read_dir(&self.dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| is_child_log(&entry.file_name()))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
     /// The log of a task another session sent, kept in `dir` — the folder of the session
     /// running it — as the next free `task-N.jsonl` from `n` on. It sits beside that session's
     /// subagent logs, not among the project's sessions: a task is not a conversation the user
@@ -103,17 +117,19 @@ impl Session {
         Self::numbered(dir, "task", n).map(|(session, _)| session)
     }
 
-    /// The next free `<stem>-N.jsonl` in `dir` from `n` on, and the N it used.
+    /// The next free `<stem>-N.jsonl` in `dir` from `n` on, and the N it used. A name already
+    /// taken moves the scan to the next one, however many logs the folder holds: a resumed
+    /// session seeds its children count low, so it can start among names in use.
     fn numbered(dir: &Path, stem: &str, n: usize) -> Result<(Self, usize)> {
         create_private_dir(dir)?;
-        for used in n..n + 100 {
+        let mut used = n;
+        loop {
             match Self::open_new(dir.join(format!("{stem}-{used}.jsonl"))) {
                 Ok(session) => return Ok((session, used)),
-                Err(err) if used + 1 < n + 100 && name_taken(&err) => continue,
+                Err(err) if name_taken(&err) => used += 1,
                 Err(err) => return Err(err),
             }
         }
-        bail!("every log name from {stem}-{n} is already taken")
     }
 
     fn open_new(log_path: PathBuf) -> Result<Self> {
@@ -235,6 +251,14 @@ pub struct Pruned {
 #[allow(dead_code)]
 pub fn load(path: &Path) -> Result<Loaded> {
     Ok(load_reported(path)?.loaded)
+}
+
+/// Whether `name` is an `agent-N.jsonl` subagent log.
+fn is_child_log(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .and_then(|name| name.strip_prefix("agent-"))
+        .and_then(|rest| rest.strip_suffix(".jsonl"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `create`'s name was already taken, so it can try the next one.

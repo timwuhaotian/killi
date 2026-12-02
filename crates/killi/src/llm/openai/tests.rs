@@ -385,7 +385,7 @@ fn images_become_text_when_the_model_cannot_see_them() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|part| part["text"] == super::IMAGE_OMITTED),
+            .any(|part| part["text"] == crate::llm::IMAGE_OMITTED),
         "{content}"
     );
     assert_eq!(
@@ -762,4 +762,86 @@ fn a_calls_id_goes_back_to_the_chat_api_exactly_as_it_came() {
         serde_json::from_slice(&prepare(&model, &stored, &[], "cache-key").unwrap().body).unwrap();
     assert_eq!(body["messages"][0]["tool_calls"][0]["id"], carried.as_str());
     assert_eq!(body["messages"][1]["tool_call_id"], carried.as_str());
+}
+
+/// The body a fixed history goes out as, written out in full: the provider's own tool
+/// names, the image the model cannot see turned into text, and the same bytes every time.
+#[test]
+fn the_prepared_body_is_the_same_every_time() {
+    let model = ResolvedModel {
+        alias: "m".into(),
+        model: "gpt-test".into(),
+        display_name: None,
+        protocol: crate::config::Protocol::OpenAi,
+        base_url: "http://localhost".into(),
+        api_key: "k".into(),
+        headers: Default::default(),
+        tool_names: BTreeMap::from([("bash".to_string(), "run_command".to_string())]),
+        session_header: None,
+        max_output: None,
+        context_window: None,
+        images: false,
+        thinking: Thinking::Off,
+        cache_control: false,
+        plan: None,
+    };
+    let messages = vec![
+        json!({"role": "system", "content": "rules"}),
+        json!({"role": "user", "content": [
+            {"type": "text", "text": "look"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        ]}),
+        json!({"role": "assistant", "content": "on it", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{\"cmd\":\"ls\"}"}},
+        ]}),
+        json!({"role": "tool", "tool_call_id": "c1", "content": "out"}),
+    ];
+    let tools = vec![json!({"type": "function", "function": {
+        "name": "bash", "description": "Run", "parameters": {"type": "object"},
+    }})];
+    let body: Value =
+        serde_json::from_slice(&prepare(&model, &messages, &tools, "k").unwrap().body).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "model": "gpt-test",
+            "messages": [
+                {"role": "system", "content": "rules"},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "look"},
+                    {"type": "text", "text": "[image omitted: this model can't see images]"},
+                ]},
+                {"role": "assistant", "content": "on it", "tool_calls": [
+                    {"id": "c1", "type": "function", "function": {
+                        "name": "run_command", "arguments": "{\"cmd\":\"ls\"}",
+                    }},
+                ]},
+                {"role": "tool", "tool_call_id": "c1", "content": "out"},
+            ],
+            "tools": [{"type": "function", "function": {
+                "name": "run_command", "description": "Run", "parameters": {"type": "object"},
+            }}],
+            "stream": true,
+            "stream_options": {"include_usage": true},
+            "prompt_cache_key": "k",
+        })
+    );
+}
+
+/// A provider that floods the reply with tool calls cannot grow it without bound.
+#[test]
+fn a_flood_of_streamed_calls_is_capped() {
+    let mut parser = Parser::default();
+    let mut reply = Reply::default();
+    let mut sink = |_: Delta| {};
+    for i in 0..MAX_STREAMED_CALLS + 20 {
+        let event = json!({"choices": [{"delta": {"tool_calls": [{
+            "index": i, "id": format!("c{i}"), "function": {"name": "read", "arguments": "{}"},
+        }]}}]});
+        parser.event(&event, &mut reply, &mut sink).unwrap();
+    }
+    let end = json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]});
+    parser.event(&end, &mut reply, &mut sink).unwrap();
+    parser.finish(&mut reply).unwrap();
+    assert_eq!(reply.tool_calls.len(), MAX_STREAMED_CALLS);
 }

@@ -8,14 +8,20 @@ fn signature_retry_omits_only_the_named_block() {
         {"type": "text", "text": "answer"}
     ]}]});
     let mut body = serde_json::to_vec(&request).unwrap();
-    assert!(!omit_rejected_thinking(
-        &mut body,
-        "messages.0.content.2: Invalid `signature` in `thinking` block",
-    ));
-    assert!(omit_rejected_thinking(
-        &mut body,
-        "messages.0.content.0: Invalid `signature` in `thinking` block",
-    ));
+    assert!(
+        omit_rejected_thinking(
+            &mut body,
+            "messages.0.content.2: Invalid `signature` in `thinking` block",
+        )
+        .is_none()
+    );
+    assert_eq!(
+        omit_rejected_thinking(
+            &mut body,
+            "messages.0.content.0: Invalid `signature` in `thinking` block",
+        ),
+        Some("bad".to_string())
+    );
     let retry: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
         retry["messages"][0]["content"],
@@ -38,6 +44,15 @@ fn claude_versions_pick_thinking_and_limits() {
 }
 
 #[test]
+fn only_adaptive_claude_compactions_drop_signed_thinking() {
+    assert!(drops_signed_thinking("claude-opus-4-6"));
+    assert!(drops_signed_thinking("anthropic/claude-sonnet-5-1"));
+    assert!(!drops_signed_thinking("claude-sonnet-4-5-20250929"));
+    assert!(!drops_signed_thinking("kimi-k2-0905-preview"));
+    assert!(!drops_signed_thinking("MiniMax-M3.1-Flash"));
+}
+
+#[test]
 fn history_converts_with_merged_tool_results_and_one_cache_breakpoint() {
     let history = vec![
         json!({"role": "user", "content": "fix it"}),
@@ -49,7 +64,7 @@ fn history_converts_with_merged_tool_results_and_one_cache_breakpoint() {
         json!({"role": "tool", "tool_call_id": "b", "content": ""}),
         json!({"role": "user", "content": "<system-reminder>note</system-reminder>"}),
     ];
-    let out = convert_messages(&history, true, true, &Default::default());
+    let out = convert_messages(&history, true, true, &Default::default(), &HashSet::new());
     assert_eq!(out.len(), 3);
     assert_eq!(
         out[1]["content"][0],
@@ -71,7 +86,7 @@ fn a_prompt_and_its_pasted_images_are_one_user_turn() {
             {"type": "text", "text": "[Image #1]:"},
             {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}),
     ];
-    let out = convert_messages(&history, true, true, &Default::default());
+    let out = convert_messages(&history, true, true, &Default::default(), &HashSet::new());
     assert_eq!(out.len(), 1);
     let blocks = out[0]["content"].as_array().unwrap();
     assert_eq!(blocks[1], json!({"type": "text", "text": "[Image #1]:"}));
@@ -87,7 +102,7 @@ fn images_become_text_when_the_model_cannot_see_them() {
         {"type": "text", "text": "look"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
     ]})];
-    let out = convert_messages(&history, true, false, &Default::default());
+    let out = convert_messages(&history, true, false, &Default::default(), &HashSet::new());
     let blocks = out[0]["content"].as_array().unwrap();
     assert!(
         blocks.iter().all(|block| block["type"] != "image"),
@@ -96,7 +111,7 @@ fn images_become_text_when_the_model_cannot_see_them() {
     assert!(
         blocks
             .iter()
-            .any(|block| block["text"] == super::IMAGE_OMITTED),
+            .any(|block| block["text"] == crate::llm::IMAGE_OMITTED),
         "{blocks:?}"
     );
     assert_eq!(
@@ -109,11 +124,11 @@ fn images_become_text_when_the_model_cannot_see_them() {
 fn unsigned_thinking_is_dropped_only_for_claude() {
     let message = json!({"role": "assistant", "reasoning_content": "plan", "content": "ok"});
     assert_eq!(
-        assistant_blocks(&message, false, &Default::default())[0],
+        assistant_blocks(&message, false, &Default::default(), &HashSet::new())[0],
         json!({"type": "thinking", "thinking": "plan"})
     );
     assert_eq!(
-        assistant_blocks(&message, true, &Default::default()).len(),
+        assistant_blocks(&message, true, &Default::default(), &HashSet::new()).len(),
         1
     );
 }
@@ -127,7 +142,7 @@ fn chat_reasoning_items_do_not_hide_scalar_reasoning_from_anthropic() {
         "content": "ok"
     });
     assert_eq!(
-        assistant_blocks(&message, false, &Default::default())[0],
+        assistant_blocks(&message, false, &Default::default(), &HashSet::new())[0],
         json!({"type": "thinking", "thinking": "plan"})
     );
 }
@@ -141,7 +156,7 @@ fn whitespace_only_assistant_text_is_skipped() {
             {"id": "a", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"x\"}"}}
         ]
     });
-    let blocks = assistant_blocks(&message, true, &Default::default());
+    let blocks = assistant_blocks(&message, true, &Default::default(), &HashSet::new());
     assert_eq!(
         blocks.len(),
         1,
@@ -152,7 +167,8 @@ fn whitespace_only_assistant_text_is_skipped() {
         assistant_blocks(
             &json!({"role": "assistant", "content": " \n "}),
             true,
-            &Default::default()
+            &Default::default(),
+            &HashSet::new()
         )
         .is_empty()
     );
@@ -308,7 +324,7 @@ fn mapped_tool_names_go_out_and_come_back() {
     let tools = vec![
         json!({"type": "function", "function": {"name": "web_search", "description": "Search", "parameters": {}}}),
     ];
-    let prepared = prepare(&model, &messages, &tools).unwrap();
+    let prepared = prepare(&model, &messages, &tools, &HashSet::new()).unwrap();
     let body: Value = serde_json::from_slice(&prepared.body).unwrap();
     assert_eq!(body["tools"][0]["name"], "search_web");
     assert_eq!(body["messages"][0]["content"][0]["name"], "search_web");
@@ -404,7 +420,7 @@ fn an_id_the_api_refuses_is_mapped_alike_on_the_call_and_its_result() {
         json!({"role": "tool", "tool_call_id": long, "content": "one"}),
         json!({"role": "tool", "tool_call_id": "toolu_ok", "content": "two"}),
     ];
-    let out = convert_messages(&history, true, true, &Default::default());
+    let out = convert_messages(&history, true, true, &Default::default(), &HashSet::new());
     let sent = out[1]["content"][0]["id"].as_str().unwrap();
     assert_ne!(sent, long);
     assert!(sent.len() <= 64);
@@ -415,4 +431,277 @@ fn an_id_the_api_refuses_is_mapped_alike_on_the_call_and_its_result() {
     assert_eq!(out[2]["content"][0]["tool_use_id"], sent);
     assert_eq!(out[1]["content"][1]["id"], "toolu_ok");
     assert_eq!(out[2]["content"][1]["tool_use_id"], "toolu_ok");
+}
+
+fn thinking_off_body(model: &str) -> Value {
+    let model = ResolvedModel {
+        alias: "m".into(),
+        model: model.into(),
+        display_name: None,
+        protocol: crate::config::Protocol::Anthropic,
+        base_url: "http://localhost".into(),
+        api_key: String::new(),
+        headers: Default::default(),
+        tool_names: Default::default(),
+        session_header: None,
+        max_output: None,
+        context_window: None,
+        images: false,
+        thinking: Thinking::Off,
+        cache_control: false,
+        plan: None,
+    };
+    let messages = vec![json!({"role": "user", "content": "hi"})];
+    let prepared = prepare(&model, &messages, &[], &HashSet::new()).unwrap();
+    serde_json::from_slice(&prepared.body).unwrap()
+}
+
+#[test]
+fn disabled_thinking_is_left_out_where_the_model_refuses_it() {
+    for model in [
+        "claude-opus-5-5",
+        "anthropic/claude-sonnet-5-5",
+        "claude-fable-5-2",
+        "claude-mythos-5",
+    ] {
+        assert!(
+            thinking_off_body(model).get("thinking").is_none(),
+            "`{model}` refuses `disabled`, so the field is left out"
+        );
+    }
+    for model in [
+        "claude-sonnet-4-5-20250929",
+        "claude-opus-4-8",
+        "claude-haiku-5-5",
+        "claude-sonnet-5",
+        "MiniMax-M3.1-Flash",
+    ] {
+        assert_eq!(
+            thinking_off_body(model)["thinking"],
+            json!({"type": "disabled"}),
+            "`{model}` takes `disabled`"
+        );
+    }
+    assert!(!ClaudeVersion::parse("claude-fable-5-1").unwrap().can_disable());
+    assert!(ClaudeVersion::parse("claude-opus-4-8").unwrap().can_disable());
+    assert!(ClaudeVersion::parse("claude-haiku-5-5").unwrap().can_disable());
+}
+
+/// A reply stored the way `record_reply` stores one.
+fn stored(reply: &Reply) -> Value {
+    let mut message = json!({"role": "assistant"});
+    if !reply.text.is_empty() || reply.tool_calls.is_empty() {
+        message["content"] = reply.text.clone().into();
+    }
+    if !reply.reasoning_items.is_empty() {
+        message["reasoning_items"] = reply.reasoning_items.clone().into();
+    }
+    if !reply.tool_calls.is_empty() {
+        message["tool_calls"] = reply
+            .tool_calls
+            .iter()
+            .map(|call| {
+                json!({"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}})
+            })
+            .collect::<Vec<_>>()
+            .into();
+    }
+    message
+}
+
+fn block_kinds(blocks: &[Value]) -> Vec<&str> {
+    blocks
+        .iter()
+        .map(|block| block["type"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_streamed_interleaved_reply_replays_in_its_own_order() {
+    let mut parser = Parser::default();
+    let mut reply = Reply::default();
+    let mut sink = |_: Delta| {};
+    let events = [
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 1}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "plan"}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "s0"}}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Checking."}}),
+        json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "t1", "name": "read", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"x\"}"}}),
+        json!({"type": "content_block_start", "index": 3, "content_block": {"type": "thinking", "thinking": ""}}),
+        json!({"type": "content_block_delta", "index": 3, "delta": {"type": "thinking_delta", "thinking": "again"}}),
+        json!({"type": "content_block_delta", "index": 3, "delta": {"type": "signature_delta", "signature": "s1"}}),
+        json!({"type": "content_block_start", "index": 4, "content_block": {"type": "tool_use", "id": "t2", "name": "read", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 4, "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"y\"}"}}),
+        json!({"type": "content_block_start", "index": 5, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 5, "delta": {"type": "text_delta", "text": "It works!"}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
+        json!({"type": "message_stop"}),
+    ];
+    for event in &events {
+        parser.event(event, &mut reply, &mut sink).unwrap();
+    }
+    parser.finish(&mut reply).unwrap();
+    let message = stored(&reply);
+    assert_eq!(
+        message["reasoning_items"][0]["killi_blocks"],
+        json!(["thinking", "text", "tool_use", "thinking", "tool_use", "text"])
+    );
+    let history = vec![json!({"role": "user", "content": "go"}), message];
+    let out = convert_messages(&history, true, false, &Default::default(), &HashSet::new());
+    let blocks = out[1]["content"].as_array().unwrap();
+    assert_eq!(
+        block_kinds(blocks),
+        ["thinking", "text", "tool_use", "thinking", "tool_use", "text"],
+        "{out:?}"
+    );
+    assert_eq!(blocks[1]["text"], "Checking.");
+    assert_eq!(blocks[5]["text"], "It works!");
+    assert!(
+        blocks
+            .iter()
+            .all(|block| block.get("killi_blocks").is_none() && block.get("killi_texts").is_none()),
+        "killi's own fields never reach the API: {out:?}"
+    );
+}
+
+#[test]
+fn a_stored_mixed_message_replays_each_block_where_the_stream_delivered_it() {
+    let message = json!({
+        "role": "assistant",
+        "content": "Checking.It works!",
+        "reasoning_items": [
+            {"type": "thinking", "thinking": "plan", "signature": "s0",
+             "killi_blocks": ["thinking", "text", "tool_use", "thinking", "tool_use", "text"],
+             "killi_texts": [9, 9]},
+            {"type": "thinking", "thinking": "again", "signature": "s1"},
+        ],
+        "tool_calls": [
+            {"id": "a", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"x\"}"}},
+            {"id": "b", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"y\"}"}},
+        ],
+    });
+    let blocks = assistant_blocks(&message, true, &Default::default(), &HashSet::new());
+    assert_eq!(
+        block_kinds(&blocks),
+        ["thinking", "text", "tool_use", "thinking", "tool_use", "text"]
+    );
+    assert_eq!(blocks[1], json!({"type": "text", "text": "Checking."}));
+    assert_eq!(blocks[3]["thinking"], "again");
+    assert_eq!(blocks[5], json!({"type": "text", "text": "It works!"}));
+    assert!(blocks.iter().all(|block| block.get("killi_blocks").is_none()));
+}
+
+#[test]
+fn a_stored_reply_without_an_order_keeps_thinking_first() {
+    let message = json!({
+        "role": "assistant",
+        "content": "answer",
+        "reasoning_items": [
+            {"type": "thinking", "thinking": "one", "signature": "s0"},
+            {"type": "thinking", "thinking": "two", "signature": "s1"},
+        ],
+    });
+    let blocks = assistant_blocks(&message, true, &Default::default(), &HashSet::new());
+    assert_eq!(block_kinds(&blocks), ["thinking", "thinking", "text"]);
+}
+
+#[test]
+fn a_rejected_signature_is_left_out_of_the_next_request() {
+    let history = vec![
+        json!({"role": "user", "content": "go"}),
+        json!({
+            "role": "assistant",
+            "reasoning_items": [
+                {"type": "thinking", "thinking": "bad", "signature": "s0"},
+                {"type": "thinking", "thinking": "good", "signature": "s1"},
+            ],
+            "content": "ok",
+        }),
+    ];
+    let kept = convert_messages(&history, true, false, &Default::default(), &HashSet::new());
+    assert_eq!(kept[1]["content"].as_array().unwrap().len(), 3);
+    let dropped = convert_messages(
+        &history,
+        true,
+        false,
+        &Default::default(),
+        &HashSet::from(["s0".to_string()]),
+    );
+    let blocks = dropped[1]["content"].as_array().unwrap();
+    assert!(
+        blocks
+            .iter()
+            .all(|block| block.get("signature").and_then(|s| s.as_str()) != Some("s0")),
+        "the rejected block is left out: {blocks:?}"
+    );
+    assert_eq!(blocks.len(), 2);
+}
+
+/// The body a fixed history goes out as, written out in full: the provider's own tool
+/// names, the image the model cannot see turned into text, and the same bytes every time.
+#[test]
+fn the_prepared_body_is_the_same_every_time() {
+    let model = ResolvedModel {
+        alias: "m".into(),
+        model: "gpt-test".into(),
+        display_name: None,
+        protocol: crate::config::Protocol::Anthropic,
+        base_url: "http://localhost".into(),
+        api_key: "k".into(),
+        headers: Default::default(),
+        tool_names: BTreeMap::from([("bash".to_string(), "run_command".to_string())]),
+        session_header: None,
+        max_output: None,
+        context_window: None,
+        images: false,
+        thinking: Thinking::Off,
+        cache_control: false,
+        plan: None,
+    };
+    let messages = vec![
+        json!({"role": "system", "content": "rules"}),
+        json!({"role": "user", "content": [
+            {"type": "text", "text": "look"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        ]}),
+        json!({"role": "assistant", "content": "on it", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "bash", "arguments": "{\"cmd\":\"ls\"}"}},
+        ]}),
+        json!({"role": "tool", "tool_call_id": "c1", "content": "out"}),
+    ];
+    let tools = vec![json!({"type": "function", "function": {
+        "name": "bash", "description": "Run", "parameters": {"type": "object"},
+    }})];
+    let prepared = prepare(&model, &messages, &tools, &HashSet::new()).unwrap();
+    let body: Value = serde_json::from_slice(&prepared.body).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "model": "gpt-test",
+            "max_tokens": 64000,
+            "stream": true,
+            "system": [{"type": "text", "text": "rules", "cache_control": {"type": "ephemeral"}}],
+            "tools": [{"name": "run_command", "description": "Run",
+                       "input_schema": {"type": "object"},
+                       "cache_control": {"type": "ephemeral"}}],
+            "messages": [
+                {"role": "user", "content": [
+                    {"type": "text", "text": "look"},
+                    {"type": "text", "text": "[image omitted: this model can't see images]"},
+                ]},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "on it"},
+                    {"type": "tool_use", "id": "c1", "name": "run_command", "input": {"cmd": "ls"}},
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "c1", "content": "out",
+                     "cache_control": {"type": "ephemeral"}},
+                ]},
+            ],
+            "thinking": {"type": "disabled"},
+        })
+    );
 }

@@ -99,6 +99,12 @@ impl Agent {
         // The notes so far are one-shot; the hook's context comes again with a prompt sent again.
         let carried = notes.clone();
         notes.extend(submitted.context);
+        // The first request carries the date, so a session that starts (or resumes) late in
+        // the day never works from one the fixed prompt couldn't hold. It follows the carried
+        // notes: a taken-back prompt clears the day, so the resent one says it again.
+        if let Some(note) = self.note_date() {
+            notes.push(note);
+        }
         // Messages left while the session was idle, and reports from background work, come
         // before the prompt, so it stays last.
         self.push_peer_notes()?;
@@ -329,6 +335,23 @@ impl Agent {
         }
     }
 
+    /// The date the model hasn't heard yet: today's at the first request, or the new one once
+    /// the day changes under the session. None while the date it last heard still holds; the
+    /// system prompt is fixed at startup, so the date can't live there.
+    fn note_date(&mut self) -> Option<String> {
+        let today = crate::prompt::today();
+        if today == self.date {
+            return None;
+        }
+        let first = self.date.is_empty();
+        self.date = today.clone();
+        Some(if first {
+            format!("Today's date is {today}. A reminder restates it if the day changes mid-session.")
+        } else {
+            format!("The date changed. Today's date is {today}; rely on this over any earlier date.")
+        })
+    }
+
     /// Everything that goes into the conversation between steps: compaction when it's due,
     /// then messages typed meanwhile, a plan- or swarm-mode change and finished background
     /// tasks. Compaction runs first so nothing just pushed is summarized away.
@@ -346,6 +369,13 @@ impl Agent {
                     "Compaction failed: {error:#}. Continuing without it."
                 )));
             }
+        }
+        // The first date rides with the prompt; one whose day turned since is said again
+        // before the model answers, so it never works from yesterday's date.
+        if !self.date.is_empty()
+            && let Some(note) = self.note_date()
+        {
+            self.push(json!({"role": "user", "content": format!("<system-reminder>{note}</system-reminder>")}))?;
         }
         let steered: Vec<_> = self.controls.steer.borrow_mut().drain(..).collect();
         let steered_any = !steered.is_empty();
@@ -463,6 +493,8 @@ impl Agent {
         }
         self.messages = Rc::new(kept);
         self.accounted_messages = self.accounted_messages.min(prompt.at);
+        // The prompt carried the date and none of it was seen: the resent one says it again.
+        self.date.clear();
         let mut notes = prompt.notes;
         notes.append(&mut self.next_notes);
         self.next_notes = notes;

@@ -13,7 +13,7 @@ pub(super) fn glob_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
         Err(message) => return Output::error(message),
     };
     let mut found = Vec::new();
-    let mut more = false;
+    let mut capped = false;
     let mut errors = SearchErrors::default();
     let mut scanned = 0;
     let mut scan_limited = false;
@@ -43,7 +43,7 @@ pub(super) fn glob_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
             continue;
         }
         if found.len() == MAX_FILES {
-            more = true;
+            capped = true;
             break;
         }
         found.push(
@@ -74,21 +74,32 @@ pub(super) fn glob_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
         };
     }
     let mut out = String::new();
+    let mut shown = 0;
     for name in &found {
         if out.len() + name.len() + 1 > MAX_BYTES {
-            more = true;
             break;
         }
         if !out.is_empty() {
             out.push('\n');
         }
         out.push_str(name);
-    }
-    if out.is_empty() {
-        more = false;
+        shown += 1;
     }
     let count = found.len();
-    if more {
+    if shown < count {
+        // The cap and the byte stop say different things: with the walk done, `count` is the
+        // real total; stopped at the cap, only the first `MAX_FILES` are known.
+        let total = if capped {
+            format!("the first {count}")
+        } else {
+            count.to_string()
+        };
+        out.push_str(&format!(
+            "\n[{}KB limit reached; showing {shown} of {total} matches. Refine the pattern or path.]",
+            MAX_BYTES / 1024
+        ));
+    }
+    if capped {
         out.push_str(&format!(
             "\n[{MAX_FILES} results limit reached; narrow the pattern or path.]"
         ));
@@ -101,7 +112,7 @@ pub(super) fn glob_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
     }
     Output::ok(out).brief(format!(
         "{count}{} file{}",
-        if more { "+" } else { "" },
+        if capped { "+" } else { "" },
         if count == 1 { "" } else { "s" }
     ))
 }
