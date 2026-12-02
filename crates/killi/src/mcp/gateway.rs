@@ -197,7 +197,7 @@ impl Mcp {
         }
     }
 
-    async fn tools(&self, server: &str) -> Result<Vec<Value>> {
+    pub(super) async fn tools(&self, server: &str) -> Result<Vec<Value>> {
         if let Some(tools) = self.listed.borrow().get(server) {
             return Ok(tools.clone());
         }

@@ -511,6 +511,12 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                 }
                 Err(e) => app.error_report(&e),
             },
+            Input::McpAuth(name) => match session.mcp().reauthenticate(&name).await {
+                Ok(count) => app.notice(&format!(
+                    "MCP server {name} re-authenticated: a fresh start, {count} tools."
+                )),
+                Err(e) => app.error_report(&e),
+            },
             Input::Prune(keep) => match crate::session::prune(keep, &agent.session.log_path) {
                 Ok(pruned) if pruned.sessions == 0 => app.notice("Nothing to prune."),
                 Ok(pruned) => app.notice(&format!(
