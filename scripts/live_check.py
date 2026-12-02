@@ -230,8 +230,14 @@ recap = false
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
     # The notes killi's own side requests end with: the next-prompt suggestion, a question from
-    # another session and the recap. Each carries the conversation and a note of its own.
-    SIDE_NOTES = ("The user's turn is over.", "A question about your work from", "wants a recap")
+    # another session and the recap, and the reminder that sends a short reply back once. Each
+    # carries the conversation and a note of its own.
+    SIDE_NOTES = (
+        "The user's turn is over.",
+        "A question about your work from",
+        "wants a recap",
+        "This turn has made no tool call yet",
+    )
 
     def turn_request():
         """The last request that is a turn's own, not one of killi's side requests."""
