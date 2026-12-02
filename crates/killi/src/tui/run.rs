@@ -390,6 +390,25 @@ pub(super) async fn handle_command(
             Err(_) => app.error("Say how many of the newest sessions to keep: /prune 20."),
         },
         "mcp" if arg.is_empty() => app.open_mcp_picker(session.mcp(), None),
+        "mcp" if arg == "auth" || arg.starts_with("auth ") => {
+            let name = arg["auth".len()..].trim();
+            if !name.is_empty() {
+                app.next_input = Some(Input::McpAuth(name.to_string()));
+            } else if session.mcp().is_empty() {
+                app.notice("No MCP servers are configured: add them to ~/.killi/mcp.json or the project's .mcp.json.");
+            } else {
+                let servers = session
+                    .mcp()
+                    .list()
+                    .into_iter()
+                    .map(|s| s.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                app.error(&format!(
+                    "Which server? /mcp auth <name>; servers: {servers}."
+                ));
+            }
+        }
         "mcp" => app.next_input = Some(Input::Mcp(arg.to_string(), false)),
         "web-search-config" if arg.is_empty() => app.open_search_picker(session.config()),
         "web-search-config" => {
