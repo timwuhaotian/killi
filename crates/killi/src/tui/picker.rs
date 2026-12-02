@@ -12,6 +12,18 @@ pub(super) use core::{ModelPick, Picker, PickerChoice};
 pub(super) use provider::{CustomFlow, ProviderFlow};
 pub(super) use search::SearchFlow;
 
+/// The note beside a session in the /resume list: whether another killi has it open, the
+/// prompt count, and the newest prompt, so sessions that began alike (or in another tab of
+/// the same folder) are told apart by where they left off.
+pub(super) fn session_note(state: Option<String>, prompts: usize, last: &str) -> String {
+    let counts = format!("{prompts} prompt{}", if prompts == 1 { "" } else { "s" });
+    let mut parts: Vec<String> = state.into_iter().chain([counts]).collect();
+    if prompts > 1 && !last.is_empty() {
+        parts.push(format!("last: {}", crate::llm::truncate(last, 60)));
+    }
+    parts.join(" · ")
+}
+
 /// The /web-search-config list: each service behind `web_search`, what it needs, and a mark
 /// on the one in use.
 pub(super) fn search_options(

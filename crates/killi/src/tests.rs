@@ -19,6 +19,7 @@ fn listed(path: PathBuf) -> session::Listed {
         path,
         modified: std::time::SystemTime::now(),
         first_prompt: String::new(),
+        last_prompt: String::new(),
         prompts: 1,
     }
 }
