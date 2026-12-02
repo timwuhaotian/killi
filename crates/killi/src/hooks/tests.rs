@@ -236,3 +236,44 @@ async fn json_answers_block_or_add_context() {
         .await;
     assert_eq!(stop.block.as_deref(), Some("run the tests first"));
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn claude_shaped_settings_add_their_command_hooks_after_the_toml_ones() {
+    let dir = crate::test_temp::TempDir::new("killi-hook-settings");
+    let out = dir.join("order");
+    let mut hooks = config(&format!(
+        "[[hooks.Stop]]\ncommand = \"echo toml >> {}\"\n",
+        out.display()
+    ));
+    hooks.add_settings(
+        &json!({"hooks": {
+            "Stop": [{"matcher": "", "hooks": [
+                {"type": "command", "command": format!("grep -q '\"session_id\":\"s1\"' && echo settings >> {}", out.display()), "timeout": 5},
+                {"type": "prompt", "prompt": "ignored"},
+            ]}],
+            "PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "exit 2"}]}],
+        }})
+        .to_string(),
+    );
+    let cwd = std::env::temp_dir();
+    hooks.run("Stop", None, &cwd, "s1", json!({})).await;
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "toml\nsettings\n");
+    // The matcher is Claude's tool name; killi's own matches it case-insensitively.
+    let edit = hooks
+        .run("PreToolUse", Some("edit"), &cwd, "s1", tool_payload("edit", &json!({}), None))
+        .await;
+    assert!(edit.block.is_some());
+    let bash = hooks
+        .run("PreToolUse", Some("bash"), &cwd, "s1", tool_payload("bash", &json!({}), None))
+        .await;
+    assert!(bash.block.is_none());
+}
+
+#[test]
+fn settings_that_do_not_parse_add_nothing() {
+    let mut hooks = HooksConfig::default();
+    hooks.add_settings("{not json");
+    hooks.add_settings(r#"{"hooks": []}"#);
+    hooks.add_settings(r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": " "}]}]}}"#);
+    assert!(hooks.is_empty());
+}

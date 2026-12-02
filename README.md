@@ -337,7 +337,7 @@ marks it: set `cache_control = true` on that model, and check with `scripts/prob
 ```sh
 killi                        # start a session here
 killi -c                     # continue the last session in this folder
-killi -r                     # pick an earlier session
+killi -r                     # pick an earlier session (or `killi -r <log or session id>`)
 killi -p "fix the failing test in src/lib.rs"   # run one task and exit
 killi -p "..." --json        # one JSON summary: tokens, cache hits, time
 killi "fix the failing test"  # start a session and send this as the first turn
@@ -504,6 +504,12 @@ most three between two prompts. `[agent] peers = false` keeps a session to itsel
   matcher = "edit|write"
   command = "cargo check --quiet 2>&1 | head -30; exit 0"
   ```
+
+  Hooks can also sit in `~/.killi/settings.json` in Claude Code's own shape
+  (`{"hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "…"}]}]}}`), which
+  run after the TOML ones: a tool that installs Claude Code hooks can install them for killi
+  the same way. Each hook gets the session's id as `session_id`, and `killi --resume <id>`
+  continues that session in its folder.
 
   `KILLI_NO_HOOKS=1` runs a session with every hook off.
 

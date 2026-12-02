@@ -8,6 +8,8 @@
 //! command = "~/bin/check.sh"
 //! timeout = 60
 //! ```
+//!
+//! Hooks in Claude Code's own shape, in `~/.killi/settings.json`, run after these.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -76,6 +78,39 @@ pub struct Outcome {
 }
 
 impl HooksConfig {
+    /// Adds the command hooks of a `settings.json` in Claude Code's shape, after the ones
+    /// `config.toml` lists, so a tool that installs Claude Code hooks (an agent manager such
+    /// as Orca) can install them for killi the same way:
+    /// `{"hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "…"}]}]}}`.
+    /// A file that doesn't parse adds nothing, the way a hook that fails to start is skipped.
+    pub fn add_settings(&mut self, text: &str) {
+        let Ok(settings) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        let Some(events) = settings["hooks"].as_object() else {
+            return;
+        };
+        for (event, groups) in events {
+            for group in groups.as_array().into_iter().flatten() {
+                let matcher = group["matcher"].as_str().map(str::to_string);
+                for hook in group["hooks"].as_array().into_iter().flatten() {
+                    let Some(command) = hook["command"].as_str().filter(|c| !c.trim().is_empty())
+                    else {
+                        continue;
+                    };
+                    if hook["type"].as_str().is_some_and(|t| t != "command") {
+                        continue;
+                    }
+                    self.0.entry(event.clone()).or_default().push(Hook {
+                        matcher: matcher.clone(),
+                        command: command.to_string(),
+                        timeout: hook["timeout"].as_u64(),
+                    });
+                }
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         disabled() || self.0.values().all(Vec::is_empty)
     }

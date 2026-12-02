@@ -5,6 +5,9 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+- Hooks can also be listed in `~/.killi/settings.json` in Claude Code's own shape, after the ones in `config.toml`, so a tool that installs Claude Code hooks — an agent manager such as Orca — can install them for killi the same way.
+- `killi --resume <id>` takes a session id as well as a log path: the id each hook gets as `session_id`, looked up among this folder's sessions.
+
 ## 0.11.0 — 2026-12-02
 
 - A bare `killi` continues the session in this folder that ended without being quit: a closed terminal or tab, an agent manager such as Orca restarting, a kill, a crash or the computer restarting. killi notes in the log when it takes a session up and when the user leaves it (`/exit`, Ctrl+D, `/new`, `/resume`), so only a session cut off that way is continued, and only when no session the user quit since is newer. `/new` starts a fresh one; `killi "<prompt>"`, `-c` and `-r` are unchanged.

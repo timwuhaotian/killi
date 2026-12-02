@@ -13,7 +13,12 @@ impl Config {
             ),
             read => read.with_context(|| format!("could not read {}", path.display()))?,
         };
-        toml::from_str(&text).with_context(|| format!("invalid config in {}", path.display()))
+        let mut config: Self = toml::from_str(&text)
+            .with_context(|| format!("invalid config in {}", path.display()))?;
+        if let Ok(settings) = fs::read_to_string(killi_home().join("settings.json")) {
+            config.hooks.add_settings(&settings);
+        }
+        Ok(config)
     }
 
     pub fn resolve(&self, requested: Option<&str>) -> Result<ResolvedModel> {

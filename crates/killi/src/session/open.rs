@@ -44,6 +44,25 @@ pub(super) fn cut_off(path: &Path) -> bool {
     open
 }
 
+/// The log `-r` names: a path, or else the id of one of this folder's sessions (the log's file
+/// name, which hooks get as `session_id`), so a tool that keeps that id can resume it with
+/// `killi --resume <id>`.
+pub fn named(cwd: &Path, arg: &Path) -> PathBuf {
+    named_in(&project_dir(cwd), arg)
+}
+
+fn named_in(dir: &Path, arg: &Path) -> PathBuf {
+    if arg.exists() || arg.components().count() != 1 {
+        return arg.to_path_buf();
+    }
+    let by_id = dir.join(arg).with_extension("jsonl");
+    if by_id.is_file() {
+        by_id
+    } else {
+        arg.to_path_buf()
+    }
+}
+
 /// The session a bare `killi` continues: this folder's newest log with a typed prompt that no
 /// running session holds, when it was cut off rather than quit. A newer session the user quit,
 /// or one from `-p`, means the cut-off one is not what they came back to.
@@ -108,6 +127,17 @@ mod tests {
         // From before the notes, or from `-p`: quit, whatever ended it.
         assert!(!cut_off(&log(&dir, "e", &[], 1)));
         assert!(!cut_off(&log(&dir, "f", &["signal"], 1)));
+    }
+
+    #[test]
+    fn resume_takes_a_session_id_as_well_as_a_path() {
+        let dir = crate::test_temp::TempDir::new("killi-named");
+        let path = log(&dir, "1796000000-42", &[], 1);
+        assert_eq!(named_in(&dir, Path::new("1796000000-42")), path);
+        assert_eq!(named_in(&dir, &path), path);
+        // An id with no log here, and a path, stay as given, so the error names them.
+        assert_eq!(named_in(&dir, Path::new("nope")), PathBuf::from("nope"));
+        assert_eq!(named_in(&dir, Path::new("a/b")), PathBuf::from("a/b"));
     }
 
     #[test]
