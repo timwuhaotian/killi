@@ -142,8 +142,10 @@ impl Agent {
         // Calls a message typed meanwhile skipped, not yet re-checked at a would-be end
         // of the turn: the work they were for may still be standing.
         let mut skipped_unchecked = false;
-        // A turn that ends before any tool call is asked to go on once (`unfinished`):
-        // the reminder licenses a one-sentence confirmation, so it isn't sent twice.
+        // A turn of the user's that ends before any tool call is asked to go on once
+        // (`unfinished`): the reminder licenses a one-sentence confirmation, so it
+        // isn't sent twice. Only the user's own turns (`typed`): a subagent's, pair
+        // role's or peer task's short reply is a report another agent consumes.
         let mut told_unstarted = false;
         let mut called = false;
         let (cap, _) = self.step_limit();
@@ -223,8 +225,10 @@ impl Agent {
                 if !truncated
                     && told_unfinished < MAX_UNFINISHED
                     && !self.background_working()
-                    && let Some((notice, note)) =
-                        unfinished(&reply.text, !called && !told_unstarted)
+                    && let Some((notice, note)) = unfinished(
+                        &reply.text,
+                        typed && !called && !told_unstarted && continued_text.is_empty(),
+                    )
                 {
                     let again = told_unfinished > 0;
                     told_unfinished += 1;
@@ -238,6 +242,11 @@ impl Agent {
                         .into(),
                     ));
                     self.push(json!({"role": "user", "content": if again { ANNOUNCED_AGAIN } else { note }}))?;
+                    // An unstarted bounce may have sent back a complete short answer:
+                    // keep it in the turn's answer, as the open-task reminder does.
+                    if note == UNSTARTED && !again {
+                        self.hold_reply(&mut held, &reply.text);
+                    }
                     continue;
                 }
                 // `-p` stops everything as it exits, so only a session that goes on asks.

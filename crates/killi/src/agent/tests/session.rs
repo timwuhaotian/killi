@@ -783,6 +783,8 @@ async fn a_rejected_image_is_stripped_once_and_the_turn_goes_on() {
         let replies = [
             "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"the image is too large\"}}",
             "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\ndata: [DONE]\n\n",
+            // The short zero-tool "done" is sent back once (`UNSTARTED`) and confirmed.
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\ndata: [DONE]\n\n",
         ];
         for reply in replies {
             let (mut socket, _) = listener.accept().await.unwrap();
@@ -1541,7 +1543,8 @@ async fn compaction_runs_before_steered_messages_are_pushed() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn undo_note_reaches_the_next_prompt() {
-    let url = stub_replies(vec![sse("done", "stop")]).await;
+    // The short zero-tool "done" is sent back once (`UNSTARTED`) and confirmed.
+    let url = stub_replies(vec![sse("done", "stop"), sse("done", "stop")]).await;
     let mut agent = idle_agent("undo-note", Controls::default(), Rc::new(|_| {}));
     Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
     agent.note_for_next_prompt(
