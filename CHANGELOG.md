@@ -5,6 +5,31 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.12.3 — 2026-12-03
+
+Fixes from a bug hunt across the whole crate.
+
+- A provider's 400 that merely contains “immediately” or “intermediate” is no longer read as a rejected image: the media words are matched as words, and a conversation without images is never rewritten for one. Before, such a rejection replaced every image in history with a placeholder and skipped the stricter resend.
+- Plan mode refuses four commands it let through: `git branch` and `git tag` where `-l` is only the value of `--format` or `--sort` (which creates the ref), either with `--no-list`, a sed `r` file name followed by a `w` on the next line, and GNU `sed -l <word> '<script>'`.
+- A folder with its own git repository no longer turns undo off. One without a commit made every snapshot fail; nested repositories are now left out of snapshots, and undo leaves them alone.
+- One unreadable server in `mcp.json` or `.mcp.json` (a number where a string belongs) costs only that server, and it and a file that doesn't parse are reported at startup instead of every server vanishing silently.
+- Chinese and Japanese text wraps where the row ends. A long run without spaces after a bullet, a number or a short word was pushed whole to the next row, leaving the marker alone on its line; the prompt wrapped the same way. Closing punctuation stays with the character before it.
+- Two MCP brokers starting at once no longer both bind the socket, and a broker that exits removes the socket only if it is still its own.
+- `grep` with `context` prints the lines that fit when a block of joined matches alone passes the 50 KB budget, instead of nothing.
+- A resumed session is no longer told its turn was interrupted when the log ends in killi's own notes: after `/compact` while idle, or reminders left by a prompt taken back.
+- `\` then Enter continues the line only with the cursor at the end; elsewhere it deleted the character before the cursor and never sent.
+- A message that opens with a path (`/Users/me/app.log 里的报错是什么意思`) is sent as a message, not refused as an unknown command.
+- The cursor at the end of a line that exactly fills the prompt's width is drawn on that line, not on the next one.
+- A clipped Chinese label no longer runs one column over (the status line's `Esc to interrupt` flickered to `interrup…`), and the `/resume` list cuts prompts by columns, so Chinese gets as much of the row as English.
+- Control characters in a paste are dropped instead of reaching the terminal from the prompt; very deep indentation no longer makes a wrapped row wider than the window.
+- An MCP server's `ping` is answered, and its other requests get “method not found”, on both the direct and the broker path.
+- Removing a provider's retired models from `config.toml` keeps the comments above the next table.
+- A cut-off reply the model abandoned for tool calls is no longer glued to the front of the final answer a subagent or `-p` returns.
+- `killi tell` and `ask` accept any text within the 8 KB limit, however much of it JSON has to escape.
+- On Linux, files on filesystems without inode flags or hard links (NFS, SMB, FAT, 9p) can be written and edited.
+- A stream whose last event has no trailing newline is read whole, and parallel tool calls that share an index and carry no id stay separate calls.
+- A session with paused background work resumed with `-p` tells the model that no report will arrive from it in that run.
+
 ## 0.12.2 — 2026-12-03
 
 - `/mcp auth <server>` gives an MCP server a fresh start so it can re-authenticate: a stdio server behind the shared broker is stopped whole and started anew, so its own login runs on a new process, and an HTTP one is simply reached again; the tools it lists are reported.
