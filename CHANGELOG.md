@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.12.4 — 2026-12-03
+
+- The stricter resend after a provider rejects a request's shape also leaves out a tool call no result answers, so Anthropic's “`tool_use` ids were found without `tool_result` blocks” is cured by the resend instead of ending the turn.
+
 ## 0.12.3 — 2026-12-03
 
 Fixes from a bug hunt across the whole crate.
