@@ -1,4 +1,5 @@
-//! A subagent of its own: the same model, prompt and tools as its parent, one level down.
+//! A subagent of its own: the same model and prompt as its parent, its tools without the two
+//! only the main session can use, one level down.
 
 use super::*;
 
@@ -29,9 +30,33 @@ impl Agent {
             .map_err(|e| tools::Output::error(format!("Could not start the subagent: {e:#}")))
     }
 
-    /// A subagent with the same model, system prompt and tools, so its requests hit the same
-    /// cached prefix. A fork also starts with this conversation so far, already accounted as
-    /// billed, so its size isn't estimated a second time on top of the parent's billing.
+    /// The tools a child of this agent runs with: the session's list without `advisor` and
+    /// `exit_plan_mode`. Both refuse every call below the main session (only it consults the
+    /// advisor and leaves plan mode), so offering them only drew refused calls: 3 of the last
+    /// 50 sessions' 7 `advisor` calls. The parent's own list stays as it started, so its
+    /// cached prefix doesn't change. A fork still inherits the parent's history, where a reply
+    /// may have called `advisor`: a call to a tool the list no longer offers, as a session
+    /// resumed without the advisor it once had already sends.
+    pub(in crate::agent) fn child_tools(&self) -> Rc<Vec<Value>> {
+        Rc::new(
+            self.tools
+                .iter()
+                .filter(|tool| {
+                    !matches!(
+                        tool["function"]["name"].as_str(),
+                        Some(tools::route::ADVISOR | tools::route::EXIT_PLAN_MODE)
+                    )
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// A subagent with the same model and system prompt, and `child_tools`. The tools are part
+    /// of a cached prefix, so its first request doesn't reuse the parent's; the children of one
+    /// session share a prefix from there on. A fork also starts with this conversation so far,
+    /// already accounted as billed, so its size isn't estimated a second time on top of the
+    /// parent's billing.
     pub(in crate::agent) fn subagent(
         &mut self,
         label: &str,
@@ -42,6 +67,7 @@ impl Agent {
         self.children += 1;
         let (mut session, used) = self.session.child(self.children)?;
         self.children = used;
+        let tools = self.child_tools();
         let history: Vec<Value> = if fork {
             self.messages[..self.current_reply].to_vec()
         } else {
@@ -53,20 +79,22 @@ impl Agent {
         } else {
             (0, 0)
         };
-        session.record(&json!({"type": "session", "id": session.id, "version": env!("CARGO_PKG_VERSION"), "model": self.client.model.alias, "context_window": self.client.model.context_window, "effort": self.client.model.thinking.label(), "tools": *self.tools}))?;
+        session.record(&json!({"type": "session", "id": session.id, "version": env!("CARGO_PKG_VERSION"), "model": self.client.model.alias, "context_window": self.client.model.context_window, "effort": self.client.model.thinking.label(), "tools": *tools}))?;
         session.record(&json!({"type": "compaction", "messages": *messages}))?;
-        let announce_plan = !fork && self.controls.plan.get();
         let mut agent = self.child_agent(
             session,
             messages,
+            tools,
             label,
             slot,
             route,
             inherited_context,
             inherited_len,
         );
-        if announce_plan {
-            agent.push(json!({"role": "user", "content": plan::ON}))?;
+        // A child reports its plan: it has no `exit_plan_mode` to call, whatever the history
+        // it inherited says.
+        if self.controls.plan.get() {
+            agent.push(json!({"role": "user", "content": CHILD_PLAN_ON}))?;
             agent.plan_announced = true;
         }
         if !fork {
@@ -82,13 +110,15 @@ impl Agent {
         Ok(agent)
     }
 
-    /// A subagent on `messages`, logging to `session`: this agent's model, tools and settings,
-    /// one level down. `context` and `accounted` say how much of the history is already billed.
+    /// A subagent on `messages`, logging to `session`: this agent's model, `tools` and
+    /// settings, one level down. `context` and `accounted` say how much of the history is
+    /// already billed.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::agent) fn child_agent(
         &self,
         session: Session,
         messages: Rc<Vec<Value>>,
+        tools: Rc<Vec<Value>>,
         label: &str,
         slot: Option<Slot>,
         route: &Route,
@@ -103,7 +133,7 @@ impl Agent {
             // still holds every item, and the model that takes over doesn't run it again.
             backup: self.backup.clone(),
             advisor: None,
-            tools: self.tools.clone(),
+            tools,
             messages,
             // Its background tasks are its own while it runs; what it leaves running moves to
             // this agent when it ends.

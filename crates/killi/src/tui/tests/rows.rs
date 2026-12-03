@@ -55,6 +55,7 @@ fn the_handoff_names_the_log_and_sums_the_session_up() {
         usage: Usage {
             prompt: 22_400,
             cached: 18_600,
+            cache_reported: true,
             completion: 1_200,
             reasoning: 0,
         },

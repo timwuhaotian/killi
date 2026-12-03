@@ -13,13 +13,15 @@ speaks their cache protocol. Providers of type `commandcode` are probed on the C
 NDJSON API (the wire format of `llm/commandcode.rs`); `responses` doesn't apply to them. `cache` on an
 `openai_responses` model sends Responses requests shaped as `llm/responses.rs` sends them
 (`instructions`, `prompt_cache_key`). `--other-key` sends the second request under another
-`prompt_cache_key`: a read then means the provider's cache isn't keyed by it.
+`prompt_cache_key`: a read then means the provider's cache isn't keyed by it. A provider's `ca_file` is trusted
+as killi trusts it: a root certificate beside the system's.
 """
 
 import argparse
 import hashlib
 import json
 import os
+import ssl
 import time
 import tomllib
 import urllib.error
@@ -30,6 +32,7 @@ REASONING_KEYS = ("reasoning_content", "reasoning_details", "reasoning")  # the 
 BASH = {"name": "bash", "description": "Run a shell command.",
         "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}
 ASK = "Think carefully, then use the bash tool to print the current date."
+CA_FILE = None  # the probed provider's `ca_file` (main sets it), as killi adds it: a root beside the system's
 
 
 def provider_of(config, alias):
@@ -51,7 +54,8 @@ def provider_of(config, alias):
                          " e.g. a subscription); the probe needs a key-bearing provider")
     base = provider.get("base_url", "https://api.openai.com/v1").rstrip("/")
     headers = {"authorization": "Bearer " + key, "content-type": "application/json", **provider.get("custom_headers", {})}
-    return model["model"], kind, base, headers
+    ca_file = os.path.expanduser(provider["ca_file"]) if provider.get("ca_file") else None
+    return model["model"], kind, base, headers, ca_file
 
 
 class RateLimited(Exception):
@@ -62,10 +66,13 @@ def post(url, headers, body, rate_limit_retries=0, ndjson=False):
     """Yields each streamed event's JSON: server-sent events, or one JSON object per
     line when `ndjson`. A 429 is retried up to `rate_limit_retries` times, waiting
     20/40/60 s between tries."""
+    context = ssl.create_default_context() if CA_FILE else None  # the public roots, plus `ca_file` as killi adds it
+    if context is not None:
+        context.load_verify_locations(cafile=CA_FILE)
     request = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
     for try_n in range(rate_limit_retries + 1):
         try:
-            with urllib.request.urlopen(request, timeout=180) as reply:
+            with urllib.request.urlopen(request, timeout=180, context=context) as reply:
                 for raw in reply:
                     line = raw.decode("utf-8", "replace").strip()
                     if ndjson:
@@ -306,7 +313,8 @@ def main():
     parser.add_argument("--other-key", action="store_true", help="cache: send the second request under another prompt_cache_key")
     args = parser.parse_args()
     config = tomllib.loads(Path(args.config).read_text())
-    model, kind, base, headers = provider_of(config, args.model)
+    global CA_FILE
+    model, kind, base, headers, CA_FILE = provider_of(config, args.model)
     print(f"{args.probe} probe of {args.model} ({kind}, {base})")
     if args.probe == "stream":
         stream(model, kind, base, headers, args.effort)

@@ -578,6 +578,9 @@ struct InputUsage {
     fresh: u64,
     written: u64,
     read: u64,
+    /// Whether any usage block named `cache_read_input_tokens`: a server that leaves it out
+    /// reports no cache count at all.
+    read_reported: bool,
 }
 
 impl InputUsage {
@@ -593,9 +596,11 @@ impl InputUsage {
         }
         if let Some(n) = usage["cache_read_input_tokens"].as_u64() {
             self.read = n;
+            self.read_reported = true;
         }
         reply.usage.prompt = self.fresh + self.written + self.read;
         reply.usage.cached = self.read;
+        reply.usage.cache_reported = self.read_reported;
     }
 }
 

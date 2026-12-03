@@ -7,6 +7,7 @@ mod commandcode;
 mod error;
 mod history;
 mod openai;
+mod pacer;
 mod responses;
 mod tokens;
 
@@ -30,6 +31,7 @@ use history::{
     MAX_STREAMED_CALLS, arguments_object, arguments_valid, content_text, image_url, inverted_names,
     json_arguments, omitted_image, session_name, system_text, wire_id, wire_id_value, wire_name,
 };
+use pacer::Pacer;
 use tokens::cap_output;
 
 pub(crate) use anthropic::drops_signed_thinking;
@@ -74,6 +76,10 @@ pub struct Client {
     /// Set by a 429 any clone of this client hit: subagents share one client, so a rate
     /// limit paces them together instead of each burning its own retries on the same cap.
     cooldown: Rc<Cell<Option<Instant>>>,
+    /// Spaces the starts of every clone's requests out once a rate limit has been seen, so a
+    /// swarm whose members slept to the same cooldown doesn't fire together again. Shared
+    /// with the client's clones.
+    pace: Rc<Pacer>,
     /// Whether the endpoint has sent a response head to any clone of this client; from then
     /// on a connection failure is retried like any transient one, not cut at `TRANSPORT_ATTEMPTS`.
     answered: Rc<Cell<bool>>,
@@ -88,6 +94,10 @@ pub struct Client {
 pub struct Usage {
     pub prompt: u64,
     pub cached: u64,
+    /// Whether the provider's usage carried a cache count at all. False means `cached` is
+    /// unknown, not zero: some servers send no cache field, so the log writes `cached: null`
+    /// and a reader counts no miss.
+    pub cache_reported: bool,
     pub completion: u64,
     pub reasoning: u64,
 }
@@ -286,6 +296,7 @@ impl Client {
             http,
             model,
             cooldown: Rc::new(Cell::new(None)),
+            pace: Rc::new(Pacer::new()),
             answered: Rc::new(Cell::new(false)),
             dropped: Rc::new(RefCell::new(HashSet::new())),
             wait_budget: MAX_WAIT,
@@ -311,9 +322,10 @@ impl Client {
 
     /// Sends one request, retrying transient failures. A failed attempt's partial output is
     /// discarded, so history only ever holds complete replies. Every attempt first waits out
-    /// a rate-limit cooldown shared with the other members of a swarm, and the retries stop
-    /// once the request has waited out its budget in all, however many of those waits were
-    /// shared.
+    /// a rate-limit cooldown shared with the other members of a swarm, then takes its turn
+    /// in the pacer the swarm shares; that wait is on top of the request's own retries, which
+    /// stop once the request has waited out its budget in all, however many of those waits
+    /// were shared.
     pub async fn complete(
         &self,
         messages: &[Value],
@@ -348,8 +360,22 @@ impl Client {
                 )
                 .await;
             waited += slept;
+            // The pacer's wait is the swarm's turn-taking, not a rate limit this request
+            // hit: it spends none of the budget and burns no attempt.
+            let pace = self.pace.turn();
+            if !pace.is_zero() {
+                on_delta(Delta::Retry {
+                    attempt,
+                    wait: pace,
+                    reason: "pacing the provider's rate limit",
+                });
+                tokio::time::sleep(pace).await;
+            }
             let mut failure = match self.attempt(&prepared, &mut renewed, on_delta).await {
-                Ok(reply) => return Ok(reply),
+                Ok(reply) => {
+                    self.pace.relax();
+                    return Ok(reply);
+                }
                 Err(failure) => failure,
             };
             if !retried_signature
@@ -424,6 +450,7 @@ impl Client {
                     let wait = failure.retry_after.unwrap_or_else(|| backoff(attempt));
                     self.cooldown
                         .set(Some(Instant::now() + wait.min(LONGEST_WAIT)));
+                    self.pace.bump();
                 }
                 let advice = if self.model.plan == Some(Plan::ChatGpt) {
                     crate::login::chatgpt::advice(&failure.message)
@@ -454,6 +481,7 @@ impl Client {
                 let deadline = Instant::now() + wait;
                 self.cooldown.set(Some(deadline));
                 mine = Some(deadline);
+                self.pace.bump();
             } else {
                 tokio::time::sleep(wait).await;
             }
@@ -772,7 +800,13 @@ fn validate_reply(mut reply: Reply) -> Result<Reply, Failure> {
             Some(reason) => format!(" with finish reason `{reason}`"),
             None => " without a termination reason".into(),
         };
-        return Err(Failure::transient(format!("{what}{ended}")));
+        // What the discarded reply cost, so a session log shows a reasoning-only stop that
+        // quietly billed tokens.
+        let cost = format!(
+            " ({} output tokens, {} reasoning)",
+            reply.usage.completion, reply.usage.reasoning
+        );
+        return Err(Failure::transient(format!("{what}{ended}{cost}")));
     }
     Ok(reply)
 }

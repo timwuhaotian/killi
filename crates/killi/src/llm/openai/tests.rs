@@ -26,7 +26,43 @@ fn stream_events_assemble_a_reply() {
     assert_eq!(reply.tool_calls[0].arguments, r#"{"path":"a"}"#);
     assert_eq!(reply.finish_reason.as_deref(), Some("tool_calls"));
     assert_eq!((reply.usage.prompt, reply.usage.cached), (10, 8));
+    assert!(reply.usage.cache_reported);
     parser.finish(&mut reply).unwrap();
+}
+
+#[test]
+fn a_cache_count_is_unreported_unless_the_usage_names_one() {
+    let usage_of = |usage: Value| {
+        let mut reply = Reply::default();
+        Parser::default()
+            .event(
+                &json!({"choices": [], "usage": usage}),
+                &mut reply,
+                &mut |_: Delta| {},
+            )
+            .unwrap();
+        (reply.usage.cache_reported, reply.usage.cached)
+    };
+    assert_eq!(
+        usage_of(json!({"prompt_tokens": 10, "completion_tokens": 5})),
+        (false, 0)
+    );
+    assert_eq!(
+        usage_of(json!({"prompt_tokens_details": {"cached_tokens": null}})),
+        (false, 0),
+        "a null count is no count"
+    );
+    assert_eq!(
+        usage_of(json!({"prompt_tokens_details": {"cached_tokens": 0}})),
+        (true, 0),
+        "a zero the provider sent is a count"
+    );
+    assert_eq!(
+        usage_of(json!({"prompt_tokens_details": {"cached_tokens": 8}})),
+        (true, 8)
+    );
+    assert_eq!(usage_of(json!({"prompt_cache_hit_tokens": 6})), (true, 6));
+    assert_eq!(usage_of(json!({"cached_tokens": 4})), (true, 4));
 }
 
 #[test]

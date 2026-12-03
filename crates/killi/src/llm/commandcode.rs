@@ -441,10 +441,19 @@ fn map_finish(reason: &str) -> &str {
 
 fn parse_usage(usage: &Value) -> super::Usage {
     let num = |value: Option<&Value>| value.and_then(Value::as_u64).unwrap_or(0);
+    // The cache count under either name the event gives it; one that carries neither reports
+    // no count at all.
+    let cached = [
+        usage.pointer("/inputTokenDetails/cacheReadTokens"),
+        usage.get("cachedInputTokens"),
+    ]
+    .into_iter()
+    .filter_map(|field| field.and_then(Value::as_u64))
+    .max();
     super::Usage {
         prompt: num(usage.get("inputTokens")),
-        cached: num(usage.pointer("/inputTokenDetails/cacheReadTokens"))
-            .max(num(usage.get("cachedInputTokens"))),
+        cached: cached.unwrap_or(0),
+        cache_reported: cached.is_some(),
         completion: num(usage.get("outputTokens")),
         reasoning: num(usage.pointer("/outputTokenDetails/reasoningTokens"))
             .max(num(usage.get("reasoningTokens"))),

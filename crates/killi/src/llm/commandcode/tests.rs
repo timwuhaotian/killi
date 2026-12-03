@@ -165,7 +165,41 @@ fn the_stream_assembles_text_reasoning_calls_and_usage() {
         ),
         (50, 5, 7, 2)
     );
+    assert!(reply.usage.cache_reported);
     parser.finish(&mut reply).unwrap();
+}
+
+#[test]
+fn a_cache_count_is_unreported_unless_the_usage_names_one() {
+    let usage_of = |total: Value| {
+        let mut parser = Parser::default();
+        let mut reply = Reply::default();
+        parser
+            .event(
+                &json!({"type": "finish", "finishReason": "stop", "totalUsage": total}),
+                &mut reply,
+                &mut |_: Delta| {},
+            )
+            .unwrap();
+        (reply.usage.cache_reported, reply.usage.cached)
+    };
+    assert_eq!(
+        usage_of(json!({"inputTokens": 50, "outputTokens": 7})),
+        (false, 0)
+    );
+    assert_eq!(
+        usage_of(json!({"inputTokens": 50, "inputTokenDetails": {"cacheReadTokens": 5}})),
+        (true, 5)
+    );
+    assert_eq!(
+        usage_of(json!({"inputTokens": 50, "cachedInputTokens": 5})),
+        (true, 5)
+    );
+    assert_eq!(
+        usage_of(json!({"inputTokens": 50, "inputTokenDetails": {"cacheReadTokens": 0}})),
+        (true, 0),
+        "a zero the provider sent is a count"
+    );
 }
 
 #[test]

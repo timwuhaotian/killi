@@ -493,12 +493,20 @@ fn merge_reasoning_detail(reply: &mut Reply, detail: &Value) {
 
 fn parse_usage(usage: &Value) -> Usage {
     let num = |v: Option<&Value>| v.and_then(Value::as_u64).unwrap_or(0);
-    let cached = num(usage.pointer("/prompt_tokens_details/cached_tokens"))
-        .max(num(usage.get("prompt_cache_hit_tokens")))
-        .max(num(usage.get("cached_tokens")));
+    // The cache count under whichever of these names the server gives it; one that sends
+    // none reports no count at all.
+    let cached = [
+        usage.pointer("/prompt_tokens_details/cached_tokens"),
+        usage.get("prompt_cache_hit_tokens"),
+        usage.get("cached_tokens"),
+    ]
+    .into_iter()
+    .filter_map(|field| field.and_then(Value::as_u64))
+    .max();
     Usage {
         prompt: num(usage.get("prompt_tokens")),
-        cached,
+        cached: cached.unwrap_or(0),
+        cache_reported: cached.is_some(),
         completion: num(usage.get("completion_tokens")),
         reasoning: num(usage.pointer("/completion_tokens_details/reasoning_tokens")),
     }

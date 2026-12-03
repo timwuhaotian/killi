@@ -269,7 +269,7 @@ impl Agent {
             "type": "usage",
             "model": self.client.model.alias,
             "prompt": usage.prompt,
-            "cached": usage.cached,
+            "cached": usage.cache_reported.then_some(usage.cached),
             "completion": usage.completion,
             "reasoning": usage.reasoning,
             "reasoning_kept": reasoning_kept,
@@ -292,33 +292,41 @@ impl Agent {
             .iter()
             .map(|call| (self.unique_id(&call.id), call.clone()))
             .collect();
-        let mut message = json!({"role": "assistant"});
-        if !reply.text.is_empty() || calls.is_empty() {
-            message["content"] = reply.text.clone().into();
-        }
-        if let Some(key) = reply.reasoning_key.filter(|_| !reply.reasoning.is_empty()) {
-            message[key] = reply.reasoning.clone().into();
-        }
-        if !reply.reasoning_items.is_empty() {
-            message["reasoning_items"] = reply.reasoning_items.clone().into();
-        }
-        if !calls.is_empty() {
-            message["tool_calls"] = calls
-                .iter()
-                .map(|(id, call)| {
-                    let mut stored = json!({"id": id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}});
-                    if let Some(extra) = &call.extra_content {
-                        stored["extra_content"] = extra.clone();
-                    }
-                    stored
-                })
-                .collect();
-        }
+        let message = assistant_message(reply, &calls);
         self.current_reply = self.messages.len();
         self.push(message)?;
         (self.sink)(Event::Settled);
         Ok(calls)
     }
+}
+
+/// The assistant message the history keeps for `reply`, its calls under the IDs in `calls`:
+/// reasoning, its items and each call's `extra_content` exactly as the provider sent them,
+/// never re-sequenced.
+pub(super) fn assistant_message(reply: &Reply, calls: &[(String, ToolCall)]) -> Value {
+    let mut message = json!({"role": "assistant"});
+    if !reply.text.is_empty() || calls.is_empty() {
+        message["content"] = reply.text.clone().into();
+    }
+    if let Some(key) = reply.reasoning_key.filter(|_| !reply.reasoning.is_empty()) {
+        message[key] = reply.reasoning.clone().into();
+    }
+    if !reply.reasoning_items.is_empty() {
+        message["reasoning_items"] = reply.reasoning_items.clone().into();
+    }
+    if !calls.is_empty() {
+        message["tool_calls"] = calls
+            .iter()
+            .map(|(id, call)| {
+                let mut stored = json!({"id": id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}});
+                if let Some(extra) = &call.extra_content {
+                    stored["extra_content"] = extra.clone();
+                }
+                stored
+            })
+            .collect();
+    }
+    message
 }
 
 /// Whether a reply was billed for reasoning that never came back, on either channel. A count

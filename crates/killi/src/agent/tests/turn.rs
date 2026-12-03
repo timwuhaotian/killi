@@ -1065,12 +1065,76 @@ fn a_subagent_in_plan_mode_hears_it_first() {
         .unwrap();
     assert_eq!(calm.messages.len(), 1);
     agent.controls.plan.set(true);
+    let child_plan = super::super::subagent::CHILD_PLAN_ON;
     let child = agent
         .subagent("kid", None, false, &Default::default())
         .unwrap();
     assert_eq!(child.messages.len(), 2);
-    assert_eq!(child.messages[1]["content"].as_str(), Some(plan::ON));
+    assert_eq!(child.messages[1]["content"].as_str(), Some(child_plan));
     assert!(child.plan_announced);
+    assert!(
+        child_plan.contains("instead of calling exit_plan_mode"),
+        "a child reports its plan: it has no exit_plan_mode to call"
+    );
+    // A fork hears it after what it inherited, which may say to call the tool.
+    agent.current_reply = agent.messages.len();
+    let fork = agent
+        .subagent("kid", None, true, &Default::default())
+        .unwrap();
+    assert_eq!(fork.messages.len(), 2);
+    assert_eq!(fork.messages[1]["content"].as_str(), Some(child_plan));
+    assert!(fork.plan_announced);
+}
+
+/// The names of the tools in `tools`.
+fn tool_names(tools: &[Value]) -> Vec<String> {
+    tools
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn a_child_is_offered_neither_advisor_nor_exit_plan_mode_and_the_parent_keeps_both() {
+    let mut agent = idle_agent("child-tools", Controls::default(), Rc::new(|_| {}));
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    agent.tools = Rc::new(tools::definitions());
+    Rc::make_mut(&mut agent.tools).push(tools::advisor_definition());
+    let parent = tool_names(&agent.tools);
+    assert!(
+        parent.iter().any(|n| n == "advisor") && parent.iter().any(|n| n == "exit_plan_mode"),
+        "{parent:?}"
+    );
+    for fork in [false, true] {
+        let child = agent
+            .subagent("kid", None, fork, &Default::default())
+            .unwrap();
+        let offered = tool_names(&child.tools);
+        assert!(!offered.iter().any(|n| n == "advisor"), "{offered:?}");
+        assert!(
+            !offered.iter().any(|n| n == "exit_plan_mode"),
+            "{offered:?}"
+        );
+        assert_eq!(offered.len(), parent.len() - 2, "the rest as it was");
+        // The child's log says what it was given.
+        let first = std::fs::read_to_string(&child.session.log_path)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        let logged: Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(tool_names(logged["tools"].as_array().unwrap()), offered);
+    }
+    assert_eq!(
+        tool_names(&agent.tools),
+        parent,
+        "the parent's list is as it was"
+    );
+    assert!(agent.has_advisor_tool());
 }
 
 #[tokio::test(flavor = "current_thread")]

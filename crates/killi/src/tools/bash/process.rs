@@ -61,11 +61,11 @@ pub(super) enum Exit {
     /// with this code, so what the command was after failed. Only the last pipeline is seen:
     /// one that ran before a closing `echo` or `&&` is gone by the time the shell exits.
     Pipeline(i32),
+    /// The shell exited 1 because the program it ended with only reported what it found, as
+    /// `grep` does when no line matches; the program is named.
+    Answer(&'static str),
     Signal,
 }
-
-/// How a stage killed by SIGPIPE shows in `PIPESTATUS`; `yes | head` always ends that way.
-const SIGPIPE: i32 = 128 + libc::SIGPIPE;
 
 /// The process group of every live `Process`, with its leader's exit, so `kill_all` can end
 /// them when killi is told to quit and nothing gets dropped.
@@ -123,8 +123,16 @@ impl Exit {
             Exit::Pipeline(code) => format!(
                 "exited with code 0 but an earlier stage of its pipeline exited with {code}"
             ),
+            Exit::Answer(program) => {
+                format!("exited with code 1 ({})", super::pipeline::answer(program))
+            }
             Exit::Signal => "was killed by a signal".into(),
         }
+    }
+
+    /// Whether the command failed. A stage's answer (`grep` matching nothing) is a result.
+    pub(super) fn failed(self) -> bool {
+        !matches!(self, Exit::Code(0) | Exit::Answer(_))
     }
 }
 
@@ -162,38 +170,44 @@ fn quoted(path: &Path) -> String {
 /// How a shell that ended with `code` exited, given the `PIPESTATUS` its EXIT trap wrote to
 /// `path`, which is removed. `pipefail` would do this job, but it also fails `| head` on the
 /// SIGPIPE its first stage dies of, so a stage killed that way doesn't count here. Nor does
-/// a `grep` that matched nothing or a `diff` that found a difference (exit 1), when `command`'s
-/// last pipeline has as many stages as `PIPESTATUS` and so says which program each one ran.
+/// a stage whose exit 1 only reported a result, when `command`'s last pipeline has as many
+/// stages as `PIPESTATUS` and so says which program each one ran: not one before the last
+/// (`grep x f | head`), and not the last one either, whose answer then is the shell's exit 1
+/// (`cargo test | grep panicked` on a green run). A command without a pipe writes no
+/// `PIPESTATUS`; when it is one pipeline and nothing else, the shell's code is its stage's.
 fn shell_exit(code: Option<i32>, path: Option<&Path>, command: &str) -> Exit {
-    let failed_stage = path.and_then(|path| {
-        let statuses = std::fs::read_to_string(path).ok();
-        let _ = std::fs::remove_file(path);
-        statuses.and_then(|statuses| {
-            let codes = statuses
+    let stages = super::pipeline::last_stages(command);
+    let statuses = path
+        .and_then(|path| {
+            let statuses = std::fs::read_to_string(path).ok();
+            let _ = std::fs::remove_file(path);
+            statuses
+        })
+        .and_then(|statuses| {
+            statuses
                 .split_whitespace()
                 .map(|code| code.parse::<i32>().ok())
-                .collect::<Option<Vec<_>>>()?;
-            let (last, earlier) = codes.split_last()?;
-            if *last != 0 {
-                return None;
-            }
-            let programs = super::pipeline::last_pipeline(command);
-            let programs = (programs.len() == codes.len()).then_some(programs);
-            earlier
-                .iter()
-                .enumerate()
-                .find(|&(stage, &code)| {
-                    code != 0
-                        && code != SIGPIPE
-                        && !programs
-                            .as_ref()
-                            .is_some_and(|p| super::pipeline::answered(&p[stage], code))
-                })
-                .map(|(_, &code)| code)
-        })
+                .collect::<Option<Vec<_>>>()
+        });
+    // Only a pipeline with as many stages as `PIPESTATUS` says which program each one ran.
+    let named = statuses
+        .as_deref()
+        .filter(|codes| codes.len() == stages.len())
+        .map(|_| stages.as_slice());
+    let codes = statuses.or_else(|| {
+        (stages.len() == 1 && super::pipeline::one_pipeline(command))
+            .then(|| code.map(|code| vec![code]))
+            .flatten()
     });
-    match (code, failed_stage) {
+    let hidden = codes
+        .as_deref()
+        .and_then(|codes| super::pipeline::hidden_failure(named, codes));
+    match (code, hidden) {
         (Some(0), Some(code)) => Exit::Pipeline(code),
+        (Some(1), None) => codes
+            .as_deref()
+            .and_then(|codes| super::pipeline::last_answer(&stages, codes))
+            .map_or(Exit::Code(1), Exit::Answer),
         (Some(code), _) => Exit::Code(code),
         (None, _) => Exit::Signal,
     }

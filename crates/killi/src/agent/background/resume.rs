@@ -135,6 +135,7 @@ impl Agent {
         let mut agent = self.child_agent(
             session,
             Rc::new(messages),
+            self.child_tools(),
             label,
             None,
             &route,

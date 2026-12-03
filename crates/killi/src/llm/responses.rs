@@ -272,12 +272,14 @@ impl StreamParser for Parser {
                 self.terminal = true;
                 let response = &event["response"];
                 let usage = &response["usage"];
-                let num =
-                    |pointer: &str| usage.pointer(pointer).and_then(Value::as_u64).unwrap_or(0);
-                reply.usage.prompt = num("/input_tokens");
-                reply.usage.cached = num("/input_tokens_details/cached_tokens");
-                reply.usage.completion = num("/output_tokens");
-                reply.usage.reasoning = num("/output_tokens_details/reasoning_tokens");
+                let count = |pointer: &str| usage.pointer(pointer).and_then(Value::as_u64);
+                reply.usage.prompt = count("/input_tokens").unwrap_or(0);
+                let cached = count("/input_tokens_details/cached_tokens");
+                reply.usage.cached = cached.unwrap_or(0);
+                reply.usage.cache_reported = cached.is_some();
+                reply.usage.completion = count("/output_tokens").unwrap_or(0);
+                reply.usage.reasoning =
+                    count("/output_tokens_details/reasoning_tokens").unwrap_or(0);
                 let incomplete = event["type"] == "response.incomplete";
                 let reason = response["incomplete_details"]["reason"].as_str();
                 if incomplete && reason != Some("max_output_tokens") {

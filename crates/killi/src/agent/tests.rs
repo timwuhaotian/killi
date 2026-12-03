@@ -83,6 +83,55 @@ pub(super) async fn stub_replies(replies: Vec<String>) -> String {
     url
 }
 
+/// Serves `replies` as raw HTTP responses on 127.0.0.1, reading each request whole before
+/// answering, and keeps the request bodies; for a request whose content matters.
+pub(super) async fn recording_stub(
+    replies: Vec<String>,
+) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let bodies = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let seen = bodies.clone();
+    tokio::spawn(async move {
+        for reply in replies {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let body = loop {
+                if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buffer[..end]).to_ascii_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if buffer.len() >= end + 4 + length {
+                        break String::from_utf8_lossy(&buffer[end + 4..]).into_owned();
+                    }
+                }
+                match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break String::new(),
+                    Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                }
+            };
+            seen.lock().unwrap().push(body);
+            let _ = socket.write_all(reply.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+    (url, bodies)
+}
+
+/// A 200 that streams `sse_body` as an event stream.
+pub(super) fn ok(sse_body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{sse_body}"
+    )
+}
+
 /// Serves `replies` as raw HTTP responses on 127.0.0.1 and returns the base URL to point
 /// a test client at. Each reply is written whole and the connection closed, so a client may
 /// send several requests and see them answered in order.

@@ -73,6 +73,15 @@ impl Source {
             Source::Searxng { .. } => "SearXNG",
         }
     }
+
+    /// Whether the config gives this way a key; the public page and an instance need none.
+    fn keyed(&self) -> bool {
+        match self {
+            Source::Tavily(_) | Source::BraveApi(_) => true,
+            Source::Keenable(key) | Source::Searxng { key, .. } => key.is_some(),
+            Source::BravePage => false,
+        }
+    }
 }
 
 /// The sources to try, in order: the configured provider first, then any other source the
@@ -134,7 +143,8 @@ pub(super) async fn search(
 }
 
 /// Tries each source in order, retrying a transient failure once, until one returns
-/// results; when none does, every failure is named so the model can say what it tried.
+/// results; when none does, every failure is named so the model can say what it tried. Only
+/// a search no key backs is told to set one: with a key the failure is the service's.
 pub(super) async fn search_chain(
     chain: &[Source],
     query: &str,
@@ -159,8 +169,13 @@ pub(super) async fn search_chain(
         }
     }
     Err(format!(
-        "Search failed on every source ({}). Set an API key under [search] in the config to search reliably.",
-        failures.join("; ")
+        "Search failed on every source ({}).{}",
+        failures.join("; "),
+        if chain.iter().any(Source::keyed) {
+            ""
+        } else {
+            " Set an API key under [search] in the config to search reliably."
+        }
     ))
 }
 

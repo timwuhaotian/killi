@@ -2,7 +2,7 @@ use super::*;
 
 use std::collections::BTreeMap;
 
-use super::process::{Exit, Process};
+use super::process::Process;
 
 #[derive(Default)]
 pub struct Tasks {
@@ -44,7 +44,7 @@ impl Task {
         let read = self.read_to >= captured.dropped + captured.bytes.len();
         captured.trim(if read { 0 } else { FINISHED_KEEP });
         // A failed task's first read still needs the output's head for its root cause.
-        if read || matches!(exit, Exit::Code(0)) {
+        if read || !exit.failed() {
             captured.head = Vec::new();
         }
     }

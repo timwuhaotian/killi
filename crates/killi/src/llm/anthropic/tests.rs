@@ -301,6 +301,43 @@ fn minimax_usage_in_message_delta_wins() {
 }
 
 #[test]
+fn a_cache_count_is_unreported_unless_a_usage_block_names_one() {
+    let usage_of = |first: Value| {
+        let mut parser = Parser::default();
+        let mut reply = Reply::default();
+        let mut sink = |_: Delta| {};
+        for event in [
+            first,
+            json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}),
+        ] {
+            parser.event(&event, &mut reply, &mut sink).ok().unwrap();
+        }
+        (
+            reply.usage.cache_reported,
+            reply.usage.cached,
+            reply.usage.prompt,
+        )
+    };
+    assert_eq!(
+        usage_of(json!({"type": "message_start", "message": {"usage": {"input_tokens": 30}}})),
+        (false, 0, 30)
+    );
+    assert_eq!(
+        usage_of(json!({"type": "message_start", "message": {"usage": {
+            "input_tokens": 3, "cache_creation_input_tokens": 5, "cache_read_input_tokens": 22,
+        }}})),
+        (true, 22, 30)
+    );
+    assert_eq!(
+        usage_of(json!({"type": "message_start", "message": {"usage": {
+            "input_tokens": 30, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+        }}})),
+        (true, 0, 30),
+        "a zero the provider sent is a count"
+    );
+}
+
+#[test]
 fn mapped_tool_names_go_out_and_come_back() {
     let model = ResolvedModel {
         alias: "m".into(),

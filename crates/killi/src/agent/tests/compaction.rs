@@ -1,6 +1,9 @@
 //! What a compaction must carry or reset beyond the summary: the state killi holds for the
 //! model, and the guards that assumed the old messages were still in view.
 
+use std::sync::Arc;
+
+use super::super::compact::{EMPTY_SUMMARY, SUMMARY_NOT_RUN, summary_follow_up};
 use super::*;
 
 /// An agent with a system prompt and one request, talking to a stub that answers `times`
@@ -693,4 +696,229 @@ async fn a_small_conversation_keeps_at_most_a_quarter_of_itself() {
         "{:?}",
         agent.messages.len()
     );
+}
+
+/// One SSE reply whose single delta is `delta`, ending with `finish`, that bills `prompt`
+/// input tokens.
+fn reply_with(delta: Value, finish: &str, prompt: u64) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({"choices": [{"delta": delta, "finish_reason": finish}]}),
+        json!({"choices": [], "usage": {"prompt_tokens": prompt, "completion_tokens": 5}}),
+    )
+}
+
+/// A reply that calls `bash` as `id`, after reasoning, with the provider's data on the call.
+fn bash_reply(id: &str, prompt: u64) -> String {
+    reply_with(
+        json!({"reasoning_content": "look first", "tool_calls": [{
+            "index": 0, "id": id, "function": {"name": "bash", "arguments": "{}"},
+            "extra_content": {"google": {"thought_signature": format!("sig-{id}")}},
+        }]}),
+        "tool_calls",
+        prompt,
+    )
+}
+
+fn text_reply(text: &str, prompt: u64) -> String {
+    reply_with(json!({"content": text}), "stop", prompt)
+}
+
+/// The agent's log entries of `kind`.
+fn logged(agent: &Agent, kind: &str) -> Vec<Value> {
+    std::fs::read_to_string(&agent.session.log_path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == kind)
+        .collect()
+}
+
+/// An agent with a system prompt and one request, on a stub that answers its requests with
+/// `replies` in turn and keeps their bodies.
+async fn agent_on(name: &str, replies: Vec<String>) -> (Agent, Arc<Mutex<Vec<String>>>) {
+    let (url, bodies) = recording_stub(replies).await;
+    let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    agent.client = Rc::new(test_client_at("primary", &url));
+    agent
+        .push(json!({"role": "user", "content": "build it"}))
+        .unwrap();
+    (agent, bodies)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_summary_answered_with_a_tool_call_is_asked_again_after_the_calls_result() {
+    let (mut agent, bodies) = agent_on(
+        "compact-reask-call",
+        vec![ok(&bash_reply("s1", 100)), ok(&text_reply("Goal: ship it", 108))],
+    )
+    .await;
+    agent.compact(None).await.unwrap();
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 2, "two summary requests");
+    let first: Value = serde_json::from_str(&bodies[0]).unwrap();
+    let again: Value = serde_json::from_str(&bodies[1]).unwrap();
+    let first = first["messages"].as_array().unwrap();
+    let again = again["messages"].as_array().unwrap();
+    assert_eq!(
+        &again[..first.len()],
+        &first[..],
+        "the same request, so its cached prefix still hits"
+    );
+    assert_eq!(again.len(), first.len() + 2, "{again:?}");
+    let reply = &again[first.len()];
+    assert_eq!(reply["role"], "assistant");
+    assert_eq!(reply["reasoning_content"], "look first", "reasoning as it came");
+    assert_eq!(reply["tool_calls"][0]["id"], "s1");
+    assert_eq!(
+        again[first.len() + 1],
+        json!({"role": "tool", "tool_call_id": "s1", "content": SUMMARY_NOT_RUN}),
+        "the call is answered, not run"
+    );
+    assert_eq!(agent.stats.requests, 2);
+    assert_eq!(agent.stats.usage.prompt, 208, "both replies are accounted");
+    assert!(logged(&agent, "warn").is_empty(), "{:?}", logged(&agent, "warn"));
+    assert_eq!(logged(&agent, "usage").len(), 2, "2 summary requests logged");
+    let summary = agent.messages[1]["content"].as_str().unwrap();
+    assert!(summary.contains("Goal: ship it"), "{summary}");
+    assert!(
+        agent
+            .messages
+            .iter()
+            .all(|m| m["tool_calls"].as_array().is_none_or(Vec::is_empty)),
+        "the call never reached the history: {:?}",
+        agent.messages
+    );
+}
+
+#[test]
+fn the_follow_up_carries_the_reply_as_the_history_would_store_it() {
+    let request = vec![
+        json!({"role": "system", "content": "sys"}),
+        json!({"role": "user", "content": COMPACT_INSTRUCTION}),
+    ];
+    let reply = Reply {
+        reasoning_items: vec![
+            json!({"type": "thinking", "thinking": "hm", "signature": "sig"}),
+            json!({"type": "reasoning", "encrypted_content": "blob"}),
+        ],
+        tool_calls: vec![
+            ToolCall {
+                id: String::new(),
+                name: "bash".into(),
+                arguments: "{\"command\":\"ls\"}".into(),
+                extra_content: Some(json!({"google": {"thought_signature": "s"}})),
+            },
+            ToolCall {
+                id: "c2".into(),
+                name: "read".into(),
+                arguments: "{}".into(),
+                extra_content: None,
+            },
+        ],
+        ..Default::default()
+    };
+    let again = summary_follow_up(&request, &reply);
+    assert_eq!(&again[..request.len()], &request[..], "the same request first");
+    assert_eq!(again.len(), request.len() + 3);
+    let stored = &again[request.len()];
+    assert_eq!(stored["role"], "assistant");
+    assert_eq!(
+        stored["reasoning_items"],
+        json!([
+            {"type": "thinking", "thinking": "hm", "signature": "sig"},
+            {"type": "reasoning", "encrypted_content": "blob"},
+        ]),
+        "items verbatim, in order"
+    );
+    assert!(stored.get("content").is_none(), "no text came, so none is stored");
+    let calls = stored["tool_calls"].as_array().unwrap();
+    assert_eq!(calls[0]["id"], "call_1", "an ID the provider left empty is filled in");
+    assert_eq!(calls[0]["extra_content"], json!({"google": {"thought_signature": "s"}}));
+    assert_eq!(calls[0]["function"]["arguments"], "{\"command\":\"ls\"}");
+    assert!(calls[1].get("extra_content").is_none());
+    assert_eq!(
+        &again[request.len() + 1..],
+        &[
+            json!({"role": "tool", "tool_call_id": "call_1", "content": SUMMARY_NOT_RUN}),
+            json!({"role": "tool", "tool_call_id": "c2", "content": SUMMARY_NOT_RUN}),
+        ],
+        "every call is answered, in order"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_summary_answered_with_tool_calls_twice_is_dropped_and_says_it_was_asked_twice() {
+    let (mut agent, bodies) = agent_on(
+        "compact-reask-twice",
+        vec![ok(&bash_reply("s1", 100)), ok(&bash_reply("s2", 111))],
+    )
+    .await;
+    let before = agent.messages.to_vec();
+    let error = agent.compact(None).await.unwrap_err();
+    assert!(format!("{error:#}").contains("asked twice"), "{error:#}");
+    assert_eq!(bodies.lock().unwrap().len(), 2, "asked once more, no further");
+    let warns = logged(&agent, "warn");
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    let message = warns[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Compaction: the model called bash instead of writing a summary"),
+        "{message}"
+    );
+    assert!(message.contains("asked twice"), "{message}");
+    assert_eq!(
+        agent.messages.to_vec(),
+        before,
+        "the conversation is left as it was"
+    );
+    assert!(logged(&agent, "compaction").is_empty(), "no rewrite was logged");
+    assert_eq!(logged(&agent, "usage").len(), 2);
+    assert_eq!(agent.stats.requests, 2);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_empty_or_reasoning_only_summary_is_asked_again_with_a_reminder() {
+    // An output-limit cut is the empty reply the client keeps; any other is retried there.
+    let empty = reply_with(json!({"content": ""}), "length", 100);
+    let reasoned = reply_with(json!({"reasoning_content": "only thinking"}), "length", 100);
+    for (name, first) in [
+        ("compact-reask-empty", empty),
+        ("compact-reask-reasoned", reasoned),
+    ] {
+        let (mut agent, bodies) = agent_on(
+            name,
+            vec![ok(&first), ok(&text_reply("Goal: ship it", 108))],
+        )
+        .await;
+        agent.compact(None).await.unwrap();
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 2, "{name}");
+        let again: Value = serde_json::from_str(&bodies[1]).unwrap();
+        let again = again["messages"].as_array().unwrap();
+        assert_eq!(again[again.len() - 2]["role"], "assistant", "{name}");
+        assert_eq!(
+            again[again.len() - 2]["reasoning_content"],
+            if name.ends_with("reasoned") {
+                json!("only thinking")
+            } else {
+                Value::Null
+            },
+            "{name}: what reasoning there was replays"
+        );
+        assert_eq!(
+            again.last().unwrap(),
+            &json!({"role": "user", "content": EMPTY_SUMMARY})
+        );
+        assert!(
+            EMPTY_SUMMARY.starts_with("<system-reminder>") && EMPTY_SUMMARY.ends_with("</system-reminder>"),
+            "in killi's reminder form"
+        );
+        assert!(logged(&agent, "warn").is_empty(), "{name}");
+        assert_eq!(agent.stats.requests, 2, "{name}");
+        let summary = agent.messages[1]["content"].as_str().unwrap();
+        assert!(summary.contains("Goal: ship it"), "{name}: {summary}");
+    }
 }

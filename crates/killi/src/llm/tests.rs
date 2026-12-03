@@ -653,6 +653,32 @@ fn an_html_body_becomes_a_one_line_excerpt() {
     assert_eq!(excerpt(&"x".repeat(600)).len(), 500);
 }
 
+/// A gateway's 502 carries its own HTML page, 2,000+ chars of markup per retry: the message
+/// keeps the page's text, not its tags. A JSON body is kept as it was.
+#[test]
+fn an_html_error_body_is_kept_as_its_text() {
+    let links =
+        "<link rel=\"stylesheet\" href=\"https://static.example/assets/style.css\">".repeat(30);
+    let page = format!(
+        "<html>\n  <head><title>Facebook</title>{links}<script src=\"https://static.example/app.js\"></script></head>\n  <body><div class=\"container\"><h1>Sorry, something went wrong.</h1>\n  <p>We're working on it and we'll get it fixed as soon as we can.</p></div></body>\n</html>"
+    );
+    assert!(page.len() > 2_000, "{}", page.len());
+    let failure = classify(StatusCode::BAD_GATEWAY, None, &page);
+    assert!(!failure.message.contains('<'), "{}", failure.message);
+    assert!(failure.message.len() <= 520, "{}", failure.message);
+    assert!(failure.retryable);
+    assert!(
+        failure.message.contains("Sorry, something went wrong."),
+        "{}",
+        failure.message
+    );
+    let json = r#"{"error":{"code":"rate_limit_exceeded","message":"rpm error"}}"#;
+    assert_eq!(
+        classify(StatusCode::TOO_MANY_REQUESTS, None, json).message,
+        format!("HTTP 429 Too Many Requests: {json}")
+    );
+}
+
 #[test]
 fn backoff_doubles_to_a_cap() {
     assert!(backoff(1) >= Duration::from_millis(500) && backoff(1) <= Duration::from_millis(625));
@@ -722,9 +748,24 @@ fn text_less_replies_are_asked_again_unless_truncated_or_refused() {
     let thought_only = Reply {
         reasoning: "plan".into(),
         finish_reason: Some("stop".into()),
+        usage: Usage {
+            completion: 42,
+            reasoning: 25,
+            ..Usage::default()
+        },
         ..Reply::default()
     };
-    assert!(validate_reply(thought_only).unwrap_err().retryable);
+    let failure = validate_reply(thought_only).unwrap_err();
+    assert!(failure.retryable);
+    assert_eq!(
+        failure.message,
+        "reasoning-only response with finish reason `stop` (42 output tokens, 25 reasoning)"
+    );
+    let bare = validate_reply(empty(None)).unwrap_err();
+    assert_eq!(
+        bare.message,
+        "empty response without a termination reason (0 output tokens, 0 reasoning)"
+    );
     // Cut off at the output limit: kept for the agent's CUT_THINKING reminder.
     assert_eq!(
         validate_reply(empty(Some("length")))
@@ -1212,6 +1253,116 @@ async fn a_shared_cooldown_paces_concurrent_completes() {
     assert!(
         arrivals[1].duration_since(arrivals[0]) >= Duration::from_millis(900),
         "the second waits out the cooldown"
+    );
+}
+
+/// A 429 that ends a request still paces what starts next on the same client: the next
+/// clone's request is held for about the base spacing, announced as a retry of its own, and
+/// its reply takes a quarter off the spacing.
+#[tokio::test]
+async fn a_rate_limit_paces_the_next_start_of_every_clone() {
+    let limited = "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"rpm error\"}}".to_string();
+    let (url, arrivals) = serve(vec![limited, sse_ok()]).await;
+    let mut client = Client::new(test_model(&url)).unwrap();
+    let base = Duration::from_millis(200);
+    let pace = Rc::new(Pacer::scaled(base, base * 4));
+    client.pace = pace.clone();
+    client.wait_budget = Duration::ZERO;
+    let message = [serde_json::json!({"role": "user", "content": "hi"})];
+    let error = client
+        .complete(&message, &[], "k", &mut |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<ProviderError>().unwrap().attempts,
+        1,
+        "no budget: the rate limit ends the request at once"
+    );
+    assert_eq!(pace.interval(), base);
+    assert_eq!(arrivals.lock().unwrap().len(), 1);
+    // The cooldown is the other mechanism, with its own tests; the pacer is measured alone.
+    client.cooldown.set(None);
+
+    let clone = client.clone();
+    let mut announced = Vec::new();
+    let started = Instant::now();
+    let reply = clone
+        .complete(&message, &[], "k", &mut |delta| {
+            if let Delta::Retry {
+                attempt,
+                wait,
+                reason,
+            } = delta
+            {
+                announced.push((attempt, wait, reason.to_string()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(reply.text, "ok");
+    assert_eq!(announced.len(), 1, "{announced:?}");
+    assert_eq!(announced[0].0, 1, "the pace wait burns no attempt");
+    assert!(
+        announced[0].1 >= base - Duration::from_millis(50) && announced[0].1 <= base,
+        "the start waits about one base: {:?}",
+        announced[0].1
+    );
+    assert!(announced[0].2.contains("pacing"), "{announced:?}");
+    assert!(started.elapsed() >= base - Duration::from_millis(50));
+    assert_eq!(
+        pace.interval(),
+        base * 3 / 4,
+        "a successful reply takes a quarter off the spacing"
+    );
+    assert_eq!(arrivals.lock().unwrap().len(), 2);
+}
+
+/// The pace wait is the swarm's turn-taking, not a rate limit the request hit: it spends
+/// none of the request's rate-limit budget. With a budget of one second and a 200 ms pace
+/// before its 429, the request still sits out that 429's whole one-second wait; the pace
+/// charged to the budget would have cut it to 800 ms.
+#[tokio::test]
+async fn a_paced_start_spends_none_of_the_rate_limit_budget() {
+    let limited = "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\nretry-after: 1\r\nconnection: close\r\n\r\n{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"rpm error\"}}".to_string();
+    let (url, arrivals) = serve(vec![limited.clone(), limited, sse_ok()]).await;
+    let mut client = Client::new(test_model(&url)).unwrap();
+    let base = Duration::from_millis(200);
+    let pace = Rc::new(Pacer::scaled(base, base * 4));
+    client.pace = pace.clone();
+    client.wait_budget = Duration::ZERO;
+    let message = [serde_json::json!({"role": "user", "content": "hi"})];
+    client
+        .complete(&message, &[], "k", &mut |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(pace.interval(), base);
+    client.cooldown.set(None);
+
+    let mut clone = client.clone();
+    clone.wait_budget = Duration::from_secs(1);
+    let mut waits = Vec::new();
+    let reply = clone
+        .complete(&message, &[], "k", &mut |delta| {
+            if let Delta::Retry { wait, reason, .. } = delta {
+                waits.push((wait, reason.to_string()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(reply.text, "ok");
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    assert!(
+        waits[0].1.contains("pacing") && waits[0].0 >= base - Duration::from_millis(50),
+        "the pace comes first: {waits:?}"
+    );
+    assert_eq!(waits[1].0, Duration::from_secs(1));
+    assert!(waits[1].1.contains("rpm error"), "{waits:?}");
+    let arrivals = arrivals.lock().unwrap().clone();
+    assert_eq!(arrivals.len(), 3);
+    assert!(
+        arrivals[2].duration_since(arrivals[1]) >= Duration::from_millis(900),
+        "the 429's whole wait was had: {:?}",
+        arrivals[2].duration_since(arrivals[1])
     );
 }
 

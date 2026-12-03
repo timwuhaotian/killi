@@ -106,20 +106,21 @@ impl Agent {
         Ok(())
     }
 
-    /// A pair child: its own model and history, the session's system prompt and tools. The
-    /// mentor is plan-locked (and, below the main agent, `exit_plan_mode` can't unlock it);
-    /// the executor keeps the full tools, subagents included.
+    /// A pair child: its own model and history, the session's system prompt and `child_tools`.
+    /// The mentor is plan-locked and reports its plan; the executor keeps the rest, subagents
+    /// included.
     fn pair_child(&mut self, role: Role, client: Client) -> Result<Agent> {
         let (mut session, used) = self.session.child(self.children + 1)?;
         self.children = used;
+        let tools = self.child_tools();
         let messages = Rc::new(vec![self.messages[0].clone()]);
-        session.record(&json!({"type": "session", "id": session.id, "version": env!("CARGO_PKG_VERSION"), "model": client.model.alias, "context_window": client.model.context_window, "tools": *self.tools}))?;
+        session.record(&json!({"type": "session", "id": session.id, "version": env!("CARGO_PKG_VERSION"), "model": client.model.alias, "context_window": client.model.context_window, "tools": *tools}))?;
         session.record(&json!({"type": "compaction", "messages": *messages}))?;
         let mut agent = Agent {
             client: Rc::new(client),
             backup: self.backup.clone(),
             advisor: None,
-            tools: self.tools.clone(),
+            tools,
             messages,
             ctx: self.ctx.clone(),
             cache_key: self.cache_key.clone(),
@@ -182,7 +183,7 @@ impl Agent {
             pair_exec: role == Role::Executor,
         };
         if role == Role::Mentor {
-            agent.push(json!({"role": "user", "content": plan::ON}))?;
+            agent.push(json!({"role": "user", "content": super::super::subagent::CHILD_PLAN_ON}))?;
             agent.plan_announced = true;
         }
         Ok(agent)

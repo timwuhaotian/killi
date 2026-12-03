@@ -284,7 +284,13 @@ pub(super) fn classify(status: StatusCode, retry_after: Option<Duration>, body: 
         // This path is only taken right after a non-success response head, so a structural
         // rejection here can be resent with a projected body before it ends the turn.
         pre_stream: true,
-        message: format!("HTTP {status}: {}", truncate(body, 2000)),
+        // A gateway's error page is HTML: kept raw it would fill the message, and the log
+        // entry per retry, with markup. Stripped to its text instead.
+        message: if body.starts_with('<') {
+            format!("HTTP {status}: {}", excerpt(body))
+        } else {
+            format!("HTTP {status}: {}", truncate(body, 2000))
+        },
     }
 }
 

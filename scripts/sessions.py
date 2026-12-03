@@ -7,11 +7,17 @@ Logs are ~/.killi/sessions/<project>/<time>-<pid>.jsonl (--home changes ~/.killi
 session it counts turns, input tokens and how much came from the cache, tool calls, repeated
 calls, errors and how the session ended. A session's subagents and the tasks other sessions sent
 it log beside it (<time>-<pid>/agent-N.jsonl, task-N.jsonl): their requests and tool calls count
-in the per-model, tool and time totals, the table gives their share, and the findings cover them. Per model it shows the cache hit rate and whether the
-reasoning the provider billed was kept. Logs written since 0.2.16 also carry timestamps and
-durations, which add the slowest requests and tools, and how often sessions ran side by side. Findings
-at the end are the things to look at first; each is a lead to confirm in the log, not a verdict. The sessions that scripts/bench.py
-and scripts/eval.py leave behind are left out unless --all is given.
+in the per-model, tool and time totals, the table gives their share, and the findings cover them. A prompt
+is what the user typed: the reminders killi stored before and after it are left out. Per model it
+shows the cache hit rate and whether the reasoning the provider billed was kept. A usage entry whose
+`cached` is null means the provider sent no cache field: such turns are unreported, never misses,
+and the cache share covers the requests that reported one. Logs written since 0.2.16 also carry
+timestamps and durations, which add the slowest requests and tools, and how often sessions ran side
+by side. A request's times include the waits of the `retry` entries logged before it, so those are
+taken out first; a `pacing` retry (a wait for the request's turn after rate limits) is reported
+apart from the provider's own retries. Findings at the end are the things to look at first; each is
+a lead to confirm in the log, not a verdict. The sessions that scripts/bench.py and scripts/eval.py
+leave behind are left out unless --all is given.
 """
 
 import argparse
@@ -24,10 +30,12 @@ from datetime import datetime
 from pathlib import Path
 
 REPEATED = 3  # identical tool calls in one session before it is reported
-SLEPT = 120  # seconds in commands that open with `sleep N` before a session is reported
+SLEPT = 120  # seconds in commands with a `sleep N` before a session is reported
 LOW_CACHE = 0.5  # share of input tokens from the cache below which a model is flagged
+UNREPORTED = 5  # turns with no cache field before a model is reported
 STALLED = 30  # seconds a dropped request waited with no first token before it is reported
-FIXED_SLEEP = re.compile(r"\s*sleep\s+(\d+(?:\.\d+)?)")  # a command's opening `sleep N`
+FIXED_SLEEP = re.compile(r"(?<![\w.-])sleep\s+(\d+(?:\.\d+)?)")  # a `sleep N` anywhere in a command
+PACING = "pacing"  # how the reason of a wait for a request's turn after rate limits starts
 MEASURING = re.compile(r"-T-(bench|eval-)")  # where bench.py and eval.py run killi: a temporary folder
 IDLE_GAP = 300_000  # ms without a log line that end a stretch of activity
 # Commands that move or rewrite a work tree another session may be working in.
@@ -41,6 +49,15 @@ MISS_STREAK = 3  # consecutive uncached requests on a growing prompt before it i
 # The notes killi appends when the other sessions in a repository change (live.rs, tree_note).
 PEERS_ON = ("<system-reminder>Another killi session works", "<system-reminder>Other killi sessions work")
 PEERS_OFF = "<system-reminder>No other killi session works"
+# A user message is stored as killi's notes, each a reminder block, a blank line, then what the
+# user typed (session/replay.rs, `typed`). The oldest logs hold reminders with an escaped tag.
+REMINDER, REMINDER_END = "<system-reminder>", "</system-reminder>"
+LEGACY_TAG, LEGACY_END = "&lt;system-reminder>", "&lt;/system-reminder>"
+LEGACY_STARTS = ("Session goal:", "The session goal is over", "You are a subagent")
+LEGACY_REMINDERS = tuple(LEGACY_TAG + start for start in LEGACY_STARTS)
+# A reminder that follows the prompt after a blank line: the current tag, or the escaped tag
+# before a legacy reminder.
+TRAILING = re.compile("\n\n(?:" + re.escape(REMINDER) + "|" + re.escape(LEGACY_TAG) + "(?:" + "|".join(map(re.escape, LEGACY_STARTS)) + "))")
 
 
 def read(path):
@@ -75,6 +92,34 @@ def parse_args(arguments):
     return args if isinstance(args, dict) else {}
 
 
+def strip_reminders(text):
+    """A user message without the reminder blocks in front of it, or None if it is only
+    reminders (session/replay.rs, `strip_reminders`)."""
+    rest = text
+    while True:
+        if rest.startswith(REMINDER):
+            end, tag = rest.find(REMINDER_END, len(REMINDER)), REMINDER_END
+        elif rest.startswith(LEGACY_REMINDERS):
+            end, tag = rest.find(LEGACY_END), LEGACY_END
+        else:
+            break
+        if end < 0:  # left open, as a compaction can cut a reminder
+            return None
+        rest = rest[end + len(tag):].lstrip()
+    return rest or None
+
+
+def typed(text):
+    """What the user typed for a user message, or None when it is only reminders
+    (session/replay.rs, `typed`): the reminders in front are left out, and so is a reminder
+    that follows the prompt after a blank line."""
+    prompt = strip_reminders(text)
+    if prompt is None:
+        return None
+    cut = TRAILING.search(prompt)
+    return prompt[:cut.start()] if cut else prompt
+
+
 def analyze(path, child=False):
     """One log's numbers. A top-level session also reads its subagents' and tasks' logs into
     `children`; a child is named `<session id>/agent-N` under its session's project."""
@@ -83,12 +128,13 @@ def analyze(path, child=False):
          "repeats": collections.Counter(), "errors": [], "warns": [], "prompts": 0, "ended": "", "request_ms": [], "first_ms": [],
          "model_first": collections.defaultdict(list),
          "tool_ms": [], "slept": [0, 0], "compactions": [], "per_model": collections.defaultdict(lambda: collections.Counter()),
-         "active": [], "peer_git": [], "peer_refusals": 0, "miss_streak": [], "retries": [], "aborts": []}
+         "active": [], "peer_git": [], "peer_refusals": 0, "miss_streak": [], "retries": [], "aborts": [], "unreported": [0, 0]}
     model, awaiting, calls, answered, sleeping, peers = None, None, {}, set(), set(), False
     cwd, moving = None, {}
     streak, grew_from = 0, None
     seen_models = set()
     waiting = None  # a typed prompt no request has answered yet
+    waited = 0  # ms of retry backoffs since the previous usage, error or abort entry
     for entry in read(path):
         kind = entry.get("type")
         if isinstance(entry.get("ts"), int):
@@ -106,11 +152,14 @@ def analyze(path, child=False):
                 s["models"].append(model)
         elif kind == "message":
             role = message.get("role")
-            if role == "user" and isinstance(message.get("content"), str) and not message["content"].startswith("<system-reminder>"):
-                s["prompts"] += 1
-                waiting = message["content"]
             if role == "user" and isinstance(message.get("content"), str):
-                peers = message["content"].startswith(PEERS_ON) or (peers and not message["content"].startswith(PEERS_OFF))
+                content = message["content"]
+                # What the user typed follows killi's reminders; a message that is only reminders
+                # (a mode note, a task that exited) is no prompt.
+                if prompt := typed(content):
+                    s["prompts"] += 1
+                    waiting = prompt
+                peers = content.startswith(PEERS_ON) or (peers and not content.startswith(PEERS_OFF))
             if role == "assistant":
                 kept = bool(message.get("reasoning_content") or message.get("reasoning") or message.get("reasoning_details")
                             or message.get("reasoning_items"))
@@ -122,7 +171,7 @@ def analyze(path, child=False):
                     calls[call["id"]] = name
                     if name == "bash":
                         command = parse_args(call["function"]["arguments"]).get("command")
-                        if isinstance(command, str) and (wait := FIXED_SLEEP.match(command)) and float(wait[1]) >= 30:
+                        if isinstance(command, str) and any(float(wait) >= 30 for wait in FIXED_SLEEP.findall(command)):
                             sleeping.add(call["id"])
                         if peers and isinstance(command, str) and TREE_MOVING.search(command):
                             base = parse_args(call["function"]["arguments"]).get("cwd")
@@ -149,35 +198,49 @@ def analyze(path, child=False):
         elif kind == "usage":
             waiting = None
             s["turns"] += 1
+            cached = entry.get("cached")
             s["prompt"] += entry.get("prompt", 0)
-            s["cached"] += entry.get("cached", 0)
+            s["cached"] += cached or 0
             s["completion"] += entry.get("completion", 0)
             s["max_context"] = max(s["max_context"], entry.get("prompt", 0))
-            # A cache-miss streak: uncached requests on a prompt that keeps growing, the shape
-            # of a provider that bills every request in full. A model switch or a compaction
-            # rewrites history, so both start the count over.
-            grew = grew_from is not None and entry.get("prompt", 0) > grew_from
-            streak = streak + 1 if entry.get("cached", 0) == 0 and grew else 0
-            if streak >= MISS_STREAK:
-                s["miss_streak"].append((streak, entry.get("prompt", 0)))
-            grew_from = entry.get("prompt", 0)
-            if entry.get("ms") is not None:
-                s["request_ms"].append(entry["ms"])
+            # `cached: null` means the provider sent no cache field: whether the request read
+            # from the cache is unknown, so it is neither a hit nor a miss. It counts as an
+            # unreported turn, and the share of input from the cache covers the rest.
+            unreported = cached is None
+            if unreported:
+                s["unreported"][0] += 1
+                s["unreported"][1] += entry.get("prompt", 0)
+            else:
+                # A cache-miss streak: uncached requests on a prompt that keeps growing, the shape
+                # of a provider that bills every request in full. A model switch or a compaction
+                # rewrites history, so both start the count over.
+                grew = grew_from is not None and entry.get("prompt", 0) > grew_from
+                streak = streak + 1 if cached == 0 and grew else 0
+                if streak >= MISS_STREAK:
+                    s["miss_streak"].append((streak, entry.get("prompt", 0)))
+                grew_from = entry.get("prompt", 0)
+            # The request's own time: the retries' backoffs are taken out of both.
+            ms, first = net(entry.get("ms"), waited), net(entry.get("first_token_ms"), waited)
+            waited = 0
+            if ms is not None:
+                s["request_ms"].append(ms)
             current = entry.get("model") or model or "unknown"
-            # Elapsed to the first output delta, including any waits before it.
-            if entry.get("first_token_ms") is not None:
-                s["first_ms"].append(entry["first_token_ms"])
-                s["model_first"][current].append(entry["first_token_ms"])
+            if first is not None:
+                s["first_ms"].append(first)
+                s["model_first"][current].append(first)
             stats = s["per_model"][current]
             stats["turns"] += 1
             stats["prompt"] += entry.get("prompt", 0)
-            stats["cached"] += entry.get("cached", 0)
+            stats["cached"] += cached or 0
+            if unreported:
+                stats["turns_unreported"] += 1
+                stats["prompt_unreported"] += entry.get("prompt", 0)
             # A model's first request in a session is a cache miss by construction, so the
             # share that judges a provider's cache counts only the requests after it.
-            if current in seen_models:
+            elif current in seen_models:
                 stats["turns_after_first"] += 1
                 stats["prompt_after_first"] += entry.get("prompt", 0)
-                stats["cached_after_first"] += entry.get("cached", 0)
+                stats["cached_after_first"] += cached
             else:
                 seen_models.add(current)
             awaiting = None
@@ -224,13 +287,19 @@ def analyze(path, child=False):
             if "retracted" in (entry.get("cause") or {}):
                 waiting = None
         elif kind == "error":
+            waited = 0
             s["errors"].append(str(entry.get("message"))[:160])
             s["ended"] = "error"
         elif kind == "retry":
+            # A backoff of the request in flight; the waits are taken out of the times of the
+            # usage, error or abort entry that follows.
             s["retries"].append(entry)
+            waited += entry.get("wait_ms") or 0
         elif kind == "abort":
             # A request dropped before it settled (since 0.8.2): Esc, or a turn abandoned.
-            s["aborts"].append(entry)
+            # `ms` without the backoffs, so a request that waited on its provider isn't a stall.
+            s["aborts"].append({**entry, "ms": net(entry.get("ms"), waited)})
+            waited = 0
             s["ended"] = "aborted request"
         elif kind == "warn":
             s["warns"].append(str(entry.get("message"))[:160])
@@ -268,11 +337,21 @@ def children_cell(s):
     if not kids:
         return "–"
     prompt = sum(c["prompt"] for c in kids)
-    return f"{len(kids)}: {sum(c['turns'] for c in kids)} req, {tokens(prompt)} in, {pct(sum(c['cached'] for c in kids), prompt)} cached"
+    return f"{len(kids)}: {sum(c['turns'] for c in kids)} req, {tokens(prompt)} in, {pct(sum(c['cached'] for c in kids), sum(reported(c) for c in kids))} cached"
 
 
 def pct(part, whole):
     return f"{100 * part / whole:.0f}%" if whole else "–"
+
+
+def reported(s):
+    """A log's input tokens on the requests whose cache the provider reported."""
+    return s["prompt"] - s["unreported"][1]
+
+
+def net(ms, waited):
+    """A request's duration without the retry backoffs it includes, at least 0."""
+    return None if ms is None else max(ms - waited, 0)
 
 
 def table(head, rows):
@@ -289,6 +368,8 @@ def findings(sessions, models, versions_of):
         return f"[v{','.join(listed)}] " if listed else ""
 
     for model, m in models.items():
+        if m["turns_unreported"] >= UNREPORTED:
+            found.append(f"{tag(versions_of[model])}**{model}: {m['turns_unreported']} turns carry no cache field (`cached: null`), so their cache reads are unknown.**")
         if m["turns_after_first"] >= 5 and m["cached_after_first"] / max(m["prompt_after_first"], 1) < LOW_CACHE:
             found.append(f"{tag(versions_of[model])}**{model}: only {pct(m['cached_after_first'], m['prompt_after_first'])} of input came from the cache over {m['turns_after_first']} turns past each session's first.** "
                          "Probe the provider with `scripts/probe.py cache`.")
@@ -312,7 +393,7 @@ def findings(sessions, models, versions_of):
             found.append(f"{who}`{name}` made `{call}` {count} times.")
         count, ms = s["slept"]
         if ms >= SLEPT * 1000:
-            found.append(f"{who}`{name}` spent {ms / 1000:.0f}s in {count} commands that open with a fixed `sleep`: it waits the full time "
+            found.append(f"{who}`{name}` spent {ms / 1000:.0f}s in {count} commands with a fixed `sleep`: it waits the full time "
                          "however soon the job ends. `task_output` with `wait` or an `until <check>; do sleep 5; done` loop ends with the job.")
         if s["miss_streak"]:
             longest, reached = max(s["miss_streak"])
@@ -332,10 +413,15 @@ def findings(sessions, models, versions_of):
             found.append(f"{who}`{name}` hit an error: {error}")
         for warn in sorted(set(s["warns"])):
             found.append(f"{who}`{name}` logged a warning: {warn}")
-        if s["retries"]:
-            waits = sum(r.get("wait_ms", 0) for r in s["retries"])
-            reasons = "; ".join(sorted({str(r.get("reason"))[:140] for r in s["retries"]}))
-            found.append(f"{who}`{name}` retried {len(s['retries'])} time(s) ({waits / 1000:.0f}s of backoff): {reasons}")
+        paced = [r for r in s["retries"] if str(r.get("reason")).startswith(PACING)]
+        retried = [r for r in s["retries"] if not str(r.get("reason")).startswith(PACING)]
+        if retried:
+            waits = sum(r.get("wait_ms", 0) for r in retried)
+            reasons = "; ".join(sorted({str(r.get("reason"))[:140] for r in retried}))
+            found.append(f"{who}`{name}` retried {len(retried)} time(s) ({waits / 1000:.0f}s of backoff): {reasons}")
+        if paced:
+            waits = sum(r.get("wait_ms", 0) for r in paced)
+            found.append(f"{who}`{name}` paced {len(paced)} time(s), {waits / 1000:.0f}s: the provider's rate limits kept its requests waiting for their turn.")
         stalled = [a for a in s["aborts"] if a.get("first_token_ms") is None and (a.get("ms") or 0) >= STALLED * 1000]
         if stalled:
             longest = max(a["ms"] for a in stalled) / 1000
@@ -396,12 +482,12 @@ def main():
 
     print(f"# killi sessions: {len(sessions)} with requests, {len(logs) - len(sessions)} empty or filtered out\n")
     print(table(["started", "project", "models", "turns", "input", "cached", "max ctx", "out", "prompts", "ended", "subagents"],
-                [(s["started"], s["project"][-22:], ", ".join(s["models"]), s["turns"], f"{s['prompt']:,}", pct(s["cached"], s["prompt"]),
+                [(s["started"], s["project"][-22:], ", ".join(s["models"]), s["turns"], f"{s['prompt']:,}", pct(s["cached"], reported(s)),
                   f"{s['max_context']:,}", f"{s['completion']:,}", s["prompts"], s["ended"], children_cell(s)) for s in sessions]))
     print("\nThe session columns count its own requests; `subagents` counts the requests of its subagents and tasks.")
     print("\n## By model (subagents included)\n")
     print(table(["model", "turns", "cached", "reasoning billed", "…and kept", "whole-output counts", "median first token"],
-                [(m, c["turns"], pct(c["cached"], c["prompt"]), c["billed_reasoning"], c["billed_reasoning"] - c["reasoning_lost"],
+                [(m, c["turns"], pct(c["cached"], c["prompt"] - c["prompt_unreported"]), c["billed_reasoning"], c["billed_reasoning"] - c["reasoning_lost"],
                   c["reasoning_all_output"],
                   f"{statistics.median(models_first[m]) / 1000:.1f} s" if models_first.get(m) else "–")
                  for m, c in sorted(models.items(), key=lambda kv: -kv[1]["turns"])]))

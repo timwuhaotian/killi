@@ -20,6 +20,44 @@ fn a_settled_request_accounts_its_first_token() {
     );
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn a_request_whose_provider_sent_no_cache_count_logs_cached_as_null() {
+    let reply = |usage: &str| {
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {{\"choices\":[{{\"delta\":{{\"content\":\"done\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{usage}}}\n\ndata: [DONE]\n\n"
+        )
+    };
+    let url = serve_raw(vec![
+        reply(r#"{"prompt_tokens":1000,"completion_tokens":5}"#),
+        reply(r#"{"prompt_tokens":1000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":900}}"#),
+    ])
+    .await;
+    let mut agent = idle_agent("usage-cached-null", Controls::default(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    agent
+        .push(json!({"role": "user", "content": "hi"}))
+        .unwrap();
+    for _ in 0..2 {
+        agent.request().await.unwrap();
+    }
+    let logged: Vec<Value> = std::fs::read_to_string(&agent.session.log_path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == "usage")
+        .map(|entry| entry["cached"].clone())
+        .collect();
+    assert_eq!(
+        logged,
+        [Value::Null, json!(900)],
+        "no cache field is null, a count is the number"
+    );
+    assert_eq!(agent.stats.usage.cached, 900, "the totals sum what came");
+}
+
 #[test]
 fn reasoning_that_was_billed_but_never_sent_is_noticed() {
     let mut reply = Reply::default();
@@ -1750,6 +1788,7 @@ fn every_reminder_killi_writes_is_a_real_tag() {
         super::super::turn::STEERED.to_string(),
         super::super::turn::SKIPPED_EARLIER.to_string(),
         super::super::subagent::CHILD_REMINDER.to_string(),
+        super::super::subagent::CHILD_PLAN_ON.to_string(),
         plan::ON.to_string(),
         plan::OFF.to_string(),
         swarm::on(8),
@@ -1877,7 +1916,13 @@ async fn a_child_in_plan_mode_hears_it_again_after_a_compaction() {
         .iter()
         .filter_map(|m| m["content"].as_str())
         .collect();
-    assert_eq!(said, [plan::ON, super::super::subagent::CHILD_REMINDER]);
+    assert_eq!(
+        said,
+        [
+            super::super::subagent::CHILD_PLAN_ON,
+            super::super::subagent::CHILD_REMINDER
+        ]
+    );
     assert!(child.plan_announced);
 }
 
@@ -2135,8 +2180,12 @@ async fn a_failed_proactive_compaction_waits_for_growth_before_trying_again() {
         .iter()
         .filter(|n| n.starts_with("Compaction failed"))
         .count();
-    assert_eq!(failed, 1, "one summary request: {:?}", notices.borrow());
-    assert_eq!(agent.stats.requests, 1);
+    assert_eq!(
+        failed, 1,
+        "one compaction attempt, its summary request asked twice: {:?}",
+        notices.borrow()
+    );
+    assert_eq!(agent.stats.requests, 2, "asked twice, then dropped");
     assert!(!agent.compaction_due());
     agent.stats.context = 11_600;
     assert!(
@@ -2152,7 +2201,8 @@ async fn a_failed_manual_compaction_leaves_proactive_compaction_due() {
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
         sse("", "length")
     );
-    let url = serve_raw(vec![empty; 2]).await;
+    // Each failed compaction asks twice.
+    let url = serve_raw(vec![empty; 4]).await;
     let mut agent = idle_agent("compact-manual-fail", Controls::default(), Rc::new(|_| {}));
     agent.client = Rc::new(test_client_at("primary", &url));
     agent.settings = Rc::new(Settings {

@@ -189,6 +189,97 @@ async fn a_grep_that_matched_nothing_does_not_fail_its_pipeline() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_trailing_search_that_found_nothing_answers_instead_of_failing() {
+    let ctx = ctx();
+    fs::write(ctx.cwd.join("f"), "a\n").unwrap();
+    let grep = "(no output)\n[Command exited with code 1 (`grep` matched nothing)]";
+    for (command, is_error, text) in [
+        (
+            "printf ok | grep nomatch",
+            false,
+            grep.to_string(),
+        ),
+        (
+            "printf 'ok\\n' 2>&1 | grep -A3 panicked",
+            false,
+            grep.to_string(),
+        ),
+        (
+            "grep -q nomatch f",
+            false,
+            grep.to_string(),
+        ),
+        (
+            "which no-such-binary-xyz",
+            false,
+            "(no output)\n[Command exited with code 1 (`which` found none)]".to_string(),
+        ),
+        (
+            "pgrep -f no-such-process-xyz-123",
+            false,
+            "(no output)\n[Command exited with code 1 (`pgrep` found none)]".to_string(),
+        ),
+        // A 1 from `!` means the program did find what it was asked about.
+        ("! grep a f", true, "a\n[Command exited with code 1]".to_string()),
+        ("! grep x /dev/null", false, "(no output, exit code 0)".to_string()),
+        (
+            "sh -c 'exit 3' | tail -1",
+            true,
+            "(no output)\n[Command exited with code 0 but an earlier stage of its pipeline exited with 3]"
+                .to_string(),
+        ),
+        (
+            "exit 1",
+            true,
+            "(no output)\n[Command exited with code 1]".to_string(),
+        ),
+    ] {
+        let out = bash(&ctx, &json!({"command": command}), &never).await;
+        assert_eq!(out.is_error, is_error, "{command}: {}", out.text);
+        assert_eq!(out.text, text, "{command}");
+    }
+    let out = bash(&ctx, &json!({"command": "which no-such-binary-xyz"}), &never).await;
+    assert_eq!(out.brief, "exited with code 1 (`which` found none)");
+    // A failure elsewhere is still one: a command before it whose `&&` kept the answer from
+    // running, or an earlier stage of its pipeline when the last stage isn't the answer.
+    for command in [
+        "cd no-such-dir && which no-such-binary-xyz",
+        "false | grep nomatch | tail -1",
+    ] {
+        let out = bash(&ctx, &json!({"command": command}), &never).await;
+        assert!(out.is_error, "{command}: {}", out.text);
+        assert!(!out.text.contains("found none"), "{command}: {}", out.text);
+    }
+    fs::write(ctx.cwd.join("l"), "a\n").unwrap();
+    fs::write(ctx.cwd.join("r"), "b\n").unwrap();
+    for (command, program) in [("diff l r", "diff"), ("cmp l r", "cmp")] {
+        let out = bash(&ctx, &json!({"command": command}), &never).await;
+        assert!(!out.is_error, "{command}: {}", out.text);
+        let said = format!("exited with code 1 (`{program}` found a difference)");
+        assert!(out.text.ends_with(&format!("[Command {said}]")), "{command}: {}", out.text);
+        assert_eq!(out.brief, said, "{command}");
+    }
+    bash(
+        &ctx,
+        &json!({"command": "which no-such-binary-xyz", "run_in_background": true}),
+        &never,
+    )
+    .await;
+    let mut exit = ctx.tasks.borrow().list[&1].process.exit.clone();
+    exit.wait_for(Option::is_some).await.unwrap();
+    assert_eq!(
+        ctx.tasks.borrow_mut().newly_finished(),
+        vec!["Background task 1 (`which no-such-binary-xyz`) exited with code 1 (`which` found none).".to_string()]
+    );
+    let out = task_output(&ctx, &json!({"id": 1}), &never).await;
+    assert!(!out.is_error);
+    assert_eq!(
+        out.text,
+        "Task 1 exited with code 1 (`which` found none).\n(no new output)"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_failed_pipeline_stage_fails_a_background_task() {
     let ctx = ctx();
     bash(
@@ -623,6 +714,82 @@ fn failed_output_cuts_a_wide_line_at_utf8_boundaries() {
     let text = failed_tail(&ctx, &output, 0);
     assert!(text.contains("[... output omitted ...]"));
     assert!(text.split_once('\n').unwrap().1.len() <= MAX_BYTES);
+    let _ = fs::remove_dir_all(&ctx.spill_dir);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_long_line_is_cut_and_spilled_whole() {
+    for line in ["a".repeat(5_000), "界".repeat(5_000)] {
+        let ctx = ctx();
+        let out = bash(
+            &ctx,
+            &json!({"command": format!("printf %s {line}")}),
+            &never,
+        )
+        .await;
+        assert!(!out.is_error, "{}", &out.text[..200]);
+        assert!(out.text.starts_with("[Showing lines 1-1 of 1. Full output: "), "{}", &out.text[..120]);
+        let path = out.text.split_once("Full output: ").unwrap().1.split_once("]\n").unwrap().0;
+        assert_eq!(fs::read_to_string(path).unwrap(), line, "the spill keeps the whole line");
+        let body = out.text.split_once('\n').unwrap().1;
+        let kept: String = line.chars().take(MAX_LINE_CHARS).collect();
+        assert!(body.starts_with(&kept), "{}", &body[..40]);
+        assert!(
+            body.ends_with(&format!("… [line truncated: {} chars]", line.chars().count())),
+            "{body}"
+        );
+        assert!(body.chars().count() <= MAX_LINE_CHARS + 40, "{}", body.chars().count());
+
+        let out = bash(
+            &ctx,
+            &json!({"command": format!("printf %s {line}; exit 3")}),
+            &never,
+        )
+        .await;
+        assert!(out.is_error);
+        assert!(
+            out.text.starts_with("[Showing the first 1 and last 1 lines of 1. Full output: "),
+            "{}",
+            &out.text[..140]
+        );
+        assert!(
+            out.text.ends_with("\n[Command exited with code 3]"),
+            "{}",
+            &out.text[..200]
+        );
+        let path = out.text.split_once("Full output: ").unwrap().1.split_once("]\n").unwrap().0;
+        assert_eq!(fs::read_to_string(path).unwrap(), line, "the spill keeps the whole line");
+        let _ = fs::remove_dir_all(&ctx.spill_dir);
+    }
+}
+
+#[test]
+fn a_failed_command_cuts_a_long_line_at_both_ends() {
+    let ctx = ctx();
+    let long: String = (0..5_000)
+        .map(|i| char::from(b'a' + (i % 26) as u8))
+        .collect();
+    let first: String = long.chars().take(MAX_LINE_CHARS).collect();
+    let last: String = long.chars().skip(5_000 - MAX_LINE_CHARS).collect();
+    // What fits once cut is shown once, each line from its start.
+    assert_eq!(
+        failed_tail(&ctx, &format!("short\n{long}\nlast"), 0)
+            .split_once('\n')
+            .unwrap()
+            .1,
+        format!("short\n{first}… [line truncated: 5000 chars]\nlast")
+    );
+    // A single line is shown from both ends.
+    let single = failed_tail(&ctx, &long, 0);
+    assert!(single.starts_with("[Showing the first 1 and last 1 lines of 1. Full output: "), "{single}");
+    assert!(
+        single.ends_with(&format!(
+            "{first}… [line truncated: 5000 chars]\n[... output omitted ...]\n[line truncated: 5000 chars] …{last}"
+        )),
+        "{single}"
+    );
+    let path = single.split_once("Full output: ").unwrap().1.split_once("]\n").unwrap().0;
+    assert_eq!(fs::read_to_string(path).unwrap(), long);
     let _ = fs::remove_dir_all(&ctx.spill_dir);
 }
 

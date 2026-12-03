@@ -82,7 +82,42 @@ fn stream_assembles_calls_and_usage() {
     assert_eq!(reply.reasoning_items.len(), 1);
     assert_eq!(reply.finish_reason.as_deref(), Some("tool_calls"));
     assert_eq!((reply.usage.prompt, reply.usage.cached), (50, 40));
+    assert!(reply.usage.cache_reported);
     parser.finish(&mut reply).unwrap();
+}
+
+#[test]
+fn a_cache_count_is_unreported_unless_the_usage_names_one() {
+    let usage_of = |usage: Value| {
+        let mut reply = Reply::default();
+        Parser::default()
+            .event(
+                &json!({"type": "response.completed", "response": {"usage": usage}}),
+                &mut reply,
+                &mut |_: Delta| {},
+            )
+            .ok()
+            .unwrap();
+        (reply.usage.cache_reported, reply.usage.cached)
+    };
+    assert_eq!(
+        usage_of(json!({"input_tokens": 50, "output_tokens": 7})),
+        (false, 0)
+    );
+    assert_eq!(
+        usage_of(json!({
+            "input_tokens": 50,
+            "input_tokens_details": {"cached_tokens": 40},
+            "output_tokens": 7,
+        })),
+        (true, 40)
+    );
+    assert_eq!(
+        usage_of(json!({"input_tokens_details": {"cached_tokens": 0}})),
+        (true, 0),
+        "a zero the provider sent is a count"
+    );
+    assert_eq!(usage_of(Value::Null), (false, 0), "no usage at all");
 }
 
 #[test]

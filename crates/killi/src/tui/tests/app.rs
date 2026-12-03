@@ -225,6 +225,7 @@ fn a_shown_recap_waits_for_the_log_while_a_saved_one_does_not() {
     let usage = Usage {
         prompt: 100,
         cached: 90,
+        cache_reported: true,
         completion: 5,
         reasoning: 0,
     };
@@ -984,6 +985,7 @@ fn the_working_island_counts_output_as_it_streams_and_settles_on_usage() {
     app.on_agent(Event::Usage(Usage {
         prompt: 10,
         cached: 0,
+        cache_reported: true,
         completion: 25,
         reasoning: 0,
     }));

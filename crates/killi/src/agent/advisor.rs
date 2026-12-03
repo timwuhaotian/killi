@@ -167,7 +167,7 @@ impl Agent {
             "type": "advisor",
             "model": alias,
             "prompt": usage.prompt,
-            "cached": usage.cached,
+            "cached": usage.cache_reported.then_some(usage.cached),
             "completion": usage.completion,
             "reasoning": usage.reasoning,
             "ms": millis(took),
@@ -183,55 +183,8 @@ impl Agent {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex as StdMutex};
-
     use super::*;
-    use crate::agent::tests::{idle_agent, sse, test_client_at};
-
-    /// Answers each request with the next of `replies`, raw HTTP, and keeps the request bodies.
-    async fn recording_stub(replies: Vec<String>) -> (String, Arc<StdMutex<Vec<String>>>) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let bodies = Arc::new(StdMutex::new(Vec::new()));
-        let seen = bodies.clone();
-        tokio::spawn(async move {
-            for reply in replies {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    break;
-                };
-                let mut buffer = Vec::new();
-                let mut chunk = [0u8; 4096];
-                let body = loop {
-                    if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&buffer[..end]).to_ascii_lowercase();
-                        let length = head
-                            .lines()
-                            .find_map(|line| line.strip_prefix("content-length:"))
-                            .and_then(|value| value.trim().parse::<usize>().ok())
-                            .unwrap_or(0);
-                        if buffer.len() >= end + 4 + length {
-                            break String::from_utf8_lossy(&buffer[end + 4..]).into_owned();
-                        }
-                    }
-                    match socket.read(&mut chunk).await {
-                        Ok(0) | Err(_) => break String::new(),
-                        Ok(n) => buffer.extend_from_slice(&chunk[..n]),
-                    }
-                };
-                seen.lock().unwrap().push(body);
-                let _ = socket.write_all(reply.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            }
-        });
-        (url, bodies)
-    }
-
-    fn ok(sse_body: &str) -> String {
-        format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{sse_body}"
-        )
-    }
+    use crate::agent::tests::{idle_agent, ok, recording_stub, sse, test_client_at};
 
     /// One finished SSE reply with `text` that bills `prompt` input tokens.
     fn billed(text: &str, prompt: u64) -> String {
@@ -278,6 +231,38 @@ mod tests {
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .filter_map(|entry| entry["type"].as_str().map(String::from))
             .collect()
+    }
+
+    #[test]
+    fn an_advisor_entry_logs_cached_as_null_when_no_cache_count_came() {
+        let mut agent = idle_agent("advisor-cached-null", Controls::default(), Rc::new(|_| {}));
+        let logged = |agent: &Agent| {
+            std::fs::read_to_string(&agent.session.log_path)
+                .unwrap()
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter(|entry| entry["type"] == "advisor")
+                .map(|entry| entry["cached"].clone())
+                .collect::<Vec<_>>()
+        };
+        let unreported = Usage {
+            prompt: 1_000,
+            ..Usage::default()
+        };
+        let reported = Usage {
+            prompt: 1_000,
+            cached: 900,
+            cache_reported: true,
+            ..Usage::default()
+        };
+        agent.account_advisor("strong", Some(&unreported), Duration::ZERO, false);
+        agent.account_advisor("strong", None, Duration::ZERO, true);
+        agent.account_advisor("strong", Some(&reported), Duration::ZERO, false);
+        assert_eq!(
+            logged(&agent),
+            [Value::Null, Value::Null, json!(900)],
+            "no usage and no cache field are both null; a count is the number"
+        );
     }
 
     #[test]

@@ -381,6 +381,36 @@ async fn every_source_failing_names_them_all() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_failed_search_without_a_key_says_to_set_one() {
+    let chain = [super::Source::Searxng {
+        base: "http://127.0.0.1:1".into(),
+        key: None,
+    }];
+    let err = super::search_chain(&chain, "a", 5).await.unwrap_err();
+    assert!(
+        err.ends_with(" Set an API key under [search] in the config to search reliably."),
+        "{err}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_search_with_a_key_does_not_ask_for_one() {
+    let chain = [
+        super::Source::Searxng {
+            base: "http://127.0.0.1:1".into(),
+            key: Some("k".into()),
+        },
+        super::Source::Searxng {
+            base: "http://127.0.0.1:9".into(),
+            key: None,
+        },
+    ];
+    let err = super::search_chain(&chain, "a", 5).await.unwrap_err();
+    assert!(err.contains("every source"), "{err}");
+    assert!(!err.contains("API key"), "{err}");
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_rate_limited_source_is_retried_once() {
     let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let url = serve_flaky(hits.clone()).await;

@@ -514,4 +514,40 @@ fn the_mentor_is_plan_locked_and_the_executor_keeps_subagents() {
     assert!(!mentor.pair_exec);
     assert!(executor.pair_exec);
     assert_eq!((mentor.depth, executor.depth), (1, 1));
+    assert_eq!(
+        mentor.messages[1]["content"],
+        super::super::subagent::CHILD_PLAN_ON,
+        "the mentor reports its plan"
+    );
+}
+
+#[test]
+fn pair_roles_get_the_parents_tools_without_advisor_or_exit_plan_mode() {
+    let mut agent = parent("role-tools");
+    agent.tools = Rc::new(tools::definitions());
+    Rc::make_mut(&mut agent.tools).push(tools::advisor_definition());
+    agent
+        .pair_begin(
+            &config(),
+            test_client_at("mentor-test", ""),
+            test_client_at("executor-test", ""),
+            "do the thing",
+            vec![],
+        )
+        .unwrap();
+    let pair = agent.pair.as_ref().unwrap();
+    for role in [pair.mentor.as_ref(), pair.executor.as_ref()] {
+        let role = role.unwrap();
+        let offered: Vec<&str> = role
+            .tools
+            .iter()
+            .filter_map(|tool| tool["function"]["name"].as_str())
+            .collect();
+        assert!(
+            !offered.contains(&"advisor") && !offered.contains(&"exit_plan_mode"),
+            "{offered:?}"
+        );
+        assert_eq!(offered.len(), tools::definitions().len() - 1);
+    }
+    assert!(agent.has_advisor_tool(), "the parent's list is as it was");
 }

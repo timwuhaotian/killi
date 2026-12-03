@@ -10,6 +10,7 @@ mod process;
 mod running;
 mod tasks;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -152,7 +153,7 @@ pub async fn bash(ctx: &Context, args: &Value, wake: Wake<'_>) -> Output {
         };
         return Output::ok(format!("{text}\n[{why}]")).brief(format!("still running → task {id}"));
     };
-    let failed = !matches!(exit, Exit::Code(0));
+    let failed = exit.failed();
     let (mut text, shown) = take_output(ctx, &process, 0, failed);
     let lines = match text.lines().count() {
         _ if text == NO_OUTPUT => "no output".to_string(),
@@ -164,6 +165,7 @@ pub async fn bash(ctx: &Context, args: &Value, wake: Wake<'_>) -> Output {
     } else {
         None
     };
+    let said = exit.describe();
     let mut output = match exit {
         Exit::Code(0) => {
             if text == NO_OUTPUT {
@@ -171,10 +173,8 @@ pub async fn bash(ctx: &Context, args: &Value, wake: Wake<'_>) -> Output {
             }
             Output::ok(text).brief(lines)
         }
-        other => {
-            text.push_str(&format!("\n[Command {}]", other.describe()));
-            Output::error(text).brief(other.describe())
-        }
+        Exit::Answer(_) => Output::ok(format!("{text}\n[Command {said}]")).brief(said),
+        _ => Output::error(format!("{text}\n[Command {said}]")).brief(said),
     };
     if let Some(id) = left {
         output.text.push_str(&format!("\n[What it started is still running, as background task {id}; task_output with `wait` returns when it ends, task_stop ends it.]"));
@@ -183,7 +183,8 @@ pub async fn bash(ctx: &Context, args: &Value, wake: Wake<'_>) -> Output {
     output
 }
 
-/// The output after `from`, cut to its last 2000 lines within 50KB, and the new read offset.
+/// The output after `from`, cut to its last 2000 lines within 50KB and with a long line cut
+/// (`tail`), or to both ends of a failed command (`failed_tail`), and the new read offset.
 fn take_output(ctx: &Context, process: &Process, from: usize, failed: bool) -> (String, usize) {
     let captured = process.output.lock().expect("output lock");
     let start = from
@@ -239,7 +240,7 @@ pub async fn task_output(ctx: &Context, args: &Value, wake: Wake<'_>) -> Output 
     let mut tasks = ctx.tasks.borrow_mut();
     let task = tasks.list.get_mut(&id).expect("task exists");
     let exit = task.process.exit();
-    let failed = exit.is_some_and(|exit| !matches!(exit, Exit::Code(0)));
+    let failed = exit.is_some_and(Exit::failed);
     let (text, read_to) = take_output(ctx, &task.process, task.read_to, failed);
     task.read_to = read_to;
     task.release();
@@ -298,34 +299,75 @@ fn first_line(text: &str) -> &str {
     crate::llm::truncate(text.lines().next().unwrap_or_default(), 80)
 }
 
-/// Keeps the last 2000 lines within 50KB, saving the output to a file when cut: the full
-/// text when the capture kept all of it, else only what was retained. Lines
-/// are walked from the end, so a huge output of short lines costs no more than a small one.
+/// A line longer than this many chars is cut, as `read` cuts it: one huge line (a bundled
+/// file, a data URL) would otherwise take the whole display budget.
+const MAX_LINE_CHARS: usize = 2000;
+
+/// Where `line` goes past MAX_LINE_CHARS chars: the offset of the first char not kept.
+fn over_by(line: &str) -> Option<usize> {
+    (line.len() > MAX_LINE_CHARS)
+        .then(|| line.char_indices().nth(MAX_LINE_CHARS).map(|(at, _)| at))
+        .flatten()
+}
+
+/// `line` as a result keeps it: whole, or its first MAX_LINE_CHARS chars and a marker saying
+/// how long the line is, as `read` cuts a long line.
+fn cut_start(line: &str) -> Cow<'_, str> {
+    match over_by(line) {
+        Some(end) => Cow::Owned(format!(
+            "{}… [line truncated: {} chars]",
+            &line[..end],
+            line.chars().count()
+        )),
+        None => Cow::Borrowed(line),
+    }
+}
+
+/// The same of a line's end, for the tail of a failed command: the middle of a long line is
+/// what goes, between the head's start of it and the tail's end of it.
+fn cut_end(line: &str) -> Cow<'_, str> {
+    if over_by(line).is_none() {
+        return Cow::Borrowed(line);
+    }
+    let chars = line.chars().count();
+    // The first of the last MAX_LINE_CHARS chars; a long line always has them.
+    let start = line
+        .char_indices()
+        .nth(chars - MAX_LINE_CHARS)
+        .map_or(line.len(), |(at, _)| at);
+    Cow::Owned(format!(
+        "[line truncated: {chars} chars] …{}",
+        &line[start..]
+    ))
+}
+
+/// Keeps the last 2000 lines within 50KB, a line longer than MAX_LINE_CHARS chars cut, saving
+/// the output to a file when anything was cut: the full text when the capture kept all of it,
+/// else only what was retained. Lines are walked from the end, so a huge output of short
+/// lines costs no more than a small one.
 fn tail(ctx: &Context, output: &str, dropped: usize) -> String {
     let output = output.trim_end_matches('\n');
     if output.is_empty() {
         return NO_OUTPUT.into();
     }
     let total = output.bytes().filter(|&b| b == b'\n').count() + 1;
-    let (mut kept, mut bytes) = (0, 0);
+    let mut lines: Vec<Cow<'_, str>> = Vec::new();
+    let (mut bytes, mut cut) = (0, false);
     for line in output.rsplit('\n') {
+        let line = cut_start(line);
         let next = line.len() + 1;
-        if kept == MAX_LINES || (bytes + next > MAX_BYTES && kept > 0) {
+        if lines.len() == MAX_LINES || (bytes + next > MAX_BYTES && !lines.is_empty()) {
             break;
         }
         bytes += next;
-        kept += 1;
+        cut |= matches!(line, Cow::Owned(_));
+        lines.push(line);
     }
-    let start = total - kept;
-    if start == 0 && dropped == 0 {
+    let start = total - lines.len();
+    if start == 0 && dropped == 0 && !cut {
         return output.to_string();
     }
-    let shown = &output[output.len() - (bytes - 1)..];
-    let shown = if shown.len() > MAX_BYTES {
-        &shown[shown.len() - floor_boundary(shown, MAX_BYTES)..]
-    } else {
-        shown
-    };
+    lines.reverse();
     let saved = match spill(ctx, "bash", output) {
         Some(path) => format!(
             " {}: {}",
@@ -344,20 +386,27 @@ fn tail(ctx: &Context, output: &str, dropped: usize) -> String {
         String::new()
     };
     format!(
-        "[Showing lines {}-{total} of {total}.{saved}{lost}]\n{shown}",
-        start + 1
+        "[Showing lines {}-{total} of {total}.{saved}{lost}]\n{}",
+        start + 1,
+        lines.join("\n")
     )
 }
 
-/// Keeps both ends of a failed command within the same display budget as `tail`.
-/// `missing` counts only retained-output bytes that were dropped between head and tail.
+/// Keeps both ends of a failed command within the same display budget as `tail`, a line
+/// longer than MAX_LINE_CHARS chars cut: from its start in the head, from its end in the tail.
+/// What fits once cut is shown once, a single line from both ends. `missing` counts only
+/// retained-output bytes that were dropped between head and tail.
 fn failed_tail(ctx: &Context, output: &str, missing: usize) -> String {
     let output = output.trim_end_matches('\n');
     if output.is_empty() {
         return NO_OUTPUT.into();
     }
     let total = output.bytes().filter(|&b| b == b'\n').count() + 1;
-    if total <= MAX_LINES && output.len() <= MAX_BYTES && missing == 0 {
+    if total <= MAX_LINES
+        && output.len() <= MAX_BYTES
+        && missing == 0
+        && !output.split('\n').any(|line| over_by(line).is_some())
+    {
         return output.to_string();
     }
     let saved = match spill(ctx, "bash", output) {
@@ -382,58 +431,52 @@ fn failed_tail(ctx: &Context, output: &str, missing: usize) -> String {
     let separator = "\n[... output omitted ...]\n";
     let body_budget = MAX_BYTES - separator.len();
     let line_budget = MAX_LINES - 1;
-    let head_line_budget = line_budget / 2;
-    let head_byte_budget = body_budget / 2;
-    let mut head_end = 0;
-    let mut head_lines = 0;
+    let mut head: Vec<Cow<'_, str>> = Vec::new();
+    let (mut head_bytes, mut head_end) = (0, 0);
     for line in output.split('\n') {
-        let next = line.len() + usize::from(head_lines > 0);
-        if head_lines == head_line_budget || head_end + next > head_byte_budget {
+        let kept = cut_start(line);
+        let next = kept.len() + usize::from(!head.is_empty());
+        if head.len() == line_budget / 2 || (!head.is_empty() && head_bytes + next > body_budget / 2)
+        {
             break;
         }
-        head_end += next;
-        head_lines += 1;
+        head_bytes += next;
+        head_end += line.len() + 1;
+        head.push(kept);
     }
-    if head_lines == 0 {
-        head_end = head_byte_budget.min(output.len());
-        while !output.is_char_boundary(head_end) {
-            head_end -= 1;
+    let mut tail: Vec<Cow<'_, str>> = Vec::new();
+    let (mut tail_bytes, mut end) = (0, output.len());
+    if head.len() < total {
+        // The tail stops where the head begins, so no line is shown twice.
+        for line in output.rsplit('\n') {
+            let kept = cut_end(line);
+            let next = kept.len() + usize::from(!tail.is_empty());
+            if end - line.len() < head_end
+                || tail.len() == line_budget - head.len()
+                || (!tail.is_empty() && tail_bytes + next > body_budget - head_bytes)
+            {
+                break;
+            }
+            tail_bytes += next;
+            end -= line.len() + 1;
+            tail.push(kept);
         }
-        head_lines = 1;
+    } else if total > 1 {
+        return format!(
+            "[Showing lines 1-{total} of {total}.{saved}{lost}]\n{}",
+            head.join("\n")
+        );
+    } else {
+        tail.push(cut_end(output));
     }
-
-    let tail_byte_budget = body_budget - head_end;
-    let tail_line_budget = line_budget - head_lines;
-    let mut tail_start = output.len();
-    let mut tail_lines = 0;
-    for line in output.rsplit('\n') {
-        let next = line.len() + usize::from(tail_lines > 0);
-        if tail_lines == tail_line_budget || output.len() - tail_start + next > tail_byte_budget {
-            break;
-        }
-        tail_start -= line.len();
-        if tail_lines > 0 {
-            tail_start -= 1;
-        }
-        tail_lines += 1;
-    }
-    if tail_lines == 0 {
-        tail_start = output.len() - floor_boundary(output, tail_byte_budget);
-        tail_lines = 1;
-    }
-    let head = &output[..head_end];
-    let tail = &output[tail_start..];
+    tail.reverse();
     format!(
-        "[Showing the first {head_lines} and last {tail_lines} lines of {total}.{saved}{lost}]\n{head}{separator}{tail}"
+        "[Showing the first {} and last {} lines of {total}.{saved}{lost}]\n{}{separator}{}",
+        head.len(),
+        tail.len(),
+        head.join("\n"),
+        tail.join("\n")
     )
-}
-
-fn floor_boundary(s: &str, max: usize) -> usize {
-    let mut n = max.min(s.len());
-    while !s.is_char_boundary(s.len() - n) {
-        n -= 1;
-    }
-    n
 }
 
 #[cfg(test)]
