@@ -779,13 +779,29 @@ fn validate_reply(mut reply: Reply) -> Result<Reply, Failure> {
 
 /// A copy of `messages` shaped as strictly as a provider can ask: it opens on the user
 /// turn, no two turns share a role (same-role neighbours merge), no text block is empty,
-/// no tool-call id appears twice and no tool result is left without its call. Built for the
+/// no tool-call id appears twice, no tool result is left without its call and no call without
+/// its result. Built for the
 /// one resend after a structural 400/422; stored history keeps its own shape.
 fn strict_projection(messages: &[Value]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(messages.len());
     let mut started = false;
     let mut calls: BTreeSet<String> = BTreeSet::new();
     let mut answered: BTreeSet<String> = BTreeSet::new();
+    // The calls a later result answers. A call no result follows is dropped below, as
+    // providers refuse it the same way they refuse a result without its call.
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut resolved: BTreeSet<&str> = BTreeSet::new();
+    for message in messages {
+        for call in message["tool_calls"].as_array().into_iter().flatten() {
+            seen.extend(call["id"].as_str());
+        }
+        if message["role"] == "tool"
+            && let Some(id) = message["tool_call_id"].as_str()
+            && seen.contains(id)
+        {
+            resolved.insert(id);
+        }
+    }
     for message in messages {
         let role = message["role"].as_str().unwrap_or_default();
         if role == "system" {
@@ -814,7 +830,7 @@ fn strict_projection(messages: &[Value]) -> Vec<Value> {
                 let mut kept: Vec<Value> = Vec::new();
                 for call in message["tool_calls"].as_array().into_iter().flatten() {
                     let id = call["id"].as_str().unwrap_or_default();
-                    if !id.is_empty() && calls.insert(id.to_string()) {
+                    if resolved.contains(id) && calls.insert(id.to_string()) {
                         kept.push(call.clone());
                     }
                 }
@@ -1012,6 +1028,27 @@ mod projection {
         assert_eq!(
             projected[3],
             json!({"role": "tool", "tool_call_id": "y", "content": "ok"})
+        );
+    }
+
+    #[test]
+    fn the_projection_drops_a_call_no_result_answers() {
+        let call = |id: &str| json!({"id": id, "type": "function", "function": {"name": "read", "arguments": "{}"}});
+        let history = messages(json!([
+            {"role": "user", "content": "go"},
+            {"role": "assistant", "content": "reading", "tool_calls": [call("a"), call("lost")]},
+            {"role": "tool", "tool_call_id": "a", "content": "ok"},
+            {"role": "assistant", "content": "", "tool_calls": [call("gone")]},
+            {"role": "user", "content": "next"},
+        ]));
+        assert_eq!(
+            strict_projection(&history),
+            messages(json!([
+                {"role": "user", "content": "go"},
+                {"role": "assistant", "content": "reading", "tool_calls": [call("a")]},
+                {"role": "tool", "tool_call_id": "a", "content": "ok"},
+                {"role": "user", "content": "next"},
+            ]))
         );
     }
 
