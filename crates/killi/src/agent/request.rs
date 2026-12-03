@@ -160,6 +160,16 @@ impl Agent {
         Ok(())
     }
 
+    /// Whether the conversation holds an image to strip; without one a media rejection has
+    /// nothing to retry without, and rewriting history would only cost the cache.
+    pub(super) fn has_images(&self) -> bool {
+        self.messages.iter().any(|message| {
+            message["content"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(|part| part["type"] == "image_url"))
+        })
+    }
+
     /// The provider rejected the conversation's media: replace every image part with a
     /// placeholder and retry once, recording the rewrite as a compaction-kind entry so a
     /// resumed session replays the stripped conversation.

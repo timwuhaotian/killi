@@ -15,8 +15,9 @@ use tokio::sync::{mpsc, oneshot};
 use super::{Entry, MAX_TASK_TIMEOUT, TASK_TIMEOUT};
 use crate::broker::{check_socket, ensure_socket_dir, own_user};
 
-/// The longest request line a session reads.
-const MAX_REQUEST: u64 = 16 * 1024;
+/// The longest request line a session reads: room for the longest text a sender accepts
+/// (`MAX_TEXT`) when JSON writes every character of it as a six-byte escape.
+const MAX_REQUEST: u64 = 64 * 1024;
 
 /// How long `killi ask` waits: the other session's model reads its whole conversation first.
 const ASK_TIMEOUT: Duration = Duration::from_secs(300);

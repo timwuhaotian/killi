@@ -52,7 +52,16 @@ pub(super) fn sed_writes(words: &[&str], opaque: &[bool]) -> bool {
                 // GNU `-i[SUFFIX]`, BSD `-i SUFFIX` and `-I SUFFIX`; `-f` reads a script file.
                 'i' | 'I' | 'f' => return true,
                 // GNU `-l N` takes a value and BSD `-l` doesn't: `N` is left as an operand,
-                // and a number read as the script refuses.
+                // and a number read as the script refuses. A next word that is no number is
+                // the script to BSD and `-l`'s value to GNU, which reads its script from the
+                // word after, so which script runs is unknown.
+                'l' if word[i + 1..].is_empty()
+                    && words
+                        .get(at)
+                        .is_some_and(|next| !next.chars().all(|c| c.is_ascii_digit())) =>
+                {
+                    return true;
+                }
                 'e' => {
                     let rest = &word[i + 1..];
                     if rest.is_empty() {
@@ -123,7 +132,9 @@ fn script_writes(s: &[char], brackets: bool) -> bool {
                     None => return true,
                 }
             }
-            'a' | 'i' | 'c' | 'r' | 'R' => text_end(s, at),
+            'a' | 'i' | 'c' => text_end(s, at),
+            // A file name ends at the newline; a `\` before it doesn't carry it on.
+            'r' | 'R' => line_end(s, at),
             ':' | 'b' | 't' | 'T' | 'v' => label_end(s, at),
             'q' | 'Q' | 'l' | 'L' => {
                 while at < s.len() && (s[at] == ' ' || s[at].is_ascii_digit()) {
@@ -231,7 +242,7 @@ fn substitute(s: &[char], at: usize, brackets: bool) -> Option<usize> {
     Some(at)
 }
 
-/// `a`, `i`, `c`, `r` and `R` take the rest of the line, and a text line ending in `\` goes on.
+/// `a`, `i` and `c` take the rest of the line, and a text line ending in `\` goes on.
 fn text_end(s: &[char], mut at: usize) -> usize {
     while at < s.len() && s[at] != '\n' {
         at += if s[at] == '\\' { 2 } else { 1 };

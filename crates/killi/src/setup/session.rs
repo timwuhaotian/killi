@@ -56,7 +56,7 @@ impl Setup {
             tools.push(crate::skills::definition());
         }
         let mut mcp = Mcp::load(cwd);
-        let mut notes = Vec::new();
+        let mut notes = mcp.take_problems();
         if memory.total > memory.items.len() {
             notes.push(format!(
                 "memory.md holds {} entries; only the first {} fit in the prompt. /memory lists them all; remove some to make the rest apply.",

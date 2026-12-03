@@ -47,6 +47,11 @@ pub(super) fn submission(text: String, images: Vec<Image>) -> Option<Input> {
         let (name, arg) = command
             .split_once(char::is_whitespace)
             .unwrap_or((command, ""));
+        // No command or skill has a `/` in its name: `/Users/me/app.log says what?` is a
+        // message that opens with a path.
+        if name.contains('/') {
+            return Some(Input::Prompt(text, images));
+        }
         return Some(Input::Command(
             name.to_string(),
             arg.trim().to_string(),

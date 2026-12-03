@@ -1338,6 +1338,33 @@ fn recover_marks_a_tool_result_as_interrupted() {
 }
 
 #[test]
+fn a_history_ending_in_killis_own_notes_was_not_cut_off() {
+    use crate::agent::history::ends_unanswered;
+    let system = json!({"role": "system", "content": "sys"});
+    let summary = json!({"role": "user", "content": format!("{} to save space. <user-requests>\n<request>\nfix it\n</request>\n</user-requests>", crate::session::COMPACTED_MARK)});
+    let reminder = json!({"role": "user", "content": "<system-reminder>\nplan mode is on\n</system-reminder>"});
+    let answer = json!({"role": "assistant", "content": "done"});
+    let prompt = json!({"role": "user", "content": "fix it"});
+    let result = json!({"role": "tool", "tool_call_id": "a", "content": "ok"});
+    // `/compact` while idle, and reminders a taken-back prompt left behind.
+    assert!(!ends_unanswered(&[system.clone(), summary.clone()]));
+    assert!(!ends_unanswered(&[
+        system.clone(),
+        summary.clone(),
+        reminder.clone()
+    ]));
+    assert!(!ends_unanswered(&[
+        system.clone(),
+        answer.clone(),
+        reminder.clone()
+    ]));
+    // A prompt or a tool result with no reply after it is a turn cut off.
+    assert!(ends_unanswered(&[system.clone(), answer, prompt]));
+    assert!(ends_unanswered(&[system.clone(), result.clone()]));
+    assert!(ends_unanswered(&[system, summary, result, reminder]));
+}
+
+#[test]
 fn resume_does_not_compact_away_records_appended_after_a_load() {
     let dir = crate::test_temp::TempDir::new("killi-resume-race");
     let log = dir.join("1-1.jsonl");

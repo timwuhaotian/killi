@@ -382,3 +382,30 @@ fn a_ghost_wraps_after_the_text_and_leaves_the_cursor_where_the_text_ends() {
     assert_eq!((row, column), (0, 9));
     assert_eq!(e.text(), "fix the", "the ghost is drawn, not typed");
 }
+
+#[test]
+fn chinese_breaks_where_the_row_ends_not_before_the_whole_run() {
+    let mut e = Editor::default();
+    e.insert("fix 这是一个很长的句子");
+    let (rows, ..) = e.render("› ", 12, &|_| false, "");
+    assert_eq!(rows, vec!["› fix 这是一", "  个很长的句", "  子"]);
+}
+
+#[test]
+fn the_cursor_at_the_end_of_a_full_line_stays_on_that_line() {
+    let mut e = Editor::default();
+    e.insert("abcd\nxyz");
+    e.home();
+    e.left();
+    assert_eq!(e.before_cursor(), "abcd");
+    let (rows, row, col) = e.render("› ", 6, &|_| false, "");
+    assert_eq!(rows, vec!["› abcd", "  xyz"]);
+    assert_eq!((row, col), (0, 5));
+}
+
+#[test]
+fn pasted_control_characters_are_dropped() {
+    let mut e = Editor::default();
+    e.insert("log: \x1b[31mERROR\x1b[0m\tdone\r\nnext\x07");
+    assert_eq!(e.text(), "log: [31mERROR[0m\tdone\nnext");
+}

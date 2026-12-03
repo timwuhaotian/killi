@@ -276,9 +276,19 @@ fn write_tree(work: &TakeWork) -> Result<Taken> {
     }
     tighten_private_dir(&work.git_dir);
     gc::mark(&work.git_dir, &work.work_tree);
-    let big = big_files(work)?;
+    let changed = changed_files(work)?;
+    let big: Vec<Vec<u8>> = changed
+        .iter()
+        .filter(|path| is_big(&work.work_tree, path))
+        .cloned()
+        .collect();
     let mut add: Vec<OsString> = ["add", "-A", "--", "."].map(OsString::from).into();
-    for path in &big {
+    // Git lists a folder holding its own repository as one path ending in `/`. One without
+    // a commit can't be added at all, which would fail the whole snapshot, and what is
+    // inside any of them is that repository's to track: they are left out, and undo
+    // leaves them alone.
+    let nested = changed.iter().filter(|path| path.ends_with(b"/"));
+    for path in big.iter().chain(nested) {
         let mut exclude = OsString::from(":(exclude,literal)");
         exclude.push(OsStr::from_bytes(path));
         add.push(exclude);
@@ -295,8 +305,8 @@ fn write_tree(work: &TakeWork) -> Result<Taken> {
     })
 }
 
-/// New and changed files over `BIG_FILE`, as git prints their paths.
-fn big_files(work: &TakeWork) -> Result<Vec<Vec<u8>>> {
+/// New and changed files, as git prints their paths.
+fn changed_files(work: &TakeWork) -> Result<Vec<Vec<u8>>> {
     let listed = git_bytes(
         work,
         &[
@@ -308,10 +318,7 @@ fn big_files(work: &TakeWork) -> Result<Vec<Vec<u8>>> {
         ],
         None,
     )?;
-    Ok(paths(&listed)
-        .filter(|path| is_big(&work.work_tree, path))
-        .map(<[u8]>::to_vec)
-        .collect())
+    Ok(paths(&listed).map(<[u8]>::to_vec).collect())
 }
 
 fn is_big(work_tree: &Path, path: &[u8]) -> bool {

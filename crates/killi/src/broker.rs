@@ -269,15 +269,46 @@ struct Broker {
     limits: Limits,
 }
 
+/// An exclusive lock on a file beside `socket`, held while a broker checks for another,
+/// binds, or removes its socket. The kernel lets go when the file closes or the broker dies.
+fn start_lock(socket: &Path) -> Result<std::fs::File> {
+    let path = socket.with_extension("lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("could not open {}", path.display()))?;
+    file.lock()
+        .with_context(|| format!("could not lock {}", path.display()))?;
+    Ok(file)
+}
+
+/// The device and inode `path` names now: which socket file it is.
+fn inode(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+
 /// Runs the broker on `socket` until it has been idle for `IDLE`.
 pub async fn serve(socket: &Path) -> Result<()> {
     if UnixStream::connect(socket).await.is_ok() {
         return Ok(());
     }
     ensure_socket_dir(socket, "broker socket")?;
+    // Brokers that start together each find no one listening; without the lock each would
+    // unlink the other's socket and bind its own. Under it the first binds and the rest
+    // find it listening and leave.
+    let lock = start_lock(socket)?;
+    if UnixStream::connect(socket).await.is_ok() {
+        return Ok(());
+    }
     let _ = std::fs::remove_file(socket);
     let listener = UnixListener::bind(socket)
         .with_context(|| format!("could not listen on {}", socket.display()))?;
+    let bound = inode(socket);
+    drop(lock);
     let broker = Arc::new(Broker {
         last_left: Mutex::new(Some(Instant::now())),
         ..Broker::default()
@@ -306,7 +337,13 @@ pub async fn serve(socket: &Path) -> Result<()> {
             }
         }
     }
-    let _ = std::fs::remove_file(socket);
+    // The path may by now be a later broker's socket, which is not this one's to remove.
+    if let Ok(_lock) = start_lock(socket)
+        && bound.is_some()
+        && inode(socket) == bound
+    {
+        let _ = std::fs::remove_file(socket);
+    }
     for server in broker.servers.lock().await.values() {
         server.kill();
     }

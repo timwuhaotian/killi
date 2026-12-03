@@ -170,3 +170,24 @@ impl Agent {
         Ok(())
     }
 }
+
+/// Whether a loaded history ends in work no reply answered: a tool result, or a prompt the
+/// user typed. Trailing user messages that hold no typed prompt (reminders, a compaction's
+/// summary and the note after it) are looked past, since killi adds those while idle too.
+pub(super) fn ends_unanswered(messages: &[Value]) -> bool {
+    for message in messages.iter().rev() {
+        if message["role"] != "user" {
+            return message["role"] == "tool";
+        }
+        let summary = message["content"]
+            .as_str()
+            .is_some_and(|text| text.starts_with(crate::session::COMPACTED_MARK));
+        // A message in parts carries an image, which only a typed prompt does.
+        if message["content"].is_array()
+            || (!summary && !crate::session::user_prompts(std::slice::from_ref(message)).is_empty())
+        {
+            return true;
+        }
+    }
+    false
+}

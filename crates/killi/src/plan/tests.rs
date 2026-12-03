@@ -170,6 +170,15 @@ fn writers_behind_read_only_names_are_refused() {
         "sed -n 's|a|b|w out' f",
         "git branch --set-upstream-to=origin/main",
         "git branch -u origin/main",
+        "git branch --format -l feature",
+        "git branch --form --list feature",
+        "git branch -l feature --no-list",
+        "git tag --format -l v1.0",
+        "git tag --sort --list v1.0",
+        "git tag -l v1.0 --no-list",
+        "sed -n 'r x\\\nw out' f",
+        "sed -n -l p 'w out' f",
+        "sed -nl p 'w out' f",
     ] {
         assert!(!bash_allowed(command, &[]), "{command}");
     }
@@ -188,6 +197,9 @@ fn writers_behind_read_only_names_are_refused() {
         "git tag --contains HEAD",
         "git tag",
         "git tag -l 'v*'",
+        "git tag --format '%(refname)' -l 'v*'",
+        "git branch --format '%(refname)' --list 'feat/*'",
+        "sed -n 'r x\np' f",
         "git diff HEAD",
         "cargo clippy -- -D warnings",
         "sed -n 1,40p src/lib.rs",

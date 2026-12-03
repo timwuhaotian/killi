@@ -72,7 +72,7 @@ impl App {
             KeyCode::Char('d') if ctrl && self.editor.is_empty() => return Idle::Exit,
             KeyCode::Char('v') if ctrl => self.paste_clipboard_image().await,
             KeyCode::Enter if !newline_key(&key) => {
-                if self.editor.text().ends_with('\\') {
+                if self.editor.at_end() && self.editor.text().ends_with('\\') {
                     self.editor.backspace();
                     self.editor.insert("\n");
                     return Idle::Continue;

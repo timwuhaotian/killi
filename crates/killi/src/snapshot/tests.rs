@@ -379,3 +379,27 @@ fn a_big_file_is_left_out_of_snapshots_and_survives_undo() {
 mod deadlines;
 mod ignores;
 mod store;
+
+#[test]
+fn a_nested_repository_without_a_commit_is_left_out_and_undo_still_works() {
+    let (root, mut snaps) = scratch_tree("nested");
+    fs::write(root.join("a.txt"), "one").unwrap();
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .arg(root.join("sub"))
+        .status()
+        .unwrap();
+    assert!(init.success());
+    fs::write(root.join("sub/inner.txt"), "theirs").unwrap();
+    snaps.take();
+    assert_eq!(snaps.disabled, None);
+    assert!(snaps.last_taken().is_some(), "the snapshot was taken");
+    fs::write(root.join("a.txt"), "two").unwrap();
+    snaps.undo().unwrap();
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "one");
+    assert_eq!(
+        fs::read_to_string(root.join("sub/inner.txt")).unwrap(),
+        "theirs"
+    );
+    clean_up(root, &snaps);
+}

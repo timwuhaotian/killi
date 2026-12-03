@@ -157,6 +157,27 @@ fn statuses_classify_into_kinds() {
         classify(StatusCode::BAD_REQUEST, None, "the image is too large").kind,
         ErrorKind::Media
     );
+    for body in [
+        "Invalid image_url: unsupported media type",
+        "messages.0.content.1.image.source: images exceed 5 MB",
+    ] {
+        assert_eq!(
+            classify(StatusCode::BAD_REQUEST, None, body).kind,
+            ErrorKind::Media,
+            "{body}"
+        );
+    }
+    // "immediately" and "intermediate" spell "media" without naming any.
+    for body in [
+        "`tool_use` ids were found without `tool_result` blocks immediately after: toolu_1",
+        "an intermediate step failed",
+    ] {
+        assert_eq!(
+            classify(StatusCode::BAD_REQUEST, None, body).kind,
+            ErrorKind::Invalid,
+            "{body}"
+        );
+    }
     assert_eq!(
         classify(
             StatusCode::INTERNAL_SERVER_ERROR,

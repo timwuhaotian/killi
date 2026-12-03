@@ -171,15 +171,35 @@ pub fn remove_models(path: &Path, provider: &str, keep: &[String]) -> Result<Vec
         );
     }
     let spans = table_spans(&text);
-    let mut drop = vec![false; text.lines().count()];
+    let lines: Vec<&str> = text.lines().collect();
+    let mut drop = vec![false; lines.len()];
     for (name, span) in &spans {
         let Some(alias) = model_alias(name) else {
             continue;
         };
         if stale.iter().any(|stale| stale == alias) {
-            for line in span.clone() {
-                drop[line] = true;
+            // A span runs to the next header, so its last lines may be the comments written
+            // above that table: those stay. The blank lines right after the table go with it.
+            let blank = |n: usize| lines[n].trim().is_empty();
+            let mut end = span.end;
+            while end > span.start + 1
+                && (blank(end - 1) || lines[end - 1].trim_start().starts_with('#'))
+            {
+                end -= 1;
             }
+            while end < span.end && blank(end) {
+                end += 1;
+            }
+            // The comment lines right above the header are this table's own and go with
+            // it, unless they open the file, where they more likely describe all of it.
+            let mut start = span.start;
+            while start > 0 && lines[start - 1].trim_start().starts_with('#') {
+                start -= 1;
+            }
+            if start == 0 {
+                start = span.start;
+            }
+            drop[start..end].fill(true);
         }
     }
     let out: Vec<&str> = text

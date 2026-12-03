@@ -636,3 +636,27 @@ fn no_color_drops_colors_and_keeps_styles() {
     assert_eq!(strip_colors(&line), format!("{BOLD}x{RESET}y\x1b[1mz{DIM}"));
     assert_eq!(strip_colors("plain"), "plain");
 }
+
+#[test]
+fn wrap_words_breaks_chinese_between_characters() {
+    assert_eq!(
+        wrap_words("• 这是一个很长的中文句子没有空格", 12, 2),
+        vec!["• 这是一个很", "  长的中文句", "  子没有空格"]
+    );
+    // Closing punctuation stays with the character before it.
+    assert_eq!(
+        wrap_words("一二三四五，六七", 10, 0),
+        vec!["一二三四", "五，六七"]
+    );
+    assert_eq!(
+        wrap_words("see 修复了换行 now", 9, 0),
+        vec!["see 修复", "了换行", "now"]
+    );
+}
+
+#[test]
+fn wrap_words_keeps_leading_spaces_within_the_row() {
+    for row in wrap_words(&format!("{}x y", " ".repeat(30)), 20, 0) {
+        assert!(width(&row) <= 20, "{row:?}");
+    }
+}

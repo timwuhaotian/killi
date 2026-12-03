@@ -228,6 +228,8 @@ fn wrap_words_with(line: &str, max: usize, hanging: usize) -> Vec<String> {
     let mut word: Vec<(String, usize)> = Vec::new();
     let mut spaces = 0;
     let mut placed = false;
+    // The last character with width, while no space has followed it.
+    let mut before = None;
     let mut rest = line;
     while let Some(c) = rest.chars().next() {
         if c == '\x1b' {
@@ -243,12 +245,31 @@ fn wrap_words_with(line: &str, max: usize, hanging: usize) -> Vec<String> {
             spaces += 1;
             rest = &rest[1..];
         } else {
+            if before.is_some_and(|b| breaks_between(b, c))
+                && rows.place(&std::mem::take(&mut word), spaces, placed)
+            {
+                spaces = 0;
+                placed = true;
+            }
             word.push((c.to_string(), c.width().unwrap_or(0)));
             rest = &rest[c.len_utf8()..];
+        }
+        if c != '\x1b' {
+            before = (c != ' ').then_some(c);
         }
     }
     rows.place(&word, spaces, placed);
     rows.finish()
+}
+
+/// Whether a row may end between `a` and `b` with no space there: beside a wide character,
+/// as Chinese and Japanese text is written without spaces and breaks between any two
+/// characters. Not before closing punctuation or after opening punctuation, which stay with
+/// the character they belong to.
+pub fn breaks_between(a: char, b: char) -> bool {
+    const NO_START: &str = "，。、；：？！）》」』】〉〕］｝”’…—·～";
+    const NO_END: &str = "（《「『【〈〔［｛“‘";
+    (a.width() == Some(2) || b.width() == Some(2)) && !NO_START.contains(b) && !NO_END.contains(a)
 }
 
 /// Rows being filled by `wrap_words`.
@@ -277,6 +298,8 @@ impl Rows {
         if placed && self.width + spaces + wide > self.max {
             self.break_row();
         } else {
+            // Leading spaces wider than the row would make it overflow.
+            let spaces = spaces.min(self.max.saturating_sub(self.width));
             self.push(&" ".repeat(spaces), spaces);
         }
         for (s, w) in word {

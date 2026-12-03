@@ -74,7 +74,7 @@ impl Drop for Unfinished<'_> {
     }
 }
 
-type Writer = tokio::sync::Mutex<Box<dyn AsyncWrite + Unpin + Send>>;
+type Writer = Arc<tokio::sync::Mutex<Box<dyn AsyncWrite + Unpin + Send>>>;
 
 fn initialize_params() -> Value {
     json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": "killi", "version": env!("CARGO_PKG_VERSION")}})
@@ -143,6 +143,8 @@ impl Connection {
                 };
                 let pending: Pending = Arc::default();
                 let (routes, hung_up) = (pending.clone(), closed.clone());
+                let writer: Writer = Arc::new(tokio::sync::Mutex::new(writer));
+                let answers = writer.clone();
                 tokio::spawn(async move {
                     let mut reader = BufReader::new(reader);
                     while let Ok(Some(line)) = broker::read_line(&mut reader).await {
@@ -150,6 +152,15 @@ impl Connection {
                             continue;
                         };
                         if message.get("method").is_some() {
+                            // Off this task, so a server slow to read can't stop its own
+                            // replies from being read.
+                            if let Some(answer) = answer_to(&message) {
+                                let writer = answers.clone();
+                                tokio::spawn(async move {
+                                    let line = format!("{answer}\n");
+                                    let _ = writer.lock().await.write_all(line.as_bytes()).await;
+                                });
+                            }
                             continue;
                         }
                         if let Some(id) = message["id"].as_u64()
@@ -162,7 +173,7 @@ impl Connection {
                     routes.lock().expect("pending lock").clear();
                 });
                 Transport::Lines {
-                    writer: tokio::sync::Mutex::new(writer),
+                    writer,
                     pending,
                     _child: child,
                 }

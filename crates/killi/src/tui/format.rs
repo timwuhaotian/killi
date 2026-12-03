@@ -36,11 +36,14 @@ pub(super) fn clip(text: &str, max: usize) -> String {
         return text.to_string();
     }
     let mut out = String::new();
+    let mut wide = 0;
     for c in text.chars() {
-        if text::width(&out) + 2 > max {
+        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if wide + w + 1 > max {
             break;
         }
         out.push(c);
+        wide += w;
     }
     out + "…"
 }

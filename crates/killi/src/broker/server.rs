@@ -98,7 +98,7 @@ impl std::fmt::Display for InitTimedOut {
 impl std::error::Error for InitTimedOut {}
 
 pub(super) struct Server {
-    stdin: tokio::sync::Mutex<ChildStdin>,
+    stdin: Arc<tokio::sync::Mutex<ChildStdin>>,
     routes: Routes,
     next_id: AtomicU64,
     exit: Arc<watch::Sender<bool>>,
@@ -123,11 +123,13 @@ impl Server {
             killed: AtomicBool::new(false),
         });
         let routes: Routes = Arc::default();
+        let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
         let (exit, exited) = watch::channel(false);
         let exit = Arc::new(exit);
         let heard = Arc::new(Mutex::new(Instant::now()));
         tokio::spawn({
             let (routes, exit, heard) = (routes.clone(), exit.clone(), heard.clone());
+            let (answers, write_limit) = (stdin.clone(), limits.write);
             async move {
                 let mut stdout = BufReader::new(stdout);
                 while let Ok(Some(line)) = line::read_line(&mut stdout).await {
@@ -136,6 +138,17 @@ impl Server {
                         continue;
                     };
                     if message.get("method").is_some() {
+                        // The server's own request is answered here, for every client, off
+                        // this task so a server slow to read can't stop its output being read.
+                        if let Some(answer) = crate::mcp::answer_to(&message) {
+                            let stdin = answers.clone();
+                            tokio::spawn(async move {
+                                let line = format!("{answer}\n");
+                                let write =
+                                    async { stdin.lock().await.write_all(line.as_bytes()).await };
+                                let _ = tokio::time::timeout(write_limit, write).await;
+                            });
+                        }
                         continue;
                     }
                     let Some(sent) = message["id"]
@@ -170,7 +183,7 @@ impl Server {
             }
         });
         let mut server = Self {
-            stdin: tokio::sync::Mutex::new(stdin),
+            stdin,
             routes,
             next_id: AtomicU64::new(1),
             exit,

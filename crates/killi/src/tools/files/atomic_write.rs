@@ -145,7 +145,14 @@ fn check_metadata(file: &File, replacing: bool) -> io::Result<()> {
         let mut flags: libc::c_long = 0;
         // FS_IOC_GETFLAGS; the extent layout flag is not user metadata.
         if unsafe { libc::ioctl(fd, 0x80086601, &mut flags) } != 0 {
-            return Err(io::Error::last_os_error());
+            let error = io::Error::last_os_error();
+            // A filesystem without these flags (NFS, SMB, FAT, 9p) has none to lose.
+            if !matches!(
+                error.raw_os_error(),
+                Some(libc::ENOTTY | libc::EOPNOTSUPP | libc::ENOSYS)
+            ) {
+                return Err(error);
+            }
         }
         if flags & !0x80000 != 0 {
             return Err(unsupported(
@@ -286,7 +293,23 @@ pub(in crate::tools) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::rename(temp.0.as_ref().unwrap(), &path)?;
         temp.0 = None;
     } else {
-        fs::hard_link(temp.0.as_ref().unwrap(), &path)?;
+        let temp_path = temp.0.as_ref().unwrap();
+        match fs::hard_link(temp_path, &path) {
+            // A filesystem without hard links (FAT, exFAT, some network mounts): the file is
+            // created outright, still only if nothing took the name meanwhile.
+            Err(e)
+                if e.kind() == io::ErrorKind::Unsupported
+                    || matches!(e.raw_os_error(), Some(libc::EPERM | libc::EOPNOTSUPP)) =>
+            {
+                let mut new = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)?;
+                io::copy(&mut File::open(temp_path)?, &mut new)?;
+                new.sync_all()?;
+            }
+            other => other?,
+        }
     }
     Ok(())
 }

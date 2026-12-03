@@ -172,7 +172,7 @@ impl Agent {
                     wrapping = false;
                     continue;
                 }
-                Err(error) if !media_stripped && is_media(&error) => {
+                Err(error) if !media_stripped && is_media(&error) && self.has_images() => {
                     media_stripped = true;
                     self.strip_images(&error)?;
                     continue;
@@ -328,6 +328,9 @@ impl Agent {
             called = true;
             if !calls.iter().all(|(_, call)| bookkeeping(call)) {
                 held.clear();
+                // A cut-off reply the model left for tool calls is no part of the answer
+                // that comes after them.
+                continued_text.clear();
             }
             // A reminder that was followed by tool calls worked; a later stop earns its own.
             told_unfinished = 0;

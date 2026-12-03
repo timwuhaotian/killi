@@ -187,7 +187,26 @@ impl Agent {
             .borrow_mut()
             .reserve_through(last.max(loaded.last_task));
         agent.paused = loaded.background;
+        let answered = unanswered(&agent.messages).is_empty();
         agent.recover()?;
+        // A log can end in a user message no turn was cut off on: the summary of a `/compact`
+        // run while idle, or reminders left behind by a prompt taken back.
+        if answered && !history::ends_unanswered(&agent.messages) {
+            agent.interrupted = false;
+        }
+        // Only the terminal takes paused background work up again (`resume_background`); a
+        // run without one would leave the model waiting on reports that never come.
+        if !agent.controls.interactive && !agent.paused.is_empty() {
+            let names: Vec<String> = agent
+                .paused
+                .iter()
+                .map(|(id, record)| format!("task {id} (“{}”)", record.label))
+                .collect();
+            agent.note_for_next_prompt(format!(
+                "Background work you started was paused when this session stopped and is not running now: {}. No report will arrive from it in this run, so don't wait for one.",
+                names.join(", ")
+            ));
+        }
         agent.share();
         Ok(agent)
     }

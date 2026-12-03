@@ -131,6 +131,21 @@ fn short_has(word: &str, flag: char) -> bool {
     word.starts_with('-') && !word.starts_with("--") && word[1..].contains(flag)
 }
 
+/// `words` without the words git reads as the value of a flag in `takes_value` (spelled in
+/// full or abbreviated, without `=`), so `-l` after `--format` isn't taken for a flag.
+fn unvalued<'a>(words: &[&'a str], takes_value: &[&str]) -> Vec<&'a str> {
+    let mut kept = Vec::new();
+    let mut skip_next = false;
+    for word in words {
+        if std::mem::take(&mut skip_next) {
+            continue;
+        }
+        skip_next = !word.contains('=') && takes_value.iter().any(|f| long_flag(word, f));
+        kept.push(*word);
+    }
+    kept
+}
+
 /// `uniq` with an input and an output file writes the second one. Flags that take a value
 /// (`-f`, `-s`, `-w`) don't count their value as a file; past `--` every word is a file.
 fn uniq_has_output(words: &[&str]) -> bool {
@@ -346,9 +361,11 @@ fn git_writes(words: &[&str]) -> bool {
                 "--unset-upstream",
                 "--edit-description",
             ];
-            let listed = words
+            if words.iter().skip(2).any(|w| w.starts_with("--no-l")) {
+                return true;
+            }
+            let listed = unvalued(&words[2..], &takes_value)
                 .iter()
-                .skip(2)
                 .any(|w| *w == "-l" || *w == "--list" || short_has(w, 'l'));
             let mut skip_next = false;
             for word in words.iter().skip(2) {
@@ -377,7 +394,19 @@ fn git_writes(words: &[&str]) -> bool {
         }
         "tag" if words.len() > 2 => {
             // List filters imply `--list`, so `--contains HEAD` lists just as `-l` does.
-            let listed = words.iter().skip(2).any(|w| {
+            if words.iter().skip(2).any(|w| w.starts_with("--no-l")) {
+                return true;
+            }
+            let takes_value = [
+                "--sort",
+                "--format",
+                "--contains",
+                "--no-contains",
+                "--merged",
+                "--no-merged",
+                "--points-at",
+            ];
+            let listed = unvalued(&words[2..], &takes_value).iter().any(|w| {
                 matches!(*w, "-l" | "--list")
                     || short_has(w, 'l')
                     || [

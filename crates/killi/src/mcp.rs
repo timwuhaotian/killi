@@ -55,10 +55,53 @@ pub struct ServerConfig {
     cwd: PathBuf,
 }
 
+/// The answer a server's own request gets: `ping` must be answered, or a server that checks
+/// its client is alive takes it for dead, and killi offers nothing else a server may ask for.
+/// None for a notification, which has no id to answer.
+pub(crate) fn answer_to(message: &Value) -> Option<Value> {
+    let id = message.get("id").filter(|id| !id.is_null())?;
+    Some(if message["method"] == "ping" {
+        json!({"jsonrpc": "2.0", "id": id, "result": {}})
+    } else {
+        json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}})
+    })
+}
+
+/// A config file's servers, each kept as JSON so one that doesn't read costs only itself.
 #[derive(Deserialize)]
 struct File {
     #[serde(rename = "mcpServers", default)]
-    servers: BTreeMap<String, ServerConfig>,
+    servers: BTreeMap<String, Value>,
+}
+
+/// The servers `text` defines that aren't disabled, and what couldn't be read: the file
+/// itself, or one server whose entry has a wrong shape while the others still load.
+fn parse_file(path: &Path, text: &str) -> (Vec<(String, ServerConfig)>, Vec<String>) {
+    let file = match serde_json::from_str::<File>(text) {
+        Ok(file) => file,
+        Err(error) => {
+            return (
+                Vec::new(),
+                vec![format!(
+                    "{} couldn't be read, so its MCP servers are missing: {error}",
+                    path.display()
+                )],
+            );
+        }
+    };
+    let mut servers = Vec::new();
+    let mut problems = Vec::new();
+    for (name, value) in file.servers {
+        match serde_json::from_value::<ServerConfig>(value) {
+            Ok(server) if server.enabled != Some(false) => servers.push((name, server)),
+            Ok(_) => {}
+            Err(error) => problems.push(format!(
+                "MCP server `{name}` in {} couldn't be read and is missing: {error}",
+                path.display()
+            )),
+        }
+    }
+    (servers, problems)
 }
 
 #[derive(Default)]
@@ -81,6 +124,8 @@ pub struct Mcp {
     off_path: Option<PathBuf>,
     /// Turning a server on or off, to tell the model at its next prompt.
     notes: RefCell<Vec<String>>,
+    /// Config files and servers that couldn't be read, to tell the user at startup.
+    problems: Vec<String>,
 }
 
 /// A server as /mcp lists it.
@@ -99,6 +144,7 @@ impl Mcp {
             .unwrap_or(cwd);
         let mut servers = BTreeMap::new();
         let mut project = BTreeSet::new();
+        let mut problems = Vec::new();
         for (path, cwd, is_project) in [
             (killi_home().join("mcp.json"), home(), false),
             (root.join(".mcp.json"), root.to_path_buf(), true),
@@ -106,23 +152,19 @@ impl Mcp {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            if let Ok(file) = serde_json::from_str::<File>(&text) {
-                for (name, server) in file
-                    .servers
-                    .into_iter()
-                    .filter(|(_, s)| s.enabled != Some(false))
-                {
-                    if is_project {
-                        project.insert(name.clone());
-                    }
-                    servers.insert(
-                        name,
-                        ServerConfig {
-                            cwd: cwd.clone(),
-                            ..server
-                        },
-                    );
+            let (found, unread) = parse_file(&path, &text);
+            problems.extend(unread);
+            for (name, server) in found {
+                if is_project {
+                    project.insert(name.clone());
                 }
+                servers.insert(
+                    name,
+                    ServerConfig {
+                        cwd: cwd.clone(),
+                        ..server
+                    },
+                );
             }
         }
         let off_path = killi_home().join("mcp-off.json");
@@ -130,6 +172,7 @@ impl Mcp {
         Self {
             servers,
             project,
+            problems,
             broker: Some(broker::socket_path()),
             off: RefCell::new(off),
             off_path: Some(off_path),
@@ -281,6 +324,11 @@ impl Mcp {
         Ok(count)
     }
 
+    /// Config files and servers that couldn't be read, for the startup notes.
+    pub fn take_problems(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.problems)
+    }
+
     /// What changed since the model last heard, as notes for its next prompt.
     pub fn take_notes(&self) -> Vec<String> {
         std::mem::take(&mut self.notes.borrow_mut())
@@ -382,7 +430,7 @@ enum Transport {
     /// A directly started server's group stays tracked while it runs, for quitting on a
     /// signal, and is killed whole when the connection goes.
     Lines {
-        writer: tokio::sync::Mutex<Box<dyn AsyncWrite + Unpin + Send>>,
+        writer: Arc<tokio::sync::Mutex<Box<dyn AsyncWrite + Unpin + Send>>>,
         pending: Pending,
         _child: Option<connection::Direct>,
     },

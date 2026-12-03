@@ -751,6 +751,35 @@ fn parallel_calls_that_share_an_index_stay_apart() {
 }
 
 #[test]
+fn calls_that_share_an_index_and_carry_no_id_stay_apart() {
+    let mut reply = Reply::default();
+    let mut sink = |_: Delta| {};
+    let events = [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"grep","arguments":"{\"pattern\":"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"b\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+    ];
+    let mut parser = Parser::default();
+    for event in events {
+        parser
+            .event(&serde_json::from_str(event).unwrap(), &mut reply, &mut sink)
+            .ok()
+            .unwrap();
+    }
+    parser.finish(&mut reply).unwrap();
+    let calls: Vec<_> = reply
+        .tool_calls
+        .iter()
+        .map(|call| (call.name.as_str(), call.arguments.as_str()))
+        .collect();
+    assert_eq!(
+        calls,
+        [("read", r#"{"path":"a"}"#), ("grep", r#"{"pattern":"b"}"#)]
+    );
+}
+
+#[test]
 fn a_calls_id_goes_back_to_the_chat_api_exactly_as_it_came() {
     let carried = format!("call_1__thought__{}+/=", "A".repeat(200));
     let stored = vec![

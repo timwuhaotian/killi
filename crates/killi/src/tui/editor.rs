@@ -67,7 +67,10 @@ impl Editor {
     /// Inserts `s` at the cursor, in place of the selection when there is one.
     pub fn insert(&mut self, s: &str) {
         self.delete_selection();
-        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        let mut s = s.replace("\r\n", "\n").replace('\r', "\n");
+        // A pasted escape or other control character would reach the terminal raw from the
+        // prompt and throw the cursor's column off.
+        s.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
         self.browsing = None;
@@ -473,7 +476,8 @@ const TAB: usize = 4;
 
 /// Where each row of a line after the first begins, as indexes into `chars` (byte offset, char,
 /// width): at the start of the word that would pass `room` columns, or at the character itself
-/// when the row is a single word. Spaces never start a row; one that doesn't fit hangs.
+/// when the row is a single word. A wide character starts a word of its own, as Chinese is
+/// written without spaces. Spaces never start a row; one that doesn't fit hangs.
 fn row_starts(chars: &[(usize, char, usize)], room: usize) -> Vec<usize> {
     let mut starts = Vec::new();
     let (mut row_start, mut word_start, mut width) = (0, 0, 0);
@@ -484,6 +488,9 @@ fn row_starts(chars: &[(usize, char, usize)], room: usize) -> Vec<usize> {
             }
             word_start = k + 1;
             continue;
+        }
+        if k > 0 && text::breaks_between(chars[k - 1].1, c) {
+            word_start = k;
         }
         if width + w > room {
             let at = if word_start > row_start {

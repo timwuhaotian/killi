@@ -18,13 +18,22 @@ pub(super) use search::SearchFlow;
 pub(super) fn session_prompts(first: &str, last: &str) -> String {
     let (first, last) = (one_line(first), one_line(last));
     if first == last {
-        return crate::llm::truncate(&first, 70).to_string();
+        return cut(&first, 70).to_string();
     }
-    format!(
-        "{} → {}",
-        crate::llm::truncate(&first, 32),
-        crate::llm::truncate(&last, 36)
-    )
+    format!("{} → {}", cut(&first, 32), cut(&last, 36))
+}
+
+/// The start of `text` that fits `max` columns, so Chinese gets as much of the row as
+/// English does; cutting by bytes would leave it a third.
+fn cut(text: &str, max: usize) -> &str {
+    let mut wide = 0;
+    for (at, c) in text.char_indices() {
+        wide += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if wide > max {
+            return &text[..at];
+        }
+    }
+    text
 }
 
 fn one_line(prompt: &str) -> String {

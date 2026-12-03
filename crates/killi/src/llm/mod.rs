@@ -587,6 +587,7 @@ impl Client {
         let mut lines = SseLines::default();
         let mut head: Vec<u8> = Vec::new();
         let mut saw_data = false;
+        let mut done = false;
         'stream: while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| {
                 Failure::of(
@@ -627,9 +628,28 @@ impl Client {
                 let data = data.trim();
                 let Some(event) = parse_sse_data(data)? else {
                     parser.done();
+                    done = true;
                     break 'stream;
                 };
                 parser.event(&event, &mut reply, on_delta)?;
+            }
+        }
+        // A last line the server didn't end with a newline is still a line when it reads as
+        // a whole event; a tail that doesn't is a torn one, refused below.
+        let tail = String::from_utf8_lossy(lines.rest()).trim().to_string();
+        let mut tail_read = false;
+        if !done && !tail.is_empty() {
+            let data = if ndjson {
+                Some(tail.as_str())
+            } else {
+                tail.strip_prefix("data:").map(str::trim)
+            };
+            if !ndjson && data == Some("[DONE]") {
+                parser.done();
+                (saw_data, tail_read) = (true, true);
+            } else if let Some(Ok(event)) = data.map(serde_json::from_str::<Value>) {
+                parser.event(&event, &mut reply, on_delta)?;
+                (saw_data, tail_read) = (true, true);
             }
         }
         if !saw_data {
@@ -647,7 +667,9 @@ impl Client {
                 message,
             ));
         }
-        ensure_stream_consumed(lines.rest())?;
+        if !tail_read {
+            ensure_stream_consumed(lines.rest())?;
+        }
         parser.finish(&mut reply)?;
         validate_reply(reply)
     }

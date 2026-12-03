@@ -212,6 +212,18 @@ const QUOTA_CODES: [&str; 2] = ["usage_limit", "billing"];
 /// Words in a rejection body that say the provider refused an image or other media.
 const MEDIA_WORDS: [&str; 2] = ["image", "media"];
 
+/// Whether `lower` has `word` as a word of its own or its plural: "the image is too large"
+/// and `image_url` do, "immediately" doesn't, so a rejection that only happens to spell
+/// "media" inside another word isn't read as one of the conversation's images.
+fn has_word(lower: &str, word: &str) -> bool {
+    lower.match_indices(word).any(|(at, _)| {
+        let before = lower[..at].chars().next_back();
+        let after = lower[at + word.len()..].trim_start_matches('s');
+        !before.is_some_and(char::is_alphabetic)
+            && !after.chars().next().is_some_and(char::is_alphabetic)
+    })
+}
+
 /// Whether a body or a code says a usage allowance ran out rather than that requests
 /// came too fast. The same words for an HTTP body and for a code a stream carried, so
 /// the two paths read one allowance the same way.
@@ -255,7 +267,7 @@ pub(super) fn classify(status: StatusCode, retry_after: Option<Duration>, body: 
         401 | 403 => ErrorKind::Auth,
         402 => ErrorKind::Quota,
         400 | 413 | 422 if OVERFLOW_WORDS.iter().any(|w| lower.contains(w)) => ErrorKind::Overflow,
-        400 | 415 if MEDIA_WORDS.iter().any(|w| lower.contains(w)) => ErrorKind::Media,
+        400 | 415 if MEDIA_WORDS.iter().any(|w| has_word(&lower, w)) => ErrorKind::Media,
         400 | 422 if !model_specific(&lower) => ErrorKind::Invalid,
         _ => ErrorKind::Other,
     };

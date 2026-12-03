@@ -908,3 +908,39 @@ async fn an_http_session_the_server_forgot_is_started_again() {
     assert_eq!(tools["tools"], json!([]));
     assert_eq!(stub.initializes.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn one_unreadable_server_costs_only_itself_and_is_reported() {
+    let path = Path::new("/x/mcp.json");
+    let (servers, problems) = parse_file(
+        path,
+        r#"{"mcpServers": {
+            "bad": {"command": "a", "env": {"PORT": 3000}},
+            "good": {"command": "b"},
+            "off": {"command": "c", "enabled": false}
+        }}"#,
+    );
+    let names: Vec<&str> = servers.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["good"]);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("`bad`"), "{problems:?}");
+
+    let (servers, problems) = parse_file(path, r#"{"mcpServers": {"a": {"command": "b"},}}"#);
+    assert!(servers.is_empty());
+    assert!(problems[0].contains("/x/mcp.json"), "{problems:?}");
+}
+
+#[test]
+fn a_servers_ping_is_answered_and_its_notifications_are_not() {
+    let ping = json!({"jsonrpc": "2.0", "id": 7, "method": "ping"});
+    assert_eq!(
+        answer_to(&ping),
+        Some(json!({"jsonrpc": "2.0", "id": 7, "result": {}}))
+    );
+    let other = json!({"jsonrpc": "2.0", "id": "a", "method": "roots/list"});
+    assert_eq!(answer_to(&other).unwrap()["error"]["code"], -32601);
+    assert_eq!(
+        answer_to(&json!({"jsonrpc": "2.0", "method": "notifications/progress"})),
+        None
+    );
+}

@@ -131,7 +131,11 @@ impl Editor {
                     end_full = row_width >= room;
                 }
                 if span[1] == chars.len() && offset + line.len() == self.cursor {
-                    cursor = if row_width >= room {
+                    cursor = if row_width >= room && offset + line.len() < text.len() {
+                        // Another line follows, so the next row is its start: the cursor
+                        // stays on this row's last column, as a terminal parks it.
+                        (rows.len(), prompt_width + room - 1)
+                    } else if row_width >= room {
                         (rows.len() + 1, prompt_width)
                     } else {
                         (rows.len(), prompt_width + row_width)

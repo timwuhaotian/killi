@@ -108,8 +108,8 @@ pub use sgr::{
 pub(in crate::tui::text) use sgr::{CALL, KEYWORD, NUMBER, STRING, TYPE};
 pub use theme::{THEMES, init_theme, is_light, reads_ground, set_theme, skin_name, truecolor};
 pub use wrap::{
-    Sanitizer, ellipsize, hanging_indent, sanitize, sanitize_row, width, wrap, wrap_words,
-    wrap_words_help,
+    Sanitizer, breaks_between, ellipsize, hanging_indent, sanitize, sanitize_row, width, wrap,
+    wrap_words, wrap_words_help,
 };
 
 #[cfg(test)]

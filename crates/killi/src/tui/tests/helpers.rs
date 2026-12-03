@@ -114,6 +114,31 @@ fn the_resume_list_tells_sessions_that_began_alike_by_where_they_were_left() {
     let row = session_prompts(&long, &long.replace('x', "y"));
     assert_eq!(row.chars().filter(|c| *c == 'x').count(), 32);
     assert_eq!(row.chars().filter(|c| *c == 'y').count(), 36);
+    // Columns, not bytes: Chinese gets the same share of the row.
+    let row = session_prompts(&"修".repeat(60), "done");
+    assert_eq!(row.chars().filter(|c| *c == '修').count(), 16);
+}
+
+#[test]
+fn a_message_that_opens_with_a_path_is_a_prompt() {
+    assert!(matches!(
+        submission("/Users/me/app.log 里的报错是什么意思".into(), Vec::new()),
+        Some(Input::Prompt(..))
+    ));
+    assert!(matches!(
+        submission("/help".into(), Vec::new()),
+        Some(Input::Command(..))
+    ));
+}
+
+#[test]
+fn clip_never_passes_its_width_on_a_wide_character() {
+    for max in 4..16 {
+        let cut = clip("正在分析用户的需求并且考虑下一步", max);
+        assert!(text::width(&cut) <= max, "{cut} at {max}");
+        assert!(cut.ends_with('…'));
+    }
+    assert_eq!(clip("abcdef", 4), "abc…");
 }
 
 #[test]

@@ -266,3 +266,32 @@ fn glob_keeps_the_results_cap_wording_for_max_files() {
     );
     assert_eq!(out.brief, "1000+ files");
 }
+
+#[test]
+fn a_block_of_joined_matches_past_the_budget_still_prints_what_fits() {
+    let contents: String = (0..300)
+        .map(|_| format!("needle {}\n", "x".repeat(600)))
+        .collect();
+    let mut reader = std::io::Cursor::new(contents.as_bytes());
+    let regex = Regex::new("needle").unwrap();
+    let mut out = String::new();
+    let mut matches = 0;
+    let result = stream_content(
+        &mut reader,
+        &regex,
+        1,
+        1000,
+        "x.txt",
+        &mut out,
+        &mut matches,
+    )
+    .unwrap();
+    assert!(matches!(result.stop, Some(Stop::Bytes)));
+    assert!(
+        out.starts_with("x.txt:1: needle"),
+        "{}",
+        &out[..40.min(out.len())]
+    );
+    assert!(out.len() > crate::tools::MAX_BYTES / 2 && out.len() <= crate::tools::MAX_BYTES);
+    assert!(out.ends_with('\n'));
+}

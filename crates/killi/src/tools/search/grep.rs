@@ -157,6 +157,14 @@ impl Block {
 
     fn flush(&mut self, out: &mut String) -> Result<(), Stop> {
         if out.len() + self.text.len() > MAX_BYTES {
+            // The lines that still fit go out: a block of joined matches can pass the
+            // budget on its own, and dropping it whole would answer with nothing.
+            for line in self.text.split_inclusive('\n') {
+                if out.len() + line.len() > MAX_BYTES {
+                    break;
+                }
+                out.push_str(line);
+            }
             return Err(Stop::Bytes);
         }
         out.push_str(&self.text);

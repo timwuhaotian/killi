@@ -340,8 +340,17 @@ impl StreamParser for Parser {
                     .find(|(seen, _)| *seen == index)
                     .map(|(_, slot)| *slot)
                     .filter(|slot| {
-                        let current = &reply.tool_calls[*slot].id;
-                        !named || id.is_none_or(|id| current.is_empty() || current == id)
+                        let current = &reply.tool_calls[*slot];
+                        // With no id to tell calls apart, a name arriving for a slot whose
+                        // call is already whole starts the next call: merging would glue
+                        // two calls' names and arguments together.
+                        let whole = id.is_none()
+                            && !current.name.is_empty()
+                            && serde_json::from_str::<Value>(&current.arguments)
+                                .is_ok_and(|args| args.is_object());
+                        !named
+                            || (!whole
+                                && id.is_none_or(|id| current.id.is_empty() || current.id == id))
                     }),
                 None => match id {
                     Some(id) => reply

@@ -56,6 +56,10 @@ fn removing_models_drops_only_that_providers_stale_ones() {
     assert!(!config.models.contains_key("go/gone"), "{text}");
     assert!(config.models.contains_key("zai/glm-5.3"), "{text}");
     assert!(text.contains("# keep"), "{text}");
+    assert!(
+        text.contains("\n\n# served\n[models.\"go/kept\"]"),
+        "the comment above the next table stays: {text}"
+    );
 }
 
 #[test]
