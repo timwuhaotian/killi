@@ -22,6 +22,10 @@ pub(super) type PendingSuggestion = Pin<Box<dyn Future<Output = Result<String>>>
 /// URL or the reason it failed.
 pub(super) type PendingSearxng = Pin<Box<dyn Future<Output = std::result::Result<String, String>>>>;
 
+/// An `/image` generation on its way: the prompt it draws and the path saved, or why not.
+pub(super) type PendingImage =
+    Pin<Box<dyn Future<Output = (String, std::result::Result<PathBuf, String>)>>>;
+
 /// A question from another session on its way to an answer from this conversation.
 pub(super) type PendingPeerAsk = Pin<Box<dyn Future<Output = PeerAnswer>>>;
 
@@ -113,6 +117,8 @@ pub(super) enum Input {
     Prune(usize),
     /// Applies a /web-search-config pick: the provider, the SearXNG instance and the key.
     Search(String, Option<String>, Option<String>),
+    /// Applies an /image setup, then generates the prompt waiting on it, if any.
+    Image(crate::config::ImageConfig, Option<String>),
     /// Applies a /provider pick: the preset's name and its pasted API key.
     Provider(String, String),
     /// `/provider custom` reads the endpoint's model list: the flow's answers.
@@ -235,6 +241,10 @@ pub(super) struct App {
     pub(super) search: Option<SearchFlow>,
     /// A /provider flow between its questions: the preset being added.
     pub(super) provider: Option<ProviderFlow>,
+    /// An /image flow between its questions.
+    pub(super) image: Option<ImageFlow>,
+    /// An /image generation running beside the session.
+    pub(super) image_gen: Option<PendingImage>,
     /// A /provider custom flow after its list call, while its models are ticked.
     pub(super) custom: Option<CustomFlow>,
     /// The SearXNG instance Docker is starting for that flow, when one is.

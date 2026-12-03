@@ -77,6 +77,7 @@ pub(in crate::tui) enum PickerChoice {
     Mcp(String),
     Prune(usize),
     Search(String),
+    Image(String),
     Provider(String),
     PairModel(Role, String),
     PairEffort(Role, String),
@@ -115,6 +116,7 @@ impl App {
                 self.picker = None;
                 self.update_dismissed();
                 self.custom_cancelled();
+                self.image = None;
                 if let Some(before) = self.theme_before_preview.take() {
                     text::set_theme(&before);
                     follow = true;
@@ -124,6 +126,7 @@ impl App {
                 self.picker = None;
                 self.update_dismissed();
                 self.custom_cancelled();
+                self.image = None;
                 if let Some(before) = self.theme_before_preview.take() {
                     text::set_theme(&before);
                     follow = true;
@@ -194,6 +197,10 @@ impl App {
                         PickerChoice::Prune(keep) => Idle::Input(Input::Prune(keep)),
                         PickerChoice::Search(provider) => {
                             self.search_pick(&provider);
+                            Idle::Continue
+                        }
+                        PickerChoice::Image(preset) => {
+                            self.image_pick(&preset);
                             Idle::Continue
                         }
                         PickerChoice::Provider(preset) => {

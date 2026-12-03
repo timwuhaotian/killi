@@ -2229,3 +2229,48 @@ fn a_press_on_the_turning_k_pushes_it_and_a_press_elsewhere_does_not() {
         "no mark on screen: nothing to push"
     );
 }
+
+#[test]
+fn image_setup_walks_the_answers_and_keeps_the_waiting_prompt() {
+    let mut app = test_app();
+    app.image = Some(ImageFlow::new(
+        crate::config::ImageConfig::default(),
+        Some("a cat".into()),
+    ));
+    app.image_pick("openai");
+    app.editor.clear();
+    app.image_answer("gpt-image-1", false);
+    app.editor.clear();
+    app.image_answer("sk-test", true);
+    app.editor.clear();
+    // A bad size is asked again, not saved.
+    app.image_answer("huge", false);
+    assert!(app.image.is_some() && app.next_input.is_none());
+    app.editor.clear();
+    app.image_answer("1024x1024", false);
+    match app.next_input {
+        Some(Input::Image(config, prompt)) => {
+            assert_eq!(config.base_url.as_deref(), Some("https://api.openai.com/v1"));
+            assert_eq!(config.model.as_deref(), Some("gpt-image-1"));
+            assert_eq!(config.api_key.as_deref(), Some("sk-test"));
+            assert_eq!(config.size.as_deref(), Some("1024x1024"));
+            assert_eq!(prompt.as_deref(), Some("a cat"));
+        }
+        _ => panic!("the setup hands over an Input::Image"),
+    }
+}
+
+#[test]
+fn image_setup_custom_asks_for_its_url_and_checks_it() {
+    let mut app = test_app();
+    app.image = Some(ImageFlow::new(crate::config::ImageConfig::default(), None));
+    app.image_pick("custom");
+    app.editor.clear();
+    app.image_answer("not-a-url", false);
+    let flow = app.image.as_ref().expect("still asking");
+    assert!(flow.base_url.is_none(), "a bad URL is not kept");
+    app.editor.clear();
+    app.image_answer("http://localhost:8080/v1/", false);
+    let flow = app.image.as_ref().expect("on to the model");
+    assert_eq!(flow.base_url.as_deref(), Some("http://localhost:8080/v1"));
+}

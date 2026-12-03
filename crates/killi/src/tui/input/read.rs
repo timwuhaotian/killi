@@ -177,6 +177,25 @@ impl App {
                     self.draw()?;
                     continue;
                 }
+                // An /image generation: the keys stay alive while it runs, and its answer
+                // names the file it saved.
+                made = async { self.image_gen.as_mut().expect("an image is generating").as_mut().await }, if self.image_gen.is_some() => {
+                    self.image_gen = None;
+                    match made.1 {
+                        Ok(path) => {
+                            self.begin(Kind::Note);
+                            self.commit(format!(
+                                "{FAINT}✓{RESET} Image saved: {} ({} KB). @{} shows it to the model.",
+                                tilde(&path),
+                                std::fs::metadata(&path).map_or(0, |m| m.len() / 1024),
+                                path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                            ));
+                        }
+                        Err(e) => self.error(&format!("Image failed: {e}")),
+                    }
+                    self.draw()?;
+                    continue;
+                }
                 // Checking for a newer killi, and installing one, run as tasks beside the
                 // session; their answers are taken here.
                 () = async { tokio::time::sleep_until(self.updates.due.expect("a check is due").into()).await }, if self.updates.due.is_some() && self.updates.check.is_none() => {

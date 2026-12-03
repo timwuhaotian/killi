@@ -32,7 +32,7 @@ pub use custom::{
     suggested_name as custom_suggested_name,
 };
 pub use edit::{
-    remove_models, remove_provider_key, set_advisor_model, set_backup_model, set_mode,
+    remove_models, remove_provider_key, set_advisor_model, set_backup_model, set_image, set_mode,
     set_model_effort, set_search, set_swarm, set_swarm_parallel, set_ui_theme, set_verbosity,
 };
 pub use gemini::{ABOUT as GEMINI_ABOUT, add as add_gemini, ours as gemini_ours};
@@ -99,6 +99,8 @@ pub struct Config {
     pub ui: UiConfig,
     #[serde(default)]
     pub search: SearchConfig,
+    #[serde(default)]
+    pub image: ImageConfig,
     /// `[models_filter.<provider>]`: which of a provider's models are listed, synced and
     /// started. A provider without an entry keeps every model.
     #[serde(default)]
@@ -165,6 +167,42 @@ impl SearchConfig {
         crate::tools::SearchSettings {
             provider: self.provider.clone().unwrap_or_default(),
             url: self.url.clone(),
+            api_key: self
+                .api_key
+                .clone()
+                .or_else(|| {
+                    self.api_key_env
+                        .as_deref()
+                        .and_then(|name| std::env::var(name).ok())
+                })
+                .filter(|key| !key.is_empty()),
+        }
+    }
+}
+
+/// `[image]`: the service behind `/image`, anything that speaks the OpenAI images API
+/// (`POST {base_url}/images/generations`). `/image` with none of this set asks for it step
+/// by step and writes the table itself.
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct ImageConfig {
+    /// Such as "https://api.openai.com/v1".
+    pub base_url: Option<String>,
+    /// Such as "gpt-image-1".
+    pub model: Option<String>,
+    pub api_key: Option<String>,
+    pub api_key_env: Option<String>,
+    /// Such as "1024x1024"; without it the service picks.
+    pub size: Option<String>,
+}
+
+impl ImageConfig {
+    /// What `/image` reads from it: the endpoint, its model, its key — `api_key`, or the
+    /// variable `api_key_env` names — and the size.
+    pub fn settings(&self) -> crate::image::Settings {
+        crate::image::Settings {
+            base_url: self.base_url.clone().unwrap_or_default(),
+            model: self.model.clone().unwrap_or_default(),
+            size: self.size.clone().unwrap_or_default(),
             api_key: self
                 .api_key
                 .clone()

@@ -3,12 +3,14 @@
 use super::*;
 
 mod core;
+mod image;
 mod lists;
 mod menus;
 mod provider;
 mod search;
 
 pub(super) use core::{ModelPick, Picker, PickerChoice};
+pub(super) use image::ImageFlow;
 pub(super) use provider::{CustomFlow, ProviderFlow};
 pub(super) use search::SearchFlow;
 
@@ -60,6 +62,40 @@ pub(super) fn search_options(
         option("keenable", "an API key, or its public endpoint"),
         option("searxng", "your own instance: a URL with the json format"),
     ]
+}
+
+/// The /image setup list: each service preset behind `/image`, what it calls, and a mark on
+/// the one in use.
+pub(super) fn image_options(
+    current: &crate::config::ImageConfig,
+) -> Vec<(String, String, PickerChoice)> {
+    let known = |base: &str| {
+        !base.is_empty()
+            && image::IMAGE_PRESETS
+                .iter()
+                .any(|(_, known, _)| *known == base)
+    };
+    image::IMAGE_PRESETS
+        .iter()
+        .map(|(name, base, model)| {
+            let in_use = match current.base_url.as_deref() {
+                Some(at) if !base.is_empty() => at == *base,
+                Some(at) => !known(at),
+                None => false,
+            };
+            let mark = if in_use { " · in use" } else { "" };
+            let what = if base.is_empty() {
+                "any OpenAI-compatible endpoint: a base URL and a model".to_string()
+            } else {
+                format!("{base} · {model}")
+            };
+            (
+                name.to_string(),
+                format!("{what}{mark}"),
+                PickerChoice::Image(name.to_string()),
+            )
+        })
+        .collect()
 }
 
 /// What `/swarm ` offers: its two modes and a few subagent counts, each chosen into the prompt.

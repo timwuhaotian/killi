@@ -145,6 +145,12 @@ pub(super) const COMMANDS: &[Command] = &[
         about: "Turn MCP servers on or off, or re-authenticate one",
     },
     Command {
+        name: "image",
+        aliases: &[],
+        args: "[<prompt>|config]",
+        about: "Generate an image into this folder; config (or no setup yet) asks for the service first",
+    },
+    Command {
         name: "web-search-config",
         aliases: &[],
         args: "",

@@ -119,6 +119,11 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
   without an instance offers to start one with Docker (container `killi-searxng`, localhost
   only, settings killi writes under `~/.killi/searxng`), reusing anything already answering
   on the port.
+- `[image]`: `base_url` (such as "https://api.openai.com/v1"; `/image` calls
+  `{base_url}/images/generations`), `model`, `api_key` or `api_key_env`, and an optional
+  `size` ("1024x1024"). `/image` with none of it asks step by step and writes the table
+  itself; `/image config` redoes the setup. `/image`'s own setup applies at once; a hand
+  edit takes `/reload` or the next killi start.
 
 An MCP server in `mcp.json` has `command`, `args`, `env` (stdio) or `url`, `headers`,
 `bearerTokenEnvVar` (HTTP), plus `enabled` (false leaves it out) and `toolTimeoutMs`.

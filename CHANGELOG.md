@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.12.5 — 2026-12-03
+
+- `/image [<prompt>|config]` generates a picture into the working folder through any service that speaks the OpenAI images API. With no `[image]` table (or with `config`) it sets the service up step by step — a preset (OpenAI, xAI, SiliconFlow) or any endpoint, then its model, key and size — writes `[image]` to the config and goes on to draw the prompt that waited on it. The generation runs beside the session and reports the saved `image-<time>.png` path; `@`-naming it shows it to the model.
+
 ## 0.12.4 — 2026-12-03
 
 - The stricter resend after a provider rejects a request's shape also leaves out a tool call no result answers, so Anthropic's “`tool_use` ids were found without `tool_result` blocks” is cured by the resend instead of ending the turn.

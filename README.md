@@ -376,7 +376,8 @@ tab picks up where it was. `/new` starts a fresh one.
 Commands: `/provider [name]` (add a provider from a pasted key), `/model [alias]`, `/theme [name]` (color theme),
 `/backup-model [alias]` (the fallback when the primary keeps failing),
 `/advisor [alias|off]` (a stronger model the session's model can ask for advice), `/mcp [server|auth <server>]`
-(turn servers on or off; `auth` restarts one so it can re-authenticate itself), `/web-search-config`, `/effort [level]` (thinking effort),
+(turn servers on or off; `auth` restarts one so it can re-authenticate itself), `/web-search-config`,
+`/image [<prompt>|config]` (generate an image into this folder; the first run sets the service up), `/effort [level]` (thinking effort),
 `/new` (or `/clear`), `/resume`, `/btw <question>` (a side question, never kept),
 `/schedule <interval> <task>`, `/compact [focus]`, `/recap`, `/undo`, `/plan`,
 `/swarm [task|on|off|parallel <n>]`,
@@ -548,6 +549,20 @@ most three between two prompts. `[agent] peers = false` keeps a session to itsel
   [search]
   provider = "keenable"
   api_key_env = "KEENABLE_API_KEY"   # optional
+  ```
+
+- **Images:** `/image <prompt>` generates a picture into the working folder through any
+  service that speaks the OpenAI images API. With no `[image]` table it asks step by step —
+  a preset (OpenAI, xAI, SiliconFlow) or any endpoint, then the model, the key and a size —
+  writes the table and draws the picture asked for; `/image config` sets it up again.
+  By hand:
+
+  ```toml
+  [image]
+  base_url = "https://api.openai.com/v1"   # /images/generations is called on it
+  model = "gpt-image-1"
+  api_key_env = "OPENAI_API_KEY"   # or: api_key = "..."
+  size = "1024x1024"   # optional
   ```
 
   `fetch_url` also renders pages that need JavaScript, takes screenshots of them (`screenshot`,

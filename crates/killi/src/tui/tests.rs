@@ -96,6 +96,8 @@ pub(super) fn test_app() -> App {
         picker: None,
         theme_before_preview: None,
         search: None,
+        image: None,
+        image_gen: None,
         provider: None,
         custom: None,
         searxng: None,

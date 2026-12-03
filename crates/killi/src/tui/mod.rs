@@ -106,7 +106,7 @@ use format::{
 use input::newline_key;
 use notify::{TermState, copy_to_clipboard, first_line, notify, report};
 use pair::{pair_kickoff, pair_pick, pair_turn};
-use picker::{CustomFlow, ModelPick, Picker, PickerChoice, ProviderFlow, SearchFlow};
+use picker::{CustomFlow, ImageFlow, ModelPick, Picker, PickerChoice, ProviderFlow, SearchFlow};
 use rows::{
     aside_rows, ask_rows, choice_rows, diff_rows, first_sentence, handoff, help_rows, hidden_row,
     hint_row, is_bookkeeping, key_hints, label, overview_rows, placeholder, prompt_rows,

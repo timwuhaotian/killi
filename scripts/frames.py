@@ -86,6 +86,8 @@ SCENES = {
     "files": dict(keys=["fix @sl"]),
     "picker": dict(keys=["/model\r"]),
     "provider": dict(keys=["/provider\r"] + ["\x1b[B"] * 5),
+    "image": dict(keys=["/image a cat on a roof\r"], until="Image service"),
+    "image-setup": dict(keys=["/image a cat on a roof\r", "WAITFOR:Image service", "\r"], until="Image model:"),
     "theme": dict(keys=["/theme\r"] + ["\x1b[B"] * 9),
     "conv": dict(keys=[FIX], until="fills it"),
     "readme": dict(keys=["The slugify test fails. Fix it and run the tests.\r"], until="fills it"),

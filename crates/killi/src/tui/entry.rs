@@ -466,6 +466,31 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                     Err(e) => app.error_from("/web-search-config", &e),
                 }
             }
+            Input::Image(pick, prompt) => {
+                let path = crate::config::killi_home().join("config.toml");
+                let written = crate::config::set_image(
+                    &path,
+                    pick.base_url.as_deref().unwrap_or_default(),
+                    pick.model.as_deref().unwrap_or_default(),
+                    pick.api_key.as_deref(),
+                    pick.size.as_deref(),
+                );
+                match written {
+                    Ok(()) => {
+                        let settings = pick.settings();
+                        app.notice(&format!(
+                            "Image: {} at {}, here and in new sessions. /image config changes it.",
+                            settings.model, settings.base_url
+                        ));
+                        session.set_image(pick);
+                        match prompt {
+                            Some(prompt) => app.start_image(settings, prompt),
+                            None => app.image_prompt(session.config().image.clone()),
+                        }
+                    }
+                    Err(e) => app.error_from("/image", &e),
+                }
+            }
             Input::PairModel(role, alias) => {
                 pair_pick(&mut app, session.config(), role, &alias, false)
             }

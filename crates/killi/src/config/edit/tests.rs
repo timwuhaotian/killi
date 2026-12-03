@@ -176,6 +176,42 @@ fn setting_search_adds_the_table_at_the_end() {
 }
 
 #[test]
+fn setting_image_adds_then_replaces_the_table_and_keeps_the_rest() {
+    let root = crate::test_temp::TempDir::new("killi-image");
+    let path = root.join("config.toml");
+    std::fs::write(&path, "# my config\ndefault_model = \"test/model\"\n").unwrap();
+
+    super::set_image(&path, "https://api.openai.com/v1", "gpt-image-1", Some("the-key"), Some("1024x1024")).unwrap();
+    let config: super::Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        (
+            config.image.base_url.as_deref(),
+            config.image.model.as_deref(),
+            config.image.api_key.as_deref(),
+            config.image.size.as_deref()
+        ),
+        (
+            Some("https://api.openai.com/v1"),
+            Some("gpt-image-1"),
+            Some("the-key"),
+            Some("1024x1024")
+        )
+    );
+
+    // Again with no key or size: those lines go, the rest of the file stays.
+    super::set_image(&path, "http://localhost:8080/v1", "flux", None, None).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("# my config\n"), "{text}");
+    assert!(!text.contains("the-key"), "{text}");
+    let config: super::Config = toml::from_str(&text).unwrap();
+    assert_eq!(
+        (config.image.model.as_deref(), config.image.api_key.as_deref(), config.image.size.as_deref()),
+        (Some("flux"), None, None)
+    );
+    assert!(config.image.settings().configured());
+}
+
+#[test]
 fn choosing_a_model_rewrites_the_default_model_line() {
     let root = crate::test_temp::TempDir::new("killi-choose-default");
     let path = root.join("config.toml");

@@ -6,6 +6,7 @@ mod crash;
 mod fs_atomic;
 mod goal;
 mod hooks;
+mod image;
 mod later;
 mod live;
 mod llm;

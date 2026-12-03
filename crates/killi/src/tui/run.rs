@@ -426,6 +426,19 @@ pub(super) async fn handle_command(
             }
         }
         "mcp" => app.next_input = Some(Input::Mcp(arg.to_string(), false)),
+        "image" if arg == "config" => app.open_image_picker(session.config(), None),
+        "image" => {
+            let settings = session.config().image.settings();
+            if !settings.configured() {
+                app.notice("No image service is set up yet: a few answers first, then the picture. Esc stops the setup.");
+                let prompt = (!arg.is_empty()).then(|| arg.to_string());
+                app.open_image_picker(session.config(), prompt);
+            } else if arg.is_empty() {
+                app.image_prompt(session.config().image.clone());
+            } else {
+                app.start_image(settings, arg.to_string());
+            }
+        }
         "web-search-config" if arg.is_empty() => app.open_search_picker(session.config()),
         "web-search-config" => {
             let provider = arg.to_lowercase();

@@ -77,6 +77,12 @@ impl Setup {
         self.config.search = search;
     }
 
+    /// Applies an `[image]` setup from `/image`, so later `/image` calls in this run use it
+    /// without a reload.
+    pub fn set_image(&mut self, image: crate::config::ImageConfig) {
+        self.config.image = image;
+    }
+
     /// Applies a `/backup-model` pick: sessions started later in this run of killi begin on
     /// it too, as every later run of killi does from the config file.
     pub fn set_backup_model(&mut self, alias: Option<&str>) {

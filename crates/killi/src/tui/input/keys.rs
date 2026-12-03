@@ -163,6 +163,7 @@ impl App {
                 let asking = self.asking.take().expect("a question is open");
                 if asking.internal {
                     self.search = None;
+                    self.image = None;
                     self.provider = None;
                 } else {
                     report(TermState::Working, "");
@@ -270,6 +271,9 @@ impl App {
         if asking.internal {
             if let Some(flow) = self.provider.take() {
                 return self.provider_answer(flow, &answer);
+            }
+            if self.image.is_some() {
+                return self.image_answer(&answer, asking.secret);
             }
             return self.search_answer(&answer, asking.secret);
         }
