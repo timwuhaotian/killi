@@ -45,6 +45,14 @@ fn main() {
 
     println!("cargo::rustc-link-search=native={}", out.display());
     println!("cargo::rustc-link-lib=static=kil");
+    let runtime = Command::new("/usr/bin/clang")
+        .arg("--print-runtime-dir")
+        .output()
+        .expect("failed to locate Clang runtime");
+    assert!(runtime.status.success(), "{}", runtime.status);
+    let runtime = String::from_utf8(runtime.stdout).unwrap();
+    println!("cargo::rustc-link-search=native={}", runtime.trim());
+    println!("cargo::rustc-link-lib=static=clang_rt.osx");
     println!("cargo::rustc-link-lib=objc");
     for framework in [
         "CoreFoundation",
