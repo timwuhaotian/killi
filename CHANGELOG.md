@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.13.1 — 2026-12-20
+
+- Completed tool calls now show a tool-specific symbol instead of the same tick: files, edits, shell commands, searches, web requests, memory, subagents, skills, MCP and computer control each have their own mark. Failures keep the cross and running calls keep their spinner.
+
 ## 0.13.0 — 2026-12-20
 
 - On macOS 14+, use `/computer-use once com.apple.TextEdit` to let a vision model work with TextEdit for one turn. Omit `once` for the current session. `/computer-use` shows status and `/computer-use off` revokes access.

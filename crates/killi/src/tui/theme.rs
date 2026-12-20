@@ -70,7 +70,8 @@ impl App {
         rows.extend(prompt_rows("make the failing test pass", width));
         rows.push(fit(
             &format!(
-                "{LAGOON}✓{RESET} {} {DIM}· 12ms{RESET}",
+                "{LAGOON}{}{RESET} {} {DIM}· 12ms{RESET}",
+                tool_icon("read"),
                 tool_summary("read src/main.rs", false)
             ),
             width,

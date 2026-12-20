@@ -182,6 +182,61 @@ fn the_status_line_drops_detail_before_the_model_as_it_narrows() {
 }
 
 #[test]
+fn tool_icons_distinguish_builtins_mcp_and_unknown_tools_in_one_cell() {
+    let builtins = [
+        ("read", "▤"),
+        ("write", "✎"),
+        ("edit", "±"),
+        ("bash", "›"),
+        ("task_output", "↳"),
+        ("task_stop", "■"),
+        ("agent_message", "→"),
+        ("grep", "⌕"),
+        ("glob", "✱"),
+        ("fetch_url", "↓"),
+        ("web_search", "◎"),
+        ("todo_write", "☑"),
+        ("later", "⇢"),
+        ("memory", "◆"),
+        ("ask_user_question", "?"),
+        ("exit_plan_mode", "↗"),
+        ("agent", "♙"),
+        ("agent_swarm", "⁙"),
+        ("skill", "✦"),
+        ("advisor", "☼"),
+        ("computer", "▣"),
+    ];
+    for (name, expected) in builtins {
+        assert_eq!(tool_icon(name), expected, "{name}");
+    }
+    for name in ["mcp", "mcp__github", "mcp__github__search"] {
+        assert_eq!(tool_icon(name), "⌘", "{name}");
+    }
+    assert_eq!(tool_icon("native_tool"), "◇");
+    assert_eq!(tool_icon("unknown_tool"), "◇");
+    assert_eq!(tool_icon(""), "◇");
+    let icons: Vec<String> = builtins
+        .iter()
+        .map(|(name, _)| tool_icon(name).to_string())
+        .chain(
+            ["mcp", "mcp__github", "native_tool", "unknown_tool"]
+                .map(|name| tool_icon(name).to_string()),
+        )
+        .collect();
+    assert!(icons.iter().all(|icon| text::width(icon) <= 1), "{icons:?}");
+    for pair in builtins.windows(2) {
+        assert_ne!(
+            tool_icon(pair[0].0),
+            tool_icon(pair[1].0),
+            "{} and {}",
+            pair[0].0,
+            pair[1].0
+        );
+    }
+    assert!(builtins.iter().all(|(name, _)| tool_icon(name) != "⌘"));
+}
+
+#[test]
 fn tool_rows_bold_the_name_mute_the_folders_and_hang_output_off_a_gutter() {
     assert_eq!(
         tool_summary("read src/lib.rs", false),

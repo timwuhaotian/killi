@@ -85,7 +85,7 @@ impl App {
                 let _ = self.reasoning.finish();
                 self.notice(&format!("the partial reply was discarded; {reason}"));
             }
-            Event::ToolStart { id, summary, .. } => {
+            Event::ToolStart { id, name, summary } => {
                 let summary = text::sanitize_row(&summary).into_owned();
                 if summary == "later" || summary.starts_with("later ") {
                     self.later_noted = true;
@@ -95,6 +95,7 @@ impl App {
                 self.begin(Kind::Tool);
                 self.running.push(Running {
                     id,
+                    icon: tool_icon(&name),
                     summary,
                     label: None,
                     started: Instant::now(),
@@ -113,13 +114,14 @@ impl App {
                 }
                 let running = self.take_running(&id);
                 let elapsed = running.as_ref().map(|r| r.started.elapsed());
+                let icon = running.as_ref().map_or("◇", |r| r.icon);
                 let summary = running.map(|r| r.summary).unwrap_or_default();
                 if is_bookkeeping(&summary, is_error) {
                     return;
                 }
                 let brief = text::sanitize_row(&brief);
                 let output = text::sanitize(&output);
-                self.tool_line(None, &summary, is_error, &brief, elapsed);
+                self.tool_line(None, icon, &summary, is_error, &brief, elapsed);
                 if display.is_none() && summary.starts_with("bash ") {
                     self.output_preview(&output, is_error);
                 }
@@ -253,7 +255,9 @@ impl App {
             .filter(|slot| self.swarm.as_ref().is_some_and(|s| s.id == slot.swarm))
             .map(|slot| slot.index);
         match event {
-            Event::ToolStart { id, summary, .. } => match (member, &mut self.swarm) {
+            Event::ToolStart {
+                id, name, summary, ..
+            } => match (member, &mut self.swarm) {
                 (Some(index), Some(swarm)) => {
                     let summary = text::sanitize_row(&summary);
                     if !is_bookkeeping(&summary, false) {
@@ -264,6 +268,7 @@ impl App {
                     let summary = text::sanitize_row(&summary).into_owned();
                     self.running.push(Running {
                         id: sub_key(&label, &id),
+                        icon: tool_icon(&name),
                         summary,
                         label: Some(label),
                         started: Instant::now(),
@@ -278,10 +283,12 @@ impl App {
             } if member.is_none() => {
                 let running = self.take_running(&sub_key(&label, &id));
                 let elapsed = running.as_ref().map(|r| r.started.elapsed());
+                let icon = running.as_ref().map_or("◇", |r| r.icon);
                 let summary = running.map(|r| r.summary).unwrap_or_default();
                 if !is_bookkeeping(&summary, is_error) {
                     self.tool_line(
                         Some(&label),
+                        icon,
                         &summary,
                         is_error,
                         &text::sanitize_row(&brief),
@@ -349,6 +356,7 @@ impl App {
     pub(super) fn tool_line(
         &mut self,
         label: Option<&str>,
+        icon: &str,
         summary: &str,
         is_error: bool,
         brief: &str,
@@ -360,10 +368,10 @@ impl App {
                 format!(" {DANGER}{brief}{RESET}"),
             )
         } else if brief.is_empty() {
-            (format!("{LAGOON}✓{RESET}"), String::new())
+            (format!("{LAGOON}{icon}{RESET}"), String::new())
         } else {
             (
-                format!("{LAGOON}✓{RESET}"),
+                format!("{LAGOON}{icon}{RESET}"),
                 format!(" {DIM}· {brief}{RESET}"),
             )
         };

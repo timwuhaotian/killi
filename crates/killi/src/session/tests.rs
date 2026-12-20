@@ -102,12 +102,14 @@ fn a_resumed_session_shows_prompts_text_and_tool_calls_in_order() {
             Replayed::Prompt("fix it".into()),
             Replayed::Text("Looking.".into()),
             Replayed::Tool {
+                name: "bash".into(),
                 summary: "bash ls".into(),
                 output: "a\nb\n[Command exited with code 2]".into(),
                 is_error: true,
                 brief: "Command exited with code 2".into()
             },
             Replayed::Tool {
+                name: "read".into(),
                 summary: "read a.rs".into(),
                 output: "1\tfn main() {}".into(),
                 is_error: false,
@@ -115,6 +117,34 @@ fn a_resumed_session_shows_prompts_text_and_tool_calls_in_order() {
             },
             Replayed::Text("Done.".into()),
         ]
+    );
+}
+
+#[test]
+fn a_replay_keeps_a_read_tools_name_for_its_icon() {
+    let mut log = loaded(vec![
+        json!({"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"/w/a.rs\"}"}},
+        ]}),
+        json!({"role": "tool", "tool_call_id": "c1", "content": "1\tfn main() {}"}),
+    ]);
+    log.tools.insert(
+        "c1".into(),
+        ToolEnd {
+            is_error: false,
+            brief: "1 line".into(),
+        },
+    );
+    let shown = replay(&log, Path::new("/w"), 10);
+    assert_eq!(
+        shown,
+        [Replayed::Tool {
+            name: "read".into(),
+            summary: "read a.rs".into(),
+            output: "1\tfn main() {}".into(),
+            is_error: false,
+            brief: "1 line".into(),
+        }]
     );
 }
 

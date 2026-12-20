@@ -26,11 +26,15 @@ impl Agent {
         let args = match parse_args(call) {
             Ok(args) => args,
             Err(why) => {
-                self.tool_start(id, "agent_swarm (invalid arguments)");
+                self.tool_start(id, "agent_swarm", "agent_swarm (invalid arguments)");
                 return (invalid_arguments(call, &why, false), None);
             }
         };
-        self.tool_start(id, &tools::summary("agent_swarm", &args, &self.ctx.cwd));
+        self.tool_start(
+            id,
+            "agent_swarm",
+            &tools::summary("agent_swarm", &args, &self.ctx.cwd),
+        );
         let before = self
             .hook(
                 "PreToolUse",

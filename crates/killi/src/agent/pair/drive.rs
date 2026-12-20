@@ -17,8 +17,9 @@ fn forward_sink(parent: &Sink, role: Role) -> Sink {
     Rc::new(move |event| {
         let tag = |id: String| format!("{prefix}:{id}");
         match event {
-            Event::ToolStart { id, summary } => parent(Event::ToolStart {
+            Event::ToolStart { id, name, summary } => parent(Event::ToolStart {
                 id: tag(id),
+                name,
                 summary,
             }),
             Event::ToolEnd {

@@ -111,7 +111,7 @@ use rows::{
     aside_rows, ask_rows, choice_rows, diff_rows, first_sentence, handoff, help_rows, hidden_row,
     hint_row, is_bookkeeping, key_hints, label, overview_rows, placeholder, prompt_rows,
     question_rows, queued_row, recap_rows, rule, shorten_path, snapshot_rows, tilde, title_rule,
-    tool_summary, tool_text, working_rows, wrap_items,
+    tool_icon, tool_summary, tool_text, working_rows, wrap_items,
 };
 use run::{
     command_turn, flush_recap, handle_command, next_incoming, peer_label, prompt_turn,

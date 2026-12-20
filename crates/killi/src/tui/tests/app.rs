@@ -142,6 +142,7 @@ fn a_rate_limited_swarm_member_shows_what_it_waits_on() {
     ));
     app.running.push(Running {
         id: "call_1".into(),
+        icon: tool_icon("agent_swarm"),
         summary: "agent_swarm Review".into(),
         label: None,
         started: Instant::now(),
@@ -625,6 +626,16 @@ fn the_theme_picker_shows_a_specimen_of_the_previewed_theme() {
             rows.iter().all(|row| text::width(row) <= width),
             "specimen fits {width}x{height}"
         );
+        if width == 118 {
+            let success = rows
+                .iter()
+                .find(|row| unstyled(row) == "▤ read src/main.rs · 12ms")
+                .expect("the specimen's success sample uses the read icon");
+            assert!(
+                success.contains(&format!("{LAGOON}▤{RESET}")),
+                "{success:?}"
+            );
+        }
         let shown = rows
             .iter()
             .map(|row| unstyled(row))
@@ -733,6 +744,7 @@ fn a_plan_waiting_for_approval_reads_as_waiting_on_you() {
     app.busy = Some(Instant::now());
     app.running.push(Running {
         id: "1".into(),
+        icon: tool_icon("exit_plan_mode"),
         summary: "exit_plan_mode the plan".into(),
         label: None,
         started: Instant::now(),
@@ -1014,6 +1026,178 @@ fn the_working_island_counts_output_as_it_streams_and_settles_on_usage() {
 }
 
 #[test]
+fn a_successful_tool_line_uses_its_icon_in_lagoon() {
+    let mut app = test_app();
+    app.tool_line(
+        None,
+        tool_icon("read"),
+        "read src/main.rs",
+        false,
+        "12 lines",
+        Some(Duration::from_millis(1_200)),
+    );
+    let row = app
+        .pending
+        .iter()
+        .find(|row| !unstyled(row).is_empty())
+        .expect("the tool row");
+    assert_eq!(unstyled(row), "▤ read src/main.rs · 12 lines · 1.2s");
+    assert!(row.contains(&format!("{LAGOON}▤{RESET}")), "{row:?}");
+    assert!(row.contains(&format!("{DIM}· 12 lines{RESET}")), "{row:?}");
+    assert!(row.contains(&format!("{DIM}· 1.2s{RESET}")), "{row:?}");
+}
+
+#[test]
+fn a_failed_tool_line_keeps_the_bold_danger_cross_instead_of_its_icon() {
+    let mut app = test_app();
+    app.tool_line(
+        None,
+        tool_icon("bash"),
+        "bash cargo test",
+        true,
+        "1 failed",
+        Some(Duration::from_secs(2)),
+    );
+    let row = app
+        .pending
+        .iter()
+        .find(|row| !unstyled(row).is_empty())
+        .expect("the tool row");
+    assert_eq!(unstyled(row), "✗ $ cargo test 1 failed · 2.0s");
+    assert!(
+        row.starts_with(&format!("{BOLD}{DANGER}✗{RESET}")),
+        "{row:?}"
+    );
+    assert!(row.contains(&format!("{DANGER}1 failed{RESET}")), "{row:?}");
+    assert!(!row.contains(tool_icon("bash")), "{row:?}");
+}
+
+#[test]
+fn labelled_tool_lines_keep_their_marks_and_fit_at_every_width() {
+    for width in [118, 80, 60] {
+        for is_error in [false, true] {
+            let mut app = test_app();
+            app.width = width;
+            app.tool_line(
+                Some("agent"),
+                tool_icon("read"),
+                "read src/a/very/long/path/that/needs/clipping/main.rs",
+                is_error,
+                "12 lines",
+                Some(Duration::from_millis(1_200)),
+            );
+            let row = app
+                .pending
+                .iter()
+                .find(|row| !unstyled(row).is_empty())
+                .expect("the tool row");
+            let shown = unstyled(row);
+            assert!(text::width(row) <= width, "{width}: {shown}");
+            assert!(shown.starts_with("  ↳ agent:"), "{width}: {shown}");
+            assert!(
+                shown.contains(if is_error { "✗" } else { "▤" }),
+                "{width}: {shown}"
+            );
+            if width == 118 {
+                assert!(
+                    shown.ends_with(if is_error {
+                        "12 lines · 1.2s"
+                    } else {
+                        "· 12 lines · 1.2s"
+                    }),
+                    "{width}: {shown}"
+                );
+                assert!(
+                    shown.contains("read src/a/very/long/path/that/needs/clipping/main.rs"),
+                    "{shown}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn tool_events_use_the_started_tools_icon_for_main_and_subagent_rows() {
+    let mut app = test_app();
+    app.on_agent(Event::ToolStart {
+        id: "r".into(),
+        name: "read".into(),
+        summary: "read a.rs".into(),
+    });
+    app.on_agent(Event::ToolEnd {
+        id: "r".into(),
+        is_error: false,
+        brief: "1 line".into(),
+        display: None,
+        output: "1\tfn main() {}".into(),
+    });
+    for (id, name, summary) in [("w", "write", "write b.rs"), ("e", "edit", "edit c.rs")] {
+        app.on_agent(Event::Sub {
+            label: "child".into(),
+            slot: None,
+            event: Box::new(Event::ToolStart {
+                id: id.into(),
+                name: name.into(),
+                summary: summary.into(),
+            }),
+        });
+        app.on_agent(Event::Sub {
+            label: "child".into(),
+            slot: None,
+            event: Box::new(Event::ToolEnd {
+                id: id.into(),
+                is_error: false,
+                brief: "1 line".into(),
+                display: None,
+                output: String::new(),
+            }),
+        });
+    }
+    let shown: Vec<String> = app
+        .pending
+        .iter()
+        .map(|row| unstyled(row))
+        .filter(|row| !row.is_empty())
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "▤ read a.rs · 1 line",
+            "  ↳ child: ✎ write b.rs · 1 line",
+            "  ↳ child: ± edit c.rs · 1 line",
+        ]
+    );
+}
+
+#[test]
+fn a_live_running_tool_row_keeps_the_spinner_instead_of_its_completion_icon() {
+    let mut app = test_app();
+    app.busy = Some(Instant::now());
+    app.width = 80;
+    app.running.push(Running {
+        id: "1".into(),
+        icon: tool_icon("read"),
+        summary: "read src/main.rs".into(),
+        label: None,
+        started: Instant::now(),
+    });
+    for (spinner, frame) in QUARTER.iter().enumerate() {
+        app.spinner = spinner;
+        let (rows, _, _) = app.live();
+        let shown: Vec<String> = rows.iter().map(|row| unstyled(row)).collect();
+        let row = shown
+            .iter()
+            .find(|row| row.contains("src/main.rs"))
+            .expect("the running tool has a row");
+        assert!(row.starts_with(&format!("{frame} read")), "{row}");
+        assert!(!row.contains(tool_icon("read")), "{row}");
+        assert!(row.ends_with("· 0s"), "{row}");
+        assert!(rows.iter().all(|row| text::width(row) <= 80), "{shown:?}");
+    }
+    assert!(app.pending.is_empty());
+}
+
+#[test]
 fn a_running_snapshot_shows_a_whole_renaissance_word_not_snapshot() {
     let mut app = test_app();
     app.busy = Some(Instant::now());
@@ -1039,6 +1223,7 @@ fn a_full_live_area_shrinks_tasks_and_queue_before_the_running_call() {
     app.busy = Some(Instant::now());
     app.running.push(Running {
         id: "1".into(),
+        icon: tool_icon("bash"),
         summary: "bash cargo test".into(),
         label: None,
         started: Instant::now(),
@@ -1080,6 +1265,7 @@ fn parallel_subagents_with_the_same_call_id_keep_their_own_rows() {
     let mut app = test_app();
     let start = |id: &str| Event::ToolStart {
         id: id.into(),
+        name: "bash".into(),
         summary: "bash make".into(),
     };
     let end = |id: &str| Event::ToolEnd {

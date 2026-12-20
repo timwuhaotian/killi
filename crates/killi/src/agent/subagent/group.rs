@@ -37,7 +37,7 @@ impl Agent {
             let args = match parse_args(call) {
                 Ok(args) => args,
                 Err(why) => {
-                    self.tool_start(id, "agent (invalid arguments)");
+                    self.tool_start(id, "agent", "agent (invalid arguments)");
                     jobs.push(Err(invalid_arguments(call, &why, false)));
                     labels.push(String::new());
                     hooked.push(None);
@@ -49,7 +49,7 @@ impl Agent {
                 .unwrap_or("subagent")
                 .to_string();
             labels.push(label.clone());
-            self.tool_start(id, &tools::summary("agent", &args, &self.ctx.cwd));
+            self.tool_start(id, "agent", &tools::summary("agent", &args, &self.ctx.cwd));
             let before = self
                 .hook(
                     "PreToolUse",

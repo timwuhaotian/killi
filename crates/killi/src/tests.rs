@@ -132,9 +132,10 @@ fn printed(events: Vec<agent::Event>) -> (String, String) {
     (out.text(), err.text())
 }
 
-fn tool_start(id: &str, summary: &str) -> agent::Event {
+fn tool_start(id: &str, name: &str, summary: &str) -> agent::Event {
     agent::Event::ToolStart {
         id: id.into(),
+        name: name.into(),
         summary: summary.into(),
     }
 }
@@ -192,7 +193,7 @@ fn a_retried_attempt_after_a_tool_keeps_the_separator() {
     let before = || {
         vec![
             Event::Text("First.".into()),
-            tool_start("1", "read a"),
+            tool_start("1", "read", "read a"),
             tool_end("1", false),
         ]
     };
@@ -253,15 +254,15 @@ fn a_retried_continuation_keeps_the_part_already_recorded() {
 #[test]
 fn parallel_calls_get_a_line_each_and_their_own_marks() {
     let (_, err) = printed(vec![
-        tool_start("1", "read a"),
-        tool_start("2", "read b"),
+        tool_start("1", "read", "read a"),
+        tool_start("2", "read", "read b"),
         tool_end("1", true),
         tool_end("2", false),
     ]);
     assert_eq!(err, "● read a\n● read b\n✗ read a\n");
     let (_, err) = printed(vec![
-        tool_start("1", "read a"),
-        tool_start("2", "read b"),
+        tool_start("1", "read", "read a"),
+        tool_start("2", "read", "read b"),
         tool_end("2", true),
         tool_end("1", false),
     ]);
@@ -272,13 +273,13 @@ fn parallel_calls_get_a_line_each_and_their_own_marks() {
 fn a_notice_or_a_subagent_retry_starts_its_own_line() {
     use agent::Event;
     let (_, err) = printed(vec![
-        tool_start("1", "bash ls"),
+        tool_start("1", "bash", "bash ls"),
         Event::Notice("PreToolUse hook failed".into()),
         tool_end("1", false),
     ]);
     assert_eq!(err, "● bash ls\nPreToolUse hook failed\n");
     let (_, err) = printed(vec![
-        tool_start("1", "agent look"),
+        tool_start("1", "agent", "agent look"),
         Event::Sub {
             label: "look".into(),
             slot: None,
@@ -306,7 +307,7 @@ fn a_closed_stdout_or_stderr_ends_the_output_without_a_panic() {
     printer.halt_on(halt.clone());
     printer.event(Event::Text("an answer".into()));
     assert!(!printer.closed(), "nothing was written yet");
-    printer.event(tool_start("1", "read a"));
+    printer.event(tool_start("1", "read", "read a"));
     assert!(printer.closed());
     printer.event(Event::Text("more".into()));
     printer.event(Event::Notice("a note".into()));

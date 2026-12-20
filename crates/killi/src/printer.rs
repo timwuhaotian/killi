@@ -206,7 +206,7 @@ impl Printer {
             }
             // The recorded part is the reply's for good: a continuation's retry keeps it.
             Event::Settled => self.flush_attempt(),
-            Event::ToolStart { id, summary } => {
+            Event::ToolStart { id, summary, .. } => {
                 if self.last == Last::Text {
                     self.end_text();
                     self.out("\n");

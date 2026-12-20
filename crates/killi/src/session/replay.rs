@@ -40,6 +40,7 @@ pub enum Replayed {
     Prompt(String),
     Text(String),
     Tool {
+        name: String,
         summary: String,
         output: String,
         is_error: bool,
@@ -99,6 +100,7 @@ pub fn replay(loaded: &Loaded, cwd: &Path, keep: usize) -> Vec<Replayed> {
                         None => guess_end(&output),
                     };
                     shown.push(Replayed::Tool {
+                        name: name.to_string(),
                         summary: crate::tools::summary(name, &args, cwd),
                         output,
                         is_error,

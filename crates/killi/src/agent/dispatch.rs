@@ -75,6 +75,7 @@ impl Agent {
                 let (id, call) = &calls[i];
                 self.tool_start(
                     id,
+                    &call.name,
                     &tools::summary(
                         &call.name,
                         &parse_args(call).unwrap_or_default(),
