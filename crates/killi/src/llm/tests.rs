@@ -251,6 +251,42 @@ fn a_rejection_for_spent_credit_is_a_spent_quota() {
 }
 
 #[test]
+fn an_explicit_quota_code_overrides_a_rejection_without_a_recheck() {
+    for status in [StatusCode::FORBIDDEN, StatusCode::BAD_REQUEST] {
+        for body in [
+            r#"{"error":{"code":"insufficient_quota","type":"permission_error"}}"#,
+            r#"{"error":{"type":"insufficient_quota"}}"#,
+            r#"{"code":"insufficient_quota"}"#,
+        ] {
+            let failure = classify(status, None, body);
+            assert_eq!(failure.kind, ErrorKind::Quota, "{status}: {body}");
+            assert!(!failure.retryable);
+            assert_eq!(failure.retry_after, None);
+            assert_eq!(failure.max_attempts, None);
+        }
+    }
+}
+
+#[test]
+fn a_mention_of_quota_does_not_override_a_rejection() {
+    for body in [
+        "insufficient_quota",
+        r#"{"error":{"message":"insufficient_quota","code":"permission_denied"}}"#,
+        r#"{"error":{"code":"not_insufficient_quota"}}"#,
+        r#"{"error":{"code":"insufficient_quota"}"#,
+    ] {
+        assert_eq!(
+            classify(StatusCode::FORBIDDEN, None, body).kind,
+            ErrorKind::Auth
+        );
+        assert_eq!(
+            classify(StatusCode::BAD_REQUEST, None, body).kind,
+            ErrorKind::Invalid
+        );
+    }
+}
+
+#[test]
 fn more_overflow_wordings_are_overflow_only_on_a_rejection() {
     for body in [
         "input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000",

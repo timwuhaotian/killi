@@ -27,7 +27,7 @@ pub const OFF: &str = "<system-reminder>Swarm mode is off. Use agent_swarm only 
 /// swarms one after the other, because nothing stopped it from batching.
 pub fn on(limit: usize) -> String {
     format!(
-        "<system-reminder>Swarm mode is on. When a task splits into independent parts (several files, PRs, modules, questions), explore only as much as you need to split it, then hand the parts to agent_swarm: a prompt_template with {{item}} and one item per part, with no two subagents touching the same thing. Give each only the background it needs, and don't hold back on the number of subagents (up to {MAX_ITEMS}) unless the user sets a limit; the user lets {limit} run at once, so a swarm can have that many items. Put every part in one call and let the items past that number queue their turn: one swarm of {limit} beats several smaller batches one after another, so never run the same template in sequential batches. A task with one part, or a small one, you do yourself.</system-reminder>"
+        "<system-reminder>Swarm mode is on. When a task splits into independent parts (several files, PRs, modules, questions), explore only as much as you need to split it, then hand the parts to agent_swarm: a prompt_template with {ITEM} and one item per part, with no two subagents touching the same thing. Give each only the background it needs, and don't hold back on the number of subagents (up to {MAX_ITEMS}) unless the user sets a limit; the user lets {limit} run at once, so a swarm can have that many items. Put every part in one call and let the items past that number queue their turn: one swarm of {limit} beats several smaller batches one after another, so never run the same template in sequential batches. A task with one part, or a small one, you do yourself.</system-reminder>"
     )
 }
 
@@ -66,9 +66,21 @@ pub fn last_swarm_cap(messages: &[Value]) -> Option<usize> {
 /// Each item with its filled-in prompt, or why the call can't run.
 pub fn prompts(args: &Value) -> Result<Vec<(String, String)>, String> {
     let template = args["prompt_template"].as_str().unwrap_or_default().trim();
-    if !template.contains(ITEM) {
+    // Canonical templates may use single braces literally. Only accept the shorthand
+    // when every occurrence is clear of mismatched braces, escapes and shell variables.
+    const SHORT: &str = "{item}";
+    let placeholder = if template.contains(ITEM) {
+        ITEM
+    } else if template.contains(SHORT)
+        && template.match_indices(SHORT).all(|(i, _)| {
+            !template[..i].ends_with(['{', '$', '\\'])
+                && !template[i + SHORT.len()..].starts_with('}')
+        })
+    {
+        SHORT
+    } else {
         return Err(format!("prompt_template must contain {ITEM}."));
-    }
+    };
     let raw_items = match args.get("items") {
         Some(Value::Array(items)) => items,
         Some(other) => {
@@ -105,7 +117,7 @@ pub fn prompts(args: &Value) -> Result<Vec<(String, String)>, String> {
     let mut seen = HashMap::new();
     let mut prompts = Vec::new();
     for (n, item) in items.into_iter().enumerate() {
-        let prompt = template.replace(ITEM, &item);
+        let prompt = template.replace(placeholder, &item);
         if let Some(first) = seen.insert(prompt.clone(), n + 1) {
             return Err(format!(
                 "Items {first} and {} give the same prompt; each subagent needs distinct work.",
@@ -224,6 +236,7 @@ mod tests {
     #[test]
     fn the_reminder_names_the_cap_and_asks_for_one_call_with_every_part() {
         let reminder = on(32);
+        assert!(reminder.contains("prompt_template with {{item}}"));
         assert!(
             reminder.contains("the user lets 32 run at once"),
             "{reminder}"
@@ -281,6 +294,30 @@ mod tests {
                 .unwrap_err()
                 .contains("at most")
         );
+    }
+
+    #[test]
+    fn single_braces_are_a_fallback_not_a_second_interpolation_pass() {
+        let fill = |template: &str| {
+            prompts(&json!({"prompt_template": template, "items": ["a{item}", "b"]}))
+        };
+        assert_eq!(
+            fill("Review {item}: {item}.").unwrap()[0].1,
+            "Review a{item}: a{item}."
+        );
+        assert_eq!(
+            fill("{{item}}: keep {item} and ${item}").unwrap()[0].1,
+            "a{item}: keep {item} and ${item}"
+        );
+        for template in [
+            "{{item}",
+            "{item}}",
+            "${item}",
+            r"\{item}",
+            "{item} ${item}",
+        ] {
+            assert!(fill(template).is_err(), "{template}");
+        }
     }
 
     #[test]

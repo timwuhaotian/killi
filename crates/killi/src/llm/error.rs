@@ -246,6 +246,15 @@ fn out_of_credit(lower: &str) -> bool {
     BILLING_WORDS.iter().any(|w| lower.contains(w))
 }
 
+/// Outside a 429, a mention of quota in the message isn't enough to override the status.
+fn insufficient_quota(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let error = value.get("error").unwrap_or(&value);
+    error["code"] == "insufficient_quota" || error["type"] == "insufficient_quota"
+}
+
 /// How long a 429 that reads as a spent quota waits before its one more attempt. Some
 /// gateways word a per-minute token limit as a quota ("Allocated quota exceeded"): in the logs
 /// the same model answered 0 to 27 s after each of those, so one attempt half a minute later
@@ -263,7 +272,7 @@ pub(super) fn classify(status: StatusCode, retry_after: Option<Duration>, body: 
     let kind = match status.as_u16() {
         429 if quota => ErrorKind::Quota,
         429 => ErrorKind::RateLimited,
-        400 | 402 | 403 if out_of_credit(&lower) => ErrorKind::Quota,
+        400 | 403 if out_of_credit(&lower) || insufficient_quota(body) => ErrorKind::Quota,
         401 | 403 => ErrorKind::Auth,
         402 => ErrorKind::Quota,
         400 | 413 | 422 if OVERFLOW_WORDS.iter().any(|w| lower.contains(w)) => ErrorKind::Overflow,

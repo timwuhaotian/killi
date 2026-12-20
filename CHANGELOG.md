@@ -5,6 +5,12 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.13.2 — 2026-12-20
+
+- Swarm mode now shows `{{item}}` correctly and accepts unambiguous `{item}` shorthand.
+- HTTP 400/403 responses with an explicit `insufficient_quota` code or type now report a spent quota. Retry rules are unchanged.
+- `scripts/sessions.py` includes failures before the first usage record, preserves full diagnostics in JSON, and corrects reasoning retention and cache statistics when fields are missing.
+
 ## 0.13.1 — 2026-12-20
 
 - Completed tool calls now show a tool-specific symbol instead of the same tick: files, edits, shell commands, searches, web requests, memory, subagents, skills, MCP and computer control each have their own mark. Failures keep the cross and running calls keep their spinner.
