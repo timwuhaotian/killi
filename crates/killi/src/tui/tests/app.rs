@@ -1300,6 +1300,40 @@ fn the_streaming_preview_is_styled_once_per_tail() {
     assert_ne!(first, third);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn computer_use_is_an_idle_only_builtin() {
+    assert!(is_command("computer-use"));
+    let mut app = test_app();
+    app.entries = vec![Entry {
+        name: "computer-use".into(),
+        aliases: Vec::new(),
+        description: String::new(),
+    }];
+    app.editor.insert("/computer-use ");
+    let menu = app.suggestions().unwrap();
+    let choices: Vec<_> = menu.items.iter().map(|item| item.value.as_str()).collect();
+    assert_eq!(choices, ["once", "off"]);
+    app.busy = Some(Instant::now());
+    assert!(app.suggestions().is_none());
+    app.editor.insert("once com.apple.TextEdit");
+    app.send_busy();
+    assert_eq!(app.editor.text(), "/computer-use once com.apple.TextEdit");
+    assert!(app.queued.is_empty());
+    assert!(app.controls.steer.borrow().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn computer_use_keeps_the_scope_and_bundle_id_together() {
+    for arg in ["", "com.apple.TextEdit", "once com.apple.TextEdit", "off"] {
+        assert!(matches!(
+            submission(format!("/computer-use {arg}"), Vec::new()),
+            Some(Input::Command(name, value, _)) if name == "computer-use" && value == arg
+        ));
+    }
+}
+
 #[test]
 fn pair_subcommands_complete_in_idle_and_busy_menus() {
     for busy in [false, true] {

@@ -29,7 +29,7 @@ async fn read_batches_start_together_and_write_results_in_call_order() {
             )
         })
         .collect();
-    assert!(!agent.execute_calls(calls, false).await.unwrap());
+    assert!(!agent.execute_calls(calls, false).await.unwrap().stop);
     assert_eq!(
         *events.borrow(),
         ["start:a", "start:b", "start:c", "end:a", "end:b", "end:c"]
@@ -182,7 +182,7 @@ async fn the_first_tool_call_waits_for_an_in_flight_snapshot() {
         },
     )];
     let (done, _) = tokio::join!(agent.execute_calls(calls, false), send);
-    assert!(!done.unwrap());
+    assert!(!done.unwrap().stop);
     assert_eq!(*events.borrow(), ["sent", "start:a"]);
 }
 
@@ -1157,7 +1157,7 @@ async fn a_blocking_hook_stops_an_agent_call() {
             arguments: json!({"prompt": "do it", "description": "kid"}).to_string(),
         },
     )];
-    assert!(!agent.execute_calls(calls, false).await.unwrap());
+    assert!(!agent.execute_calls(calls, false).await.unwrap().stop);
     let result = agent.messages.last().unwrap()["content"].as_str().unwrap();
     assert!(
         result.contains("A hook blocked this call: no subagents"),

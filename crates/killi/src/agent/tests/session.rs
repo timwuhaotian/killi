@@ -24,7 +24,7 @@ async fn a_rate_limited_primary_switches_to_the_backup() {
     agent.client = Rc::new(test_client_at("primary", &primary));
     agent.set_backup(test_client_at("backup", &backup));
 
-    let reply = agent.request().await.unwrap();
+    let reply = agent.request(None).await.unwrap();
     assert_eq!(reply.text, "from backup");
     assert_eq!(
         agent.model_alias(),
@@ -58,7 +58,7 @@ async fn request_with_backup(name: &str, primary: Option<Vec<String>>) -> (Agent
         .unwrap();
     agent.client = Rc::new(test_client_at("primary", &primary));
     agent.set_backup(test_client_at("backup", &backup));
-    let result = agent.request().await;
+    let result = agent.request(None).await;
     (agent, result)
 }
 
@@ -272,7 +272,7 @@ async fn a_rate_limited_primary_without_a_backup_fails_as_before() {
         .unwrap();
     agent.client = Rc::new(test_client_at("primary", &primary));
 
-    let error = agent.request().await.unwrap_err();
+    let error = agent.request(None).await.unwrap_err();
     assert_eq!(
         error.downcast_ref::<ProviderError>().map(|p| p.kind),
         Some(ErrorKind::RateLimited)
@@ -300,7 +300,7 @@ async fn retries_are_recorded_in_the_session_log() {
         .push(json!({"role": "user", "content": "hi"}))
         .unwrap();
 
-    let reply = agent.request().await.unwrap();
+    let reply = agent.request(None).await.unwrap();
     assert_eq!(reply.text, "done");
     let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
     assert!(log.contains("\"type\":\"retry\""), "{log}");
@@ -380,7 +380,7 @@ async fn a_request_dropped_during_a_retry_backoff_logs_the_retry_then_the_abort(
         .push(json!({"role": "user", "content": "hi"}))
         .unwrap();
     tokio::select! {
-        _ = agent.request() => panic!("the backoff outlasts the test"),
+        _ = agent.request(None) => panic!("the backoff outlasts the test"),
         () = tokio::time::sleep(Duration::from_millis(500)) => {}
     }
     let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
@@ -1758,7 +1758,7 @@ async fn returning_to_the_primary_arms_the_backup_again() {
         .unwrap();
     agent.client = Rc::new(test_client_at("primary", &primary));
     agent.set_backup(test_client_at("backup", &backup));
-    assert_eq!(agent.request().await.unwrap().text, "from backup");
+    assert_eq!(agent.request(None).await.unwrap().text, "from backup");
     assert_eq!(agent.model_alias(), "backup");
     assert_eq!(agent.backup_alias(), None, "no backup while running on it");
 
@@ -1771,7 +1771,7 @@ async fn returning_to_the_primary_arms_the_backup_again() {
         Some("backup"),
         "/model back to the primary arms the backup"
     );
-    assert_eq!(agent.request().await.unwrap().text, "from backup");
+    assert_eq!(agent.request(None).await.unwrap().text, "from backup");
     assert_eq!(
         agent.model_alias(),
         "backup",
@@ -1798,7 +1798,7 @@ async fn a_failing_backup_does_not_switch_to_itself() {
         .unwrap();
     agent.client = Rc::new(test_client_at("backup", &backup));
     agent.set_backup(test_client_at("backup", &backup));
-    let error = agent.request().await.unwrap_err();
+    let error = agent.request(None).await.unwrap_err();
     assert_eq!(
         error.downcast_ref::<ProviderError>().map(|p| p.kind),
         Some(ErrorKind::RateLimited)

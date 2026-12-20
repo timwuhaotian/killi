@@ -144,6 +144,13 @@ pub(super) const COMMANDS: &[Command] = &[
         args: "[server | auth <server>]",
         about: "Turn MCP servers on or off, or re-authenticate one",
     },
+    #[cfg(target_os = "macos")]
+    Command {
+        name: "computer-use",
+        aliases: &[],
+        args: "[[once] <bundle-id>|off]",
+        about: "Show status or allow control of a Mac app for this session (once: next task only)",
+    },
     Command {
         name: "image",
         aliases: &[],

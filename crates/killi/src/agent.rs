@@ -6,6 +6,8 @@ mod advisor;
 mod ask;
 mod background;
 mod compact;
+#[cfg(target_os = "macos")]
+mod computer;
 mod dispatch;
 mod ending;
 mod held;
@@ -222,6 +224,10 @@ pub struct Agent {
     /// A snapshot started alongside the first request, waited out before the first tool
     /// call runs so its tree still predates every change the turn makes.
     snapshot_wait: Option<oneshot::Receiver<()>>,
+    #[cfg(target_os = "macos")]
+    computer_window: tools::computer::Window,
+    #[cfg(target_os = "macos")]
+    computer: computer::ComputerUse,
     instructions: crate::prompt::Instructions,
 }
 

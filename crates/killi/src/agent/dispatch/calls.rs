@@ -125,6 +125,19 @@ impl Agent {
             }
         }
         match self.route(&call.name) {
+            #[cfg(target_os = "macos")]
+            tools::route::Route::Computer => {
+                if self.depth > 0 || self.settings.peer_task {
+                    return tools::Output::error("Only the main session can use computer.");
+                }
+                if !self.ctx.images.get() {
+                    return tools::Output::error("Computer requires a model that accepts images.");
+                }
+                let Some(app) = self.computer.active.upgrade() else {
+                    return tools::Output::error("Computer is disabled for this turn.");
+                };
+                crate::tools::computer::run(&args, &mut self.computer_window, &app).await
+            }
             tools::route::Route::Skill => self.settings.skills.run(&args),
             tools::route::Route::Mcp => self.settings.mcp.run(&args, self.ctx.images.get()).await,
             tools::route::Route::McpNative => {

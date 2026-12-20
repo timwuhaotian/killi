@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.13.0 — 2026-12-20
+
+- On macOS 14+, use `/computer-use once com.apple.TextEdit` to let a vision model work with TextEdit for one turn. Omit `once` for the current session. `/computer-use` shows status and `/computer-use off` revokes access.
+- Each action requires approval and shares a screenshot of the selected foreground window with the next model request. Screenshots stay out of session history; typed text and model replies do not. Avoid sensitive windows.
+
 ## 0.12.6 — 2026-12-03
 
 Fixes from a review of the newest 50 sessions (0.9.33–0.12.5).

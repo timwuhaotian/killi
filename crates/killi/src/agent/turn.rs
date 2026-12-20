@@ -58,6 +58,8 @@ impl Agent {
         if let Some(reason) = submitted.block {
             return Err(anyhow!("a hook blocked this prompt: {reason}"));
         }
+        #[cfg(target_os = "macos")]
+        let computer = typed.then(|| self.computer.begin_turn()).flatten();
         let mut notes = Vec::new();
         let failed_on = self.failed_on.take();
         if std::mem::take(&mut self.interrupted) {
@@ -125,6 +127,10 @@ impl Agent {
             self.push(json!({"role": "user", "content": verbosity::ON}))?;
             self.concise_announced = true;
         }
+        #[cfg(target_os = "macos")]
+        if let Some(app) = &computer {
+            self.push(json!({"role": "user", "content": format!("<system-reminder>Computer enabled for {app} only this turn.</system-reminder>")}))?;
+        }
         self.pending_prompt = Some(PendingPrompt {
             at,
             count: self.messages.len() - at,
@@ -138,6 +144,8 @@ impl Agent {
         let mut held = String::new();
         let mut overflow_compacted = false;
         let mut media_stripped = false;
+        let mut screen = None;
+        let mut computer_only = false;
         let mut stop_blocks = 0;
         let mut told_unfinished = 0;
         let mut told_left_running = false;
@@ -163,13 +171,22 @@ impl Agent {
                 wrapping = true;
                 self.ask_to_wrap_up(cap)?;
             }
-            let reply = match self.request().await {
+            let sent_screen = screen.is_some();
+            #[cfg(target_os = "macos")]
+            if !sent_screen {
+                self.computer_window = Default::default();
+            }
+            let reply = match self.request(screen.take()).await {
                 Ok(reply) => reply,
                 Err(error) if !overflow_compacted && is_overflow(&error) => {
                     overflow_compacted = true;
                     self.compact_with(None, CompactMode::Reduced).await?;
                     // The summary may have taken the step-limit reminder with it.
                     wrapping = false;
+                    continue;
+                }
+                Err(error) if sent_screen && is_media(&error) => {
+                    self.push(json!({"role": "user", "content": "<system-reminder>The provider rejected the computer screenshot. Retrying without it.</system-reminder>"}))?;
                     continue;
                 }
                 Err(error) if !media_stripped && is_media(&error) && self.has_images() => {
@@ -336,7 +353,18 @@ impl Agent {
             told_unfinished = 0;
             goal_check_due = true;
             let ran_from = self.messages.len();
-            let stop = self.execute_calls(calls, truncated).await?;
+            if computer_only && calls.iter().any(|(_, call)| call.name != "computer") {
+                for (id, _) in calls {
+                    self.push(json!({"role":"tool", "tool_call_id":id, "content":"Not run: after seeing a window, only computer is allowed until a new user turn."}))?;
+                }
+                return Ok((
+                    "Window control stopped. Start a new turn to use other tools.".into(),
+                    Stop::Completed,
+                ));
+            }
+            let batch = self.execute_calls(calls, truncated).await?;
+            screen = batch.screen;
+            computer_only |= screen.is_some();
             if self
                 .messages
                 .get(ran_from..)
@@ -344,7 +372,7 @@ impl Agent {
             {
                 skipped_unchecked = true;
             }
-            if stop {
+            if batch.stop {
                 return Ok((String::new(), Stop::RepeatBreaker));
             }
         }

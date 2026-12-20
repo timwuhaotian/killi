@@ -239,6 +239,8 @@ impl Agent {
             session,
             stats: Stats::default(),
             controls,
+            #[cfg(target_os = "macos")]
+            computer: computer::ComputerUse::new(settings.peer_task),
             settings: Rc::new(settings),
             swarm_parallel,
             swarm_cap: Cell::new(0),
@@ -280,6 +282,8 @@ impl Agent {
             session_started: false,
             date: String::new(),
             snapshot_wait: None,
+            #[cfg(target_os = "macos")]
+            computer_window: Default::default(),
             instructions: crate::prompt::Instructions::new(
                 cwd,
                 &settings_files,

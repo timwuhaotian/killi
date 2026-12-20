@@ -44,6 +44,8 @@ pub const SKILL: &str = "skill";
 pub const MCP: &str = "mcp";
 /// The `advisor` tool, advertised when the session has an advisor model.
 pub const ADVISOR: &str = "advisor";
+#[cfg(target_os = "macos")]
+pub const COMPUTER: &str = "computer";
 
 /// Where a call with a given tool name goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +94,8 @@ pub enum Route {
     McpNative,
     /// The `advisor` tool, which asks a stronger model.
     Advisor,
+    #[cfg(target_os = "macos")]
+    Computer,
     /// A name no tool answers to.
     Unknown,
 }
@@ -121,6 +125,8 @@ pub fn route(name: &str, native: bool) -> Route {
         SKILL => Route::Skill,
         MCP => Route::Mcp,
         ADVISOR => Route::Advisor,
+        #[cfg(target_os = "macos")]
+        COMPUTER => Route::Computer,
         _ if native => Route::McpNative,
         _ => Route::Unknown,
     }
@@ -170,6 +176,8 @@ mod tests {
         Route::Mcp,
         Route::McpNative,
         Route::Advisor,
+        #[cfg(target_os = "macos")]
+        Route::Computer,
     ];
 
     /// The number each route gets, so a new route has to be given one: the match covers
@@ -198,7 +206,9 @@ mod tests {
             Route::Mcp => 19,
             Route::McpNative => 20,
             Route::Advisor => 21,
-            Route::Unknown => 22,
+            #[cfg(target_os = "macos")]
+            Route::Computer => 22,
+            Route::Unknown => 22 + usize::from(cfg!(target_os = "macos")),
         }
     }
 

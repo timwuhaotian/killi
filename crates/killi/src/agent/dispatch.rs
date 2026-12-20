@@ -21,22 +21,44 @@ pub(super) fn skipped_for_message(message: &Value) -> bool {
     message["role"] == "tool" && message["content"].as_str() == Some(SKIPPED_FOR_MESSAGE)
 }
 
+#[derive(Debug, Default)]
+pub(super) struct Batch {
+    pub(super) stop: bool,
+    pub(super) screen: Option<String>,
+}
+
+impl Batch {
+    pub(super) fn take_screen(&mut self, call: &ToolCall, output: &mut tools::Output) {
+        if call.name == "computer" {
+            self.screen = output.image.take();
+        }
+    }
+}
+
 impl Agent {
     /// Runs a reply's tool calls in order; consecutive read-only file/search calls and `agent`
     /// calls run in parallel, and an `agent_swarm` call runs its subagents in parallel. Tool hooks
     /// keep every call serial. A message typed meanwhile waits for the calls running now, not
     /// for the ones after them: those are answered as not run. Reminders the results raise
     /// follow the batch's last result, never sit between two of them.
-    /// Returns true when the repeat breaker trips.
     pub(super) async fn execute_calls(
         &mut self,
         calls: Vec<(String, ToolCall)>,
         truncated: bool,
-    ) -> Result<bool> {
+    ) -> Result<Batch> {
         if let Some(wait) = self.snapshot_wait.take() {
             let _ = wait.await;
         }
-        let mut stop = false;
+        let mut batch = Batch::default();
+        if calls.len() > 1 && calls.iter().any(|(_, call)| call.name == "computer") {
+            for (id, call) in calls {
+                self.push_meta(
+                    json!({"role": "tool", "tool_call_id": id, "content": "Not run: computer must be the only tool call in a reply. Nothing in this batch ran. Send one computer call at a time."}),
+                    Some(json!({"name": call.name, "is_error": true})),
+                )?;
+            }
+            return Ok(batch);
+        }
         let mut images = Vec::new();
         let mut i = 0;
         while i < calls.len() {
@@ -60,7 +82,8 @@ impl Agent {
                     ),
                 );
                 let started = Instant::now();
-                stop |= self.finish_call(id, call, output, started.elapsed(), Some(same_as))?;
+                batch.stop |=
+                    self.finish_call(id, call, output, started.elapsed(), Some(same_as))?;
                 i += 1;
                 continue;
             }
@@ -83,7 +106,7 @@ impl Agent {
                             image.clone(),
                         ));
                     }
-                    stop |= self.finish_call(id, call, output, took, None)?;
+                    batch.stop |= self.finish_call(id, call, output, took, None)?;
                 }
                 i = end;
                 continue;
@@ -99,7 +122,7 @@ impl Agent {
                 let outputs = self.run_subagents(&calls[i..end]).await;
                 let took = started.elapsed();
                 for ((id, call), output) in calls[i..end].iter().zip(outputs) {
-                    stop |= self.finish_stored_call(id, call, output, took)?;
+                    batch.stop |= self.finish_stored_call(id, call, output, took)?;
                 }
                 i = end;
                 continue;
@@ -110,24 +133,25 @@ impl Agent {
             {
                 let started = Instant::now();
                 let output = self.run_swarm(id, call).await;
-                stop |= self.finish_stored_call(id, call, output, started.elapsed())?;
+                batch.stop |= self.finish_stored_call(id, call, output, started.elapsed())?;
                 i += 1;
                 continue;
             }
             let started = Instant::now();
-            let output = self.execute(id, call, truncated).await;
+            let mut output = self.execute(id, call, truncated).await;
             let took = started.elapsed();
-            if let Some(image) = &output.image {
+            batch.take_screen(call, &mut output);
+            if let Some(image) = output.image.take() {
                 images.push((
                     tools::summary(
                         &call.name,
                         &parse_args(call).unwrap_or_default(),
                         &self.ctx.cwd,
                     ),
-                    image.clone(),
+                    image,
                 ));
             }
-            stop |= self.finish_stored_call(id, call, output, took)?;
+            batch.stop |= self.finish_stored_call(id, call, output, took)?;
             i += 1;
         }
         if !images.is_empty() {
@@ -137,7 +161,7 @@ impl Agent {
             }
             self.push(json!({"role": "user", "content": parts}))?;
         }
-        Ok(stop)
+        Ok(batch)
     }
 
     /// The images pasted into a prompt, as a user message right after it with each image
@@ -302,10 +326,11 @@ const REPEAT_BASH: u64 = 2 << 62;
 /// Identifies a tool call by its name and exact arguments, without keeping the arguments.
 /// Calls the repeat breaker keys by their result as well, and never refuses before they run.
 fn answer_keyed(call: &ToolCall) -> bool {
-    matches!(
-        tools::route::route(&call.name, false),
-        tools::route::Route::TaskOutput | tools::route::Route::Advisor
-    )
+    call.name == "computer"
+        || matches!(
+            tools::route::route(&call.name, false),
+            tools::route::Route::TaskOutput | tools::route::Route::Advisor
+        )
 }
 
 pub(super) fn hash_call(call: &ToolCall) -> u64 {
