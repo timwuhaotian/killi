@@ -2,6 +2,8 @@ mod advisor;
 mod ask;
 mod background;
 mod compact;
+#[cfg(target_os = "macos")]
+mod computer;
 mod dispatch;
 mod ending;
 mod held;
@@ -188,6 +190,10 @@ pub struct Agent {
     date: String,
 
     snapshot_wait: Option<oneshot::Receiver<()>>,
+    #[cfg(target_os = "macos")]
+    computer_window: tools::computer::Window,
+    #[cfg(target_os = "macos")]
+    computer: computer::ComputerUse,
     instructions: crate::prompt::Instructions,
 }
 

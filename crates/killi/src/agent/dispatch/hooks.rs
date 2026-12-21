@@ -32,9 +32,10 @@ impl Agent {
         }
     }
 
-    pub(in crate::agent) fn tool_start(&self, id: &str, summary: &str) {
+    pub(in crate::agent) fn tool_start(&self, id: &str, name: &str, summary: &str) {
         (self.sink)(Event::ToolStart {
             id: id.into(),
+            name: name.into(),
             summary: summary.into(),
         });
     }

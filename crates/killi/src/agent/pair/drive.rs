@@ -10,8 +10,9 @@ fn forward_sink(parent: &Sink, role: Role) -> Sink {
     Rc::new(move |event| {
         let tag = |id: String| format!("{prefix}:{id}");
         match event {
-            Event::ToolStart { id, summary } => parent(Event::ToolStart {
+            Event::ToolStart { id, name, summary } => parent(Event::ToolStart {
                 id: tag(id),
+                name,
                 summary,
             }),
             Event::ToolEnd {
@@ -162,6 +163,10 @@ impl Agent {
             session_started: true,
             date: String::new(),
             snapshot_wait: None,
+            #[cfg(target_os = "macos")]
+            computer_window: Default::default(),
+            #[cfg(target_os = "macos")]
+            computer: Default::default(),
             instructions: self.instructions.clone(),
             next_notes: Vec::new(),
             pending_prompt: None,

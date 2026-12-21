@@ -121,6 +121,29 @@ def typed(text):
     return prompt[:cut.start()] if cut else prompt
 
 
+def count_reasoning(stats, usage, kept):
+    """Use the recorded verdict, or reconstruct it for older logs (agent/request.rs)."""
+    hidden = usage.get("reasoning_hidden")
+    whole = not kept and usage["reasoning"] == usage.get("completion", 0) - 1
+    lost = hidden if hidden is not None else not kept and not whole
+    stats["reasoning_kept"] += kept
+    stats["reasoning_lost"] += lost
+    stats["reasoning_all_output"] += whole and not lost
+    if lost and "reasoning_kept" in usage:
+        seen = usage.get("reasoning_seen") or {}
+        if seen.get("field"):
+            stats["lost_empty_field"] += 1
+        elif seen.get("unread"):
+            stats["lost_unread"] += 1
+        else:
+            stats["lost_no_field"] += 1
+
+
+def reportable(s):
+    """A request can fail before usage is logged, including in a child."""
+    return any((s["turns"], s["errors"], s["warns"], s["retries"], s["aborts"], s["children"]))
+
+
 def analyze(path, child=False):
     """One log's numbers. A top-level session also reads its subagents' and tasks' logs into
     `children`; a child is named `<session id>/agent-N` under its session's project."""
@@ -162,10 +185,10 @@ def analyze(path, child=False):
                     waiting = prompt
                 peers = content.startswith(PEERS_ON) or (peers and not content.startswith(PEERS_OFF))
             if role == "assistant":
-                kept = bool(message.get("reasoning_content") or message.get("reasoning") or message.get("reasoning_details")
-                            or message.get("reasoning_items"))
-                if isinstance(awaiting, str):
-                    s["per_model"][awaiting]["reasoning_lost"] += not kept
+                if awaiting:
+                    kept = bool(message.get("reasoning_content") or message.get("reasoning") or message.get("reasoning_details")
+                                or message.get("reasoning_items"))
+                    count_reasoning(*awaiting, kept)
                     awaiting = None
                 for call in message.get("tool_calls") or []:
                     name = call["function"]["name"]
@@ -208,6 +231,7 @@ def analyze(path, child=False):
 
             unreported = cached is None
             if unreported:
+                streak, grew_from = 0, None
                 s["unreported"][0] += 1
                 s["unreported"][1] += entry.get("prompt", 0)
             else:
@@ -240,39 +264,14 @@ def analyze(path, child=False):
                 stats["turns_after_first"] += 1
                 stats["prompt_after_first"] += entry.get("prompt", 0)
                 stats["cached_after_first"] += cached
-            else:
-                seen_models.add(current)
+            seen_models.add(current)
             awaiting = None
             if entry.get("reasoning", 0) > 0:
                 stats["billed_reasoning"] += 1
-
-
-                if "reasoning_kept" in entry:
-                    lost = not entry["reasoning_kept"]
-
-
-                    hidden = entry.get("reasoning_hidden")
-                    all_output = (
-                        not entry["reasoning_kept"]
-                        and entry.get("reasoning", 0) > 0
-                        and entry.get("completion", 0) > 0
-                        and entry.get("reasoning") == entry.get("completion", 0) - 1
-                    )
-                    if hidden is None:
-                        lost = lost and not all_output
-                    lost = lost and hidden is True
-                    stats["reasoning_lost"] += lost
-                    stats["reasoning_all_output"] += all_output
-                    if lost:
-                        seen = entry.get("reasoning_seen") or {}
-                        if seen.get("field"):
-                            stats["lost_empty_field"] += 1
-                        elif seen.get("unread"):
-                            stats["lost_unread"] += 1
-                        else:
-                            stats["lost_no_field"] += 1
+                if "reasoning_kept" in entry or entry.get("reasoning_hidden") is not None:
+                    count_reasoning(stats, entry, bool(entry.get("reasoning_kept")))
                 else:
-                    awaiting = current
+                    awaiting = stats, entry
         elif kind == "compaction":
             streak, grew_from = 0, None
 
@@ -283,7 +282,7 @@ def analyze(path, child=False):
                 waiting = None
         elif kind == "error":
             waited = 0
-            s["errors"].append(str(entry.get("message"))[:160])
+            s["errors"].append(str(entry.get("message")))
             s["ended"] = "error"
         elif kind == "retry":
 
@@ -297,7 +296,7 @@ def analyze(path, child=False):
             waited = 0
             s["ended"] = "aborted request"
         elif kind == "warn":
-            s["warns"].append(str(entry.get("message"))[:160])
+            s["warns"].append(str(entry.get("message")))
     if any(i not in answered for i in calls):
         s["ended"] = "unanswered tool call"
     s["repeats"] = {f"{n} {a[:90]}": c for (n, a), c in s["repeats"].items() if c >= REPEATED}
@@ -311,7 +310,7 @@ def analyze(path, child=False):
     folder = path.with_suffix("")
     for log in sorted(folder.glob("agent-*.jsonl")) + sorted(folder.glob("task-*.jsonl")) if folder.is_dir() else []:
         c = analyze(log, child=True)
-        if c["turns"]:
+        if reportable(c):
             c["project"], c["id"], c["started"] = s["project"], f"{s['id']}/{log.stem}", s["started"]
             s["children"].append(c)
     return s
@@ -355,7 +354,7 @@ def table(head, rows):
     return "\n".join(out)
 
 
-def findings(sessions, models, versions_of):
+def findings(sessions, models, versions_of, *, brief=False):
     found = []
 
     def tag(versions):
@@ -405,9 +404,9 @@ def findings(sessions, models, versions_of):
         if s["ended"] in ("tool", "unanswered tool call"):
             found.append(f"{who}`{name}` stopped right after a tool call ({s['ended']}): interrupted, killed or stopped by the repeat breaker.")
         for error in sorted(set(s["errors"])):
-            found.append(f"{who}`{name}` hit an error: {error}")
+            found.append(f"{who}`{name}` hit an error: {error[:160] if brief else error}")
         for warn in sorted(set(s["warns"])):
-            found.append(f"{who}`{name}` logged a warning: {warn}")
+            found.append(f"{who}`{name}` logged a warning: {warn[:160] if brief else warn}")
         paced = [r for r in s["retries"] if str(r.get("reason")).startswith(PACING)]
         retried = [r for r in s["retries"] if not str(r.get("reason")).startswith(PACING)]
         if retried:
@@ -461,7 +460,7 @@ def main():
     logs = sorted(Path(args.home, "sessions").glob("*/*.jsonl"), key=lambda p: int(p.stem.split("-")[0]))
     logs = [p for p in logs if args.project in p.parent.name and (args.all or not MEASURING.search(p.parent.name))]
     sessions = [analyze(p) for p in logs]
-    sessions = [s for s in sessions if s["turns"] and s["started"] >= args.since]
+    sessions = [s for s in sessions if reportable(s) and s["started"] >= args.since]
     models = collections.defaultdict(collections.Counter)
     models_first = collections.defaultdict(list)
     versions_of = collections.defaultdict(set)
@@ -475,14 +474,14 @@ def main():
         print(json.dumps({"sessions": sessions, "models": models, "findings": findings(sessions, models, versions_of)}, indent=1))
         return
 
-    print(f"# killi sessions: {len(sessions)} with requests, {len(logs) - len(sessions)} empty or filtered out\n")
+    print(f"# killi sessions: {len(sessions)} with requests or diagnostics, {len(logs) - len(sessions)} empty or filtered out\n")
     print(table(["started", "project", "models", "turns", "input", "cached", "max ctx", "out", "prompts", "ended", "subagents"],
                 [(s["started"], s["project"][-22:], ", ".join(s["models"]), s["turns"], f"{s['prompt']:,}", pct(s["cached"], reported(s)),
                   f"{s['max_context']:,}", f"{s['completion']:,}", s["prompts"], s["ended"], children_cell(s)) for s in sessions]))
     print("\nThe session columns count its own requests; `subagents` counts the requests of its subagents and tasks.")
     print("\n## By model (subagents included)\n")
     print(table(["model", "turns", "cached", "reasoning billed", "…and kept", "whole-output counts", "median first token"],
-                [(m, c["turns"], pct(c["cached"], c["prompt"] - c["prompt_unreported"]), c["billed_reasoning"], c["billed_reasoning"] - c["reasoning_lost"],
+                [(m, c["turns"], pct(c["cached"], c["prompt"] - c["prompt_unreported"]), c["billed_reasoning"], c["reasoning_kept"],
                   c["reasoning_all_output"],
                   f"{statistics.median(models_first[m]) / 1000:.1f} s" if models_first.get(m) else "–")
                  for m, c in sorted(models.items(), key=lambda kv: -kv[1]["turns"])]))
@@ -520,7 +519,7 @@ def main():
         print(f"\n## Side by side\n\n{active:.1f} h with a session active, {together:.1f} h ({pct(together, active)}) with two or more; "
               f"at most {most} at once; {pairs} pairs overlapped in one project folder.")
     print("\n## Findings\n")
-    for line in findings(sessions, models, versions_of) or ["None."]:
+    for line in findings(sessions, models, versions_of, brief=True) or ["None."]:
         print(f"- {line}")
 
 

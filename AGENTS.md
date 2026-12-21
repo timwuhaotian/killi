@@ -27,7 +27,9 @@ behind it are in `docs/decisions.md`.
 - The system prompt and the tool list are fixed for a session. Never add, remove or reorder
   tools, or change a tool description, while a session runs; block behavior when a tool runs
   instead (see plan mode in `plan.rs` and `agent.rs`).
-- History is append-only and stored exactly as sent. Notes to the model go at the end as user
+- History is append-only and stored exactly as sent. A `computer` frame is a request-only
+  attachment, never history: send it on the next request only, not to the log or compaction.
+  Notes to the model go at the end as user
   messages in `<system-reminder>` tags. Only compaction, `/reload` and taking back a prompt the
   model hasn't answered (Esc before the first token, `Agent::retract`) rewrite history; the
   take-back removes only that prompt, so the prefix before it stays as sent.

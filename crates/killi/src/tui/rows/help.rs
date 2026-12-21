@@ -58,7 +58,11 @@ pub(in crate::tui) fn help_rows(width: usize, enhanced: bool) -> Vec<String> {
 
 pub(in crate::tui) fn recap_rows(text: &str, note: &str, width: usize) -> Vec<String> {
     let mut rows = vec![format!("{BOLD}{LAGOON}recap{RESET} {DIM}· {note}{RESET}")];
-    rows.extend(wrap_words(&text::sanitize_row(text), width, 2));
+    rows.extend(wrap_words(
+        &format!("  {}", text::sanitize_row(text)),
+        width,
+        2,
+    ));
     rows
 }
 

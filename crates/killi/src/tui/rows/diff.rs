@@ -81,6 +81,34 @@ pub(in crate::tui) fn tool_text(summary: &str) -> String {
     }
 }
 
+pub(in crate::tui) fn tool_icon(name: &str) -> &'static str {
+    match name {
+        "read" => "▤",
+        "write" => "✎",
+        "edit" => "±",
+        "bash" => "›",
+        "task_output" => "↳",
+        "task_stop" => "■",
+        "agent_message" => "→",
+        "grep" => "⌕",
+        "glob" => "✱",
+        "fetch_url" => "↓",
+        "web_search" => "◎",
+        "todo_write" => "☑",
+        "later" => "⇢",
+        "memory" => "◆",
+        "ask_user_question" => "?",
+        "exit_plan_mode" => "↗",
+        "agent" => "♙",
+        "agent_swarm" => "⁙",
+        "skill" => "✦",
+        "advisor" => "☼",
+        "computer" => "▣",
+        _ if name.starts_with("mcp__") => "⌘",
+        "mcp" => "⌘",
+        _ => "◇",
+    }
+}
 pub(in crate::tui) fn tool_summary(summary: &str, live: bool) -> String {
     let (name, rest) = match summary.split_once(' ') {
         Some((name, args)) => (name, format!(" {args}")),

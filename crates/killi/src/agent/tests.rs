@@ -2,6 +2,7 @@ use super::*;
 
 mod background;
 mod compaction;
+mod computer;
 mod crew;
 mod ending;
 mod session;

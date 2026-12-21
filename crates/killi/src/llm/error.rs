@@ -207,6 +207,14 @@ fn out_of_credit(lower: &str) -> bool {
     BILLING_WORDS.iter().any(|w| lower.contains(w))
 }
 
+fn insufficient_quota(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let error = value.get("error").unwrap_or(&value);
+    error["code"] == "insufficient_quota" || error["type"] == "insufficient_quota"
+}
+
 pub(super) const QUOTA_RECHECK: Duration = Duration::from_secs(30);
 
 pub(super) fn classify(status: StatusCode, retry_after: Option<Duration>, body: &str) -> Failure {
@@ -216,7 +224,7 @@ pub(super) fn classify(status: StatusCode, retry_after: Option<Duration>, body: 
     let kind = match status.as_u16() {
         429 if quota => ErrorKind::Quota,
         429 => ErrorKind::RateLimited,
-        400 | 402 | 403 if out_of_credit(&lower) => ErrorKind::Quota,
+        400 | 403 if out_of_credit(&lower) || insufficient_quota(body) => ErrorKind::Quota,
         401 | 403 => ErrorKind::Auth,
         402 => ErrorKind::Quota,
         400 | 413 | 422 if OVERFLOW_WORDS.iter().any(|w| lower.contains(w)) => ErrorKind::Overflow,

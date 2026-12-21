@@ -165,6 +165,10 @@ impl Agent {
             session_started: true,
             date: self.date.clone(),
             snapshot_wait: None,
+            #[cfg(target_os = "macos")]
+            computer_window: Default::default(),
+            #[cfg(target_os = "macos")]
+            computer: Default::default(),
             instructions: self.instructions.clone(),
             next_notes: Vec::new(),
             pending_prompt: None,

@@ -39,6 +39,8 @@ pub const SKILL: &str = "skill";
 pub const MCP: &str = "mcp";
 
 pub const ADVISOR: &str = "advisor";
+#[cfg(target_os = "macos")]
+pub const COMPUTER: &str = "computer";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -86,6 +88,8 @@ pub enum Route {
 
     Advisor,
 
+    #[cfg(target_os = "macos")]
+    Computer,
     Unknown,
 }
 
@@ -112,6 +116,8 @@ pub fn route(name: &str, native: bool) -> Route {
         SKILL => Route::Skill,
         MCP => Route::Mcp,
         ADVISOR => Route::Advisor,
+        #[cfg(target_os = "macos")]
+        COMPUTER => Route::Computer,
         _ if native => Route::McpNative,
         _ => Route::Unknown,
     }
@@ -158,6 +164,8 @@ mod tests {
         Route::Mcp,
         Route::McpNative,
         Route::Advisor,
+        #[cfg(target_os = "macos")]
+        Route::Computer,
     ];
 
     fn number(route: Route) -> usize {
@@ -184,7 +192,9 @@ mod tests {
             Route::Mcp => 19,
             Route::McpNative => 20,
             Route::Advisor => 21,
-            Route::Unknown => 22,
+            #[cfg(target_os = "macos")]
+            Route::Computer => 22,
+            Route::Unknown => 22 + usize::from(cfg!(target_os = "macos")),
         }
     }
 

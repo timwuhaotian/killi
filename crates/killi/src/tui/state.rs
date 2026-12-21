@@ -120,6 +120,7 @@ pub(super) enum LastEnd {
 
 pub(super) struct Running {
     pub(super) id: String,
+    pub(super) icon: &'static str,
     pub(super) summary: String,
     pub(super) label: Option<String>,
     pub(super) started: Instant,

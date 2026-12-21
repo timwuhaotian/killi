@@ -18,6 +18,7 @@ pub enum Event {
     Settled,
     ToolStart {
         id: String,
+        name: String,
         summary: String,
     },
     ToolEnd {

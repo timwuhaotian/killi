@@ -24,12 +24,24 @@ trade-offs on purpose:
 
 - **Cache first.** The system prompt and tool list are fixed for a session, so tools can't be
   added or removed mid-session. MCP servers are reached through one gateway tool.
-- **No approval prompts.** killi runs commands and edits files without asking. `/undo` and git
-  are the safety net; plan mode is the only mode that blocks edits.
+- **No approval prompts by default.** killi runs commands and edits files without asking.
+  `/undo` and git are the safety net. Optional Mac window control asks before every action.
 - **macOS and Linux only.** No Windows, no Intel Macs, and no LSP.
 
 If you need per-command approval, Windows, or a toolset you can change mid-session, another
 agent will fit better.
+
+**Mac window control (opt-in, macOS 14+).** With a vision model, run `/computer-use` for status,
+`/computer-use once com.apple.TextEdit` for the next user turn, `/computer-use com.apple.TextEdit`
+for this session, or `/computer-use off` to revoke. Command grants aren't saved. The optional
+`KILLI_COMPUTER_APP` environment variable sets the starting grant for each new session.
+Ask for a screenshot, then bring TextEdit to the front. Grant your terminal
+Screen Recording and, for input, Accessibility. Review each system prompt before allowing it.
+Hold Esc during input to interrupt. After capture, other tools need a new user turn.
+Only the configured foreground app is targeted; this is not a sandbox.
+Each approved action shares a window JPEG (long edge ≤1280 px) with the next model request,
+including retries and configured fallback. Screenshots aren't written to session history; tool arguments
+(including typed text) and model replies are. Don't use it with secrets or sensitive windows.
 
 **killi at a glance**
 

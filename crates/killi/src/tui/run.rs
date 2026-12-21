@@ -390,6 +390,12 @@ pub(super) async fn handle_command(
             Ok(keep) => app.next_input = Some(Input::Prune(keep)),
             Err(_) => app.error("Say how many of the newest sessions to keep: /prune 20."),
         },
+        #[cfg(target_os = "macos")]
+        "computer-use" => {
+            for line in agent.computer_use(arg).lines() {
+                app.notice(line);
+            }
+        }
         "mcp" if arg.is_empty() => app.open_mcp_picker(session.mcp(), None),
         "mcp" if arg == "auth" || arg.starts_with("auth ") => {
             let name = arg["auth".len()..].trim();

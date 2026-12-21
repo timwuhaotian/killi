@@ -186,6 +186,7 @@ where
     app.running.clear();
     app.running.push(Running {
         id: "undo-snapshot".into(),
+        icon: "◇",
         summary: SNAPSHOT_WAIT.into(),
         label: None,
         started: Instant::now(),
@@ -229,6 +230,7 @@ where
     app.begin_busy();
     app.running.push(Running {
         id: "undo".into(),
+        icon: "◇",
         summary: UNDO_WAIT.into(),
         label: None,
         started: Instant::now(),

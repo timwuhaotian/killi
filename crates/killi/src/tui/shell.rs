@@ -62,7 +62,14 @@ pub(super) fn run_shell_once(app: &mut App, cmd: &str) {
         None => format!("{lines} · killed"),
     };
     let output = text::sanitize(&output).into_owned();
-    app.tool_line(None, &summary, !ok, &brief, Some(started.elapsed()));
+    app.tool_line(
+        None,
+        tool_icon(crate::tools::route::BASH),
+        &summary,
+        !ok,
+        &brief,
+        Some(started.elapsed()),
+    );
     app.output_preview(&output, !ok);
     app.push_detail(summary, output);
 }

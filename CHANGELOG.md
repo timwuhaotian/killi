@@ -5,11 +5,26 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
-## 0.12.7 — 2026-12-21
+## 0.13.3 — 2026-12-21
 
 - Recap content now sits below its heading instead of sharing the heading row.
 - The default terminal UI is quieter: muted accents, softer bands and rules, a less bright banner, and reduced ember and mark lighting. Warning and error states remain distinct.
 - Removed non-critical source comments while preserving safety and task markers.
+
+## 0.13.2 — 2026-12-20
+
+- Swarm mode now shows `{{item}}` correctly and accepts unambiguous `{item}` shorthand.
+- HTTP 400/403 responses with an explicit `insufficient_quota` code or type now report a spent quota. Retry rules are unchanged.
+- `scripts/sessions.py` includes failures before the first usage record, preserves full diagnostics in JSON, and corrects reasoning retention and cache statistics when fields are missing.
+
+## 0.13.1 — 2026-12-20
+
+- Completed tool calls now show a tool-specific symbol instead of the same tick: files, edits, shell commands, searches, web requests, memory, subagents, skills, MCP and computer control each have their own mark. Failures keep the cross and running calls keep their spinner.
+
+## 0.13.0 — 2026-12-20
+
+- On macOS 14+, use `/computer-use once com.apple.TextEdit` to let a vision model work with TextEdit for one turn. Omit `once` for the current session. `/computer-use` shows status and `/computer-use off` revokes access.
+- Each action requires approval and shares a screenshot of the selected foreground window with the next model request. Screenshots stay out of session history; typed text and model replies do not. Avoid sensitive windows.
 
 ## 0.12.6 — 2026-12-03
 

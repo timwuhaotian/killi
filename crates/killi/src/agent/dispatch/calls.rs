@@ -12,14 +12,22 @@ impl Agent {
             let mut invalid = None;
             let args = match parse_args(call) {
                 Ok(args) => {
-                    self.tool_start(id, &tools::summary(&call.name, &args, &self.ctx.cwd));
+                    self.tool_start(
+                        id,
+                        &call.name,
+                        &tools::summary(&call.name, &args, &self.ctx.cwd),
+                    );
                     if let Some(path) = args["path"].as_str() {
                         self.touched(tools::resolve(&self.ctx, path));
                     }
                     args
                 }
                 Err(why) => {
-                    self.tool_start(id, &format!("{} (invalid arguments)", call.name));
+                    self.tool_start(
+                        id,
+                        &call.name,
+                        &format!("{} (invalid arguments)", call.name),
+                    );
                     invalid = Some(invalid_arguments(call, &why, truncated));
                     json!({})
                 }
@@ -56,11 +64,19 @@ impl Agent {
             Ok(args) => args,
             Err(why) => {
                 let output = invalid_arguments(call, &why, truncated);
-                self.tool_start(id, &format!("{} (invalid arguments)", call.name));
+                self.tool_start(
+                    id,
+                    &call.name,
+                    &format!("{} (invalid arguments)", call.name),
+                );
                 return neutralized(output);
             }
         };
-        self.tool_start(id, &tools::summary(&call.name, &args, &self.ctx.cwd));
+        self.tool_start(
+            id,
+            &call.name,
+            &tools::summary(&call.name, &args, &self.ctx.cwd),
+        );
         let before = self
             .hook(
                 "PreToolUse",
@@ -116,6 +132,19 @@ impl Agent {
             }
         }
         match self.route(&call.name) {
+            #[cfg(target_os = "macos")]
+            tools::route::Route::Computer => {
+                if self.depth > 0 || self.settings.peer_task {
+                    return tools::Output::error("Only the main session can use computer.");
+                }
+                if !self.ctx.images.get() {
+                    return tools::Output::error("Computer requires a model that accepts images.");
+                }
+                let Some(app) = self.computer.active.upgrade() else {
+                    return tools::Output::error("Computer is disabled for this turn.");
+                };
+                crate::tools::computer::run(&args, &mut self.computer_window, &app).await
+            }
             tools::route::Route::Skill => self.settings.skills.run(&args),
             tools::route::Route::Mcp => self.settings.mcp.run(&args, self.ctx.images.get()).await,
             tools::route::Route::McpNative => {

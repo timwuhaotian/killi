@@ -30,6 +30,7 @@ impl App {
                     self.flush_partial();
                 }
                 Replayed::Tool {
+                    name,
                     summary,
                     output,
                     is_error,
@@ -37,6 +38,7 @@ impl App {
                 } => {
                     self.on_agent(Event::ToolStart {
                         id: "replay".into(),
+                        name,
                         summary,
                     });
                     self.on_agent(Event::ToolEnd {

@@ -186,7 +186,7 @@ impl Printer {
             }
 
             Event::Settled => self.flush_attempt(),
-            Event::ToolStart { id, summary } => {
+            Event::ToolStart { id, summary, .. } => {
                 if self.last == Last::Text {
                     self.end_text();
                     self.out("\n");

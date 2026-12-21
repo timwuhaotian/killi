@@ -41,7 +41,7 @@ async fn a_request_whose_provider_sent_no_cache_count_logs_cached_as_null() {
         .push(json!({"role": "user", "content": "hi"}))
         .unwrap();
     for _ in 0..2 {
-        agent.request().await.unwrap();
+        agent.request(None).await.unwrap();
     }
     let logged: Vec<Value> = std::fs::read_to_string(&agent.session.log_path)
         .unwrap()

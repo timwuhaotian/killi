@@ -3,6 +3,12 @@ use super::*;
 impl Agent {
     pub(super) fn plan_block(&self, call: &ToolCall, args: &Value) -> Option<tools::Output> {
         let route = self.route(&call.name);
+        #[cfg(target_os = "macos")]
+        if route == tools::route::Route::Computer {
+            return Some(tools::Output::error(
+                "Plan mode is on, so computer is blocked. Finish the plan and call exit_plan_mode.",
+            ));
+        }
         if route == tools::route::Route::Mcp {
             let lists_only = args["tool"].as_str().is_none_or(|tool| tool.is_empty());
             return (!lists_only).then(|| tools::Output::error(
