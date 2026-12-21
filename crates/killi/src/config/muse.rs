@@ -1,18 +1,10 @@
-//! Meta's Muse Code: a subscription billed to the Muse Code client. Its API serves the
-//! subscription only on the Responses API, and only without another client's tool names:
-//! a request whose tools include `bash`, `shell`, `web_search` or `search` is answered with
-//! `client_attestation_denied`, so killi sends and reads the mapped names instead.
-
 use super::*;
 use anyhow::Result;
 
-/// Where Muse Code's models answer.
 pub const BASE_URL: &str = "https://api.meta.ai/v1";
 
-/// What `/provider muse-code` and `killi login muse-code` write, said before the key is asked.
 pub const ABOUT: &str = "Writes a `meta` provider on the Responses API with the key, or repairs the one the config has, and maps the tool names Meta's client check refuses: bash → run_command, web_search → search_web. The key is the muse CLI's, `LLM|…`; a wrong one shows as HTTP 401 on the first request.";
 
-/// The configured provider that is Muse Code: the one on Meta's API.
 pub fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -20,14 +12,10 @@ pub fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with("https://api.meta.ai"))
 }
 
-/// `/provider muse-code`: writes the provider and its models with `api_key`. A Muse Code
-/// provider the config has already is repaired: it gets the preset's API, URL and tool names.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
 
-/// The provider and models the preset writes: the Responses API on Meta's URL, the tool
-/// names its client check demands, and the Muse Code models.
 fn additions(api_key: &str) -> Additions {
     let mut tool_names = toml::Table::new();
     tool_names.insert("bash".into(), "run_command".into());
@@ -72,7 +60,6 @@ fn wonder(id: &'static str, display: &'static str) -> NewModel {
 mod tests {
     use super::*;
 
-    /// The preset, rendered into an empty config the way `add_models` writes it.
     fn written() -> String {
         let (out, _, _, added) = models::with_models("", &additions("LLM|1|k")).unwrap();
         assert_eq!(

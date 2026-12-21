@@ -3,10 +3,6 @@ use super::*;
 use super::calls::neutralized;
 
 impl Agent {
-    /// Reports and records a call's result straight from a tool, neutralized first. Returns
-    /// true when the repeat breaker trips. `same_as` is the previous result's hash for a call
-    /// the repeat breaker refused to run again, so it counts as the same result instead of
-    /// breaking the streak.
     pub(in crate::agent) fn finish_call(
         &mut self,
         id: &str,
@@ -18,8 +14,6 @@ impl Agent {
         self.record_call(id, call, output, took, same_as, true)
     }
 
-    /// Reports and records a result already as history stores it, from `execute`,
-    /// `run_subagents` or `run_swarm`: neutralized, with what hooks say after it.
     pub(super) fn finish_stored_call(
         &mut self,
         id: &str,
@@ -74,8 +68,6 @@ impl Agent {
                     | tools::route::Route::Advisor
             )
         {
-            // Calls that can change external state invalidate observations, even on error:
-            // a command or subagent may have changed files before failing.
             let is_bash = self.route(&call.name) == tools::route::Route::Bash;
             self.repeats.retain(|key, _| {
                 let kind = key & REPEAT_KIND_MASK;
@@ -83,9 +75,7 @@ impl Agent {
             });
             self.near_repeats.forget_reads();
         }
-        // Near-duplicates: lines read again, or a search or command run again with only its
-        // output retuned. A successful write or edit may have changed what the target holds,
-        // so it clears the count and reading after it is verification, not churn.
+
         let near_warning = if matches!(
             self.route(&call.name),
             tools::route::Route::Write | tools::route::Route::Edit
@@ -97,8 +87,7 @@ impl Agent {
             self.near_repeats.note(call, &output)
         };
         let key = repeat_key(call, result);
-        // A blocked repeat keeps the tail of the earlier result, so a further repeat still
-        // points at the hint that should have changed the call.
+
         let tail = if same_as.is_some() {
             self.repeats
                 .get(&key)
@@ -147,10 +136,7 @@ impl Agent {
             };
             self.push(json!({"role": "user", "content": note}))?;
         }
-        // A call the breaker refused to run again is close to a loop: one "Not run again"
-        // result is the chance to change the call or reply, and sending it again after that
-        // stops the turn instead of burning the requests up to REPEAT_STOP. Calls that ran
-        // (same_as is None) get the full warning run-up before the turn stops.
+
         let limit = if same_as.is_some() {
             REPEAT_BLOCK_STOP_AFTER
         } else {
@@ -159,11 +145,6 @@ impl Agent {
         Ok(same && count >= limit)
     }
 
-    /// An identical call that has already returned the same result twice is not run again:
-    /// re-running it cannot get anything new, and the model must change the call or reply in
-    /// text instead of looping. Returns the previous result's hash (so `finish_call` counts
-    /// this call as the same result) and the output to record. Waits on background tasks and
-    /// `advisor` calls are never blocked: their key already carries the result.
     pub(in crate::agent) fn repeat_block(&self, call: &ToolCall) -> Option<(u64, tools::Output)> {
         if answer_keyed(call) {
             return None;
@@ -188,7 +169,6 @@ fn hash_text(text: &str) -> u64 {
     hasher.finish()
 }
 
-/// The end of a tool result, enough for a blocked repeat to point at its continuation hint.
 fn tail_of(text: &str) -> String {
     const TAIL_CHARS: usize = 300;
     let tail: String = text

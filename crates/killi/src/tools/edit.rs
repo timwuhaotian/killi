@@ -5,8 +5,6 @@ use serde_json::Value;
 use super::files::{MAX_READ, TextFile};
 use super::{Context, Output, is_binary, resolve};
 
-/// Changes shown in the terminal's diff; a `replace_all` over thousands of matches would
-/// otherwise build a diff of megabytes that nobody scrolls.
 const MAX_HUNKS: usize = 100;
 
 struct Edit {
@@ -80,8 +78,6 @@ pub fn edit(ctx: &Context, args: &Value) -> Output {
     }
 }
 
-/// Accepts the declared `edits` list, a list sent as a JSON string, or a single top-level
-/// `old_string`/`new_string` pair, since models trained on other harnesses send those.
 fn parse_edits(args: &Value) -> Result<Vec<Edit>, String> {
     let one = |v: &Value| -> Option<Edit> {
         Some(Edit {
@@ -126,12 +122,10 @@ struct Applied {
     count: usize,
     added: usize,
     removed: usize,
-    /// The changes for the terminal; see `line_diff`.
+
     diff: String,
 }
 
-/// Matches every edit against the original text: exactly first, then ignoring trailing
-/// whitespace, smart quotes, Unicode dashes and special spaces.
 fn apply(text: &str, edits: &[Edit], path: &str) -> Result<Applied, String> {
     let label = |i: usize| {
         if edits.len() == 1 {
@@ -190,7 +184,7 @@ fn apply(text: &str, edits: &[Edit], path: &str) -> Result<Applied, String> {
             ));
         }
     }
-    // One pass over the sorted ranges: the new text, the line each range starts on, and its hunk.
+
     let news: Vec<String> = edits
         .iter()
         .map(|edit| edit.new.replace("\r\n", "\n"))
@@ -242,9 +236,6 @@ fn apply(text: &str, edits: &[Edit], path: &str) -> Result<Applied, String> {
     })
 }
 
-/// The lines that hold the matches in `found` (sorted byte ranges), as " at lines 3, 9 and 14",
-/// so a model can widen its `old_string` around the copy it means instead of searching for
-/// the others. Past `MAX_LINES` the rest are counted, not listed.
 fn where_found(text: &str, found: &[(usize, usize)]) -> String {
     const MAX_LINES: usize = 8;
     let (mut lines, mut line, mut counted) = (Vec::<usize>::new(), 1, 0);
@@ -269,9 +260,6 @@ fn where_found(text: &str, found: &[(usize, usize)]) -> String {
     format!(" at lines {list}")
 }
 
-/// The lines that changed between `old` and `new`, and how many were added and removed. Each
-/// row is `-`, `+` or a space, then the line number (from `old_line` or `new_line`), a tab
-/// and the text; unchanged lines more than two away from a change fold into one `⋮`.
 fn line_diff(old: &str, new: &str, old_line: usize, new_line: usize) -> (String, usize, usize) {
     let a: Vec<&str> = old.lines().collect();
     let b: Vec<&str> = new.lines().collect();
@@ -283,7 +271,6 @@ fn line_diff(old: &str, new: &str, old_line: usize, new_line: usize) -> (String,
                 .chain(b.iter().map(|l| ('+', *l))),
         );
     } else {
-        // lcs[i][j]: the longest common subsequence of a[i..] and b[j..].
         let mut lcs = vec![vec![0u32; b.len() + 1]; a.len() + 1];
         for i in (0..a.len()).rev() {
             for j in (0..b.len()).rev() {
@@ -334,8 +321,6 @@ fn line_diff(old: &str, new: &str, old_line: usize, new_line: usize) -> (String,
     (out, count('+'), count('-'))
 }
 
-/// The first divergent line of the closest block, or the closest line for a one-line edit.
-/// An unrelated file gets no hint.
 fn closest_hint(text: &str, old: &str) -> Option<String> {
     let start = nearest_line(text, old)?;
     let expected: Vec<&str> = old
@@ -390,10 +375,6 @@ fn closest_hint(text: &str, old: &str) -> Option<String> {
     ))
 }
 
-/// The 1-based line of `text` that `needle` (the first non-empty line of `old`, trimmed) could
-/// be starting on: the line that contains it, else the closest line among a short list of lines
-/// within reach, so a miss on a huge file costs a pass over its lines, not a Levenshtein pass.
-/// An unrelated file gets nothing.
 fn nearest_line(text: &str, old: &str) -> Option<usize> {
     let needle = old.lines().map(str::trim).find(|line| !line.is_empty())?;
     if let Some((line, _)) = text
@@ -413,9 +394,6 @@ fn nearest_line(text: &str, old: &str) -> Option<usize> {
         .map(|(line, _)| line)
 }
 
-/// The lines of `text` a Levenshtein hint could find within reach of `needle`: all of them when
-/// the needle is short enough that the scan is cheap, else only lines whose length is within
-/// half the needle's and that hold its middle or start or end like it.
 fn candidates(lines: &[&str], needle: &str) -> Vec<usize> {
     let chars: Vec<char> = needle.chars().collect();
     let n = chars.len();
@@ -439,7 +417,6 @@ fn candidates(lines: &[&str], needle: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Levenshtein distance between two strings, over characters.
 fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -459,8 +436,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// Text with trailing whitespace removed from each line and look-alike characters folded,
-/// plus a map from each byte of it back to a byte offset in the original.
 struct Normalized {
     text: String,
     map: Vec<usize>,

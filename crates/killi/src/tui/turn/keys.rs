@@ -1,9 +1,6 @@
-//! The keys that act while the agent works.
-
 use super::super::*;
 
 impl App {
-    /// Keys while the agent works. Returns true to interrupt it.
     pub(in crate::tui) async fn on_key_busy(&mut self, event: TermEvent) -> bool {
         let key = match event {
             TermEvent::Paste(text) => {
@@ -76,8 +73,6 @@ impl App {
         false
     }
 
-    /// An interrupt a typed message or /pair stop armed for the driving pair, if one drives.
-    /// Anywhere else the arm is dropped: the interjection waits for the pair's resume.
     pub(in crate::tui) fn take_pair_interrupt(&mut self) -> bool {
         std::mem::take(&mut self.pair_interrupt) && self.pair_driving
     }

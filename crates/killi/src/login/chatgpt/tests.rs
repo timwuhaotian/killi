@@ -26,8 +26,6 @@ fn signed_in_at_time(saved_at: u64) -> Credentials {
     }
 }
 
-/// A token endpoint on a free local port that answers each POST with the next reply and
-/// records the form bodies it got.
 pub(in crate::login) async fn token_server(
     replies: Vec<(u16, &'static str)>,
 ) -> (String, Arc<Mutex<Vec<String>>>) {

@@ -1,25 +1,18 @@
-//! The design system's colors: the tokens, and the shade each theme gives them.
-
 use std::fmt;
 
 use super::super::palette::{self, Role};
 use super::no_color;
 use super::theme::{Theme, current_theme, truecolor};
 
-/// The shades one skin gives a token: its 256-color escape and its truecolor one.
 pub(super) type SkinShade = (&'static str, &'static str);
 
-/// A color escape that comes out in the shade for the current theme when it is printed: the
-/// design token itself on a truecolor terminal, else its nearest 256-color shade. A derived
-/// role takes the shade `palette` made from the terminal's ground when there is one, under
-/// the default theme; a skin always paints its own fixed shades.
 #[derive(Clone, Copy)]
 pub struct Sgr {
     pub(super) dark: &'static str,
     pub(super) light: &'static str,
     pub(super) dark_true: &'static str,
     pub(super) light_true: &'static str,
-    /// Every named skin's shade, in `Theme::skin`'s order.
+
     pub(super) skins: [SkinShade; 9],
     pub(super) derived: Option<Role>,
 }
@@ -42,7 +35,6 @@ impl Sgr {
         }
     }
 
-    /// A role that follows the ground; the fixed shades are for when the terminal gave none.
     const fn derived(
         role: Role,
         dark: &'static str,
@@ -79,7 +71,6 @@ impl fmt::Display for Sgr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let theme = current_theme();
         match self.derived {
-            // Colors are about to be stripped; what recedes keeps receding, as dim.
             Some(Role::Faint | Role::Rule | Role::Muted) if no_color() => {
                 return f.write_str("\x1b[2m");
             }
@@ -96,27 +87,11 @@ impl fmt::Display for Sgr {
     }
 }
 
-// The roles of the design system (`docs/killi-design-system.html`): each token's exact color
-// where the terminal shows 24-bit color, else its nearest 256-color shade. The skins' shades
-// are their palettes' colors — batman #fdff00/#988829/#242424/#282e3c/#505c7c, iced coffee
-// #cfe2f3/#6fa8dc/#ef6868/#f4cccc/#ce7e00, creamery station
-// #f8f2e7/#fff9cf/#fce9b2/#dec092/#cab297, pastel tweencore
-// #ff9cd2/#fffbee/#ffcffc/#cbbeff/#d9ecff, cappuccino
-// #4b3832/#854442/#fff4e6/#3c2f2f/#be9b7b, shades of gray
-// #999999/#777777/#555555/#333333/#111111, off white
-// #fffff2/#f9f9f9/#fffff4/#fbf7f5/#f9f1f1, red-orange
-// #ffc100/#ff9a00/#ff7400/#ff4d00/#ff0000 and snow and ice
-// #ffffff/#b9e8ea/#86d6d8/#3fd0d4/#20c3d0 — lightened or darkened a role at a time so each
-// keeps the contrast its default shade has on a dark ground. Skins that are only shades of
-// one hue (the grays, the whites) take the lighter and darker shades their scale points to.
-
-/// Killi: running work, a finished call's tick, the active mode, commands, links and the
-/// selected row's mark.
 pub const LAGOON: Sgr = Sgr::fixed(
     "\x1b[38;5;80m",
     "\x1b[38;5;23m",
-    "\x1b[38;2;79;209;197m",
-    "\x1b[38;2;10;110;101m",
+    "\x1b[38;2;91;176;166m",
+    "\x1b[38;2;38;105;96m",
     [
         ("\x1b[38;5;226m", "\x1b[38;2;253;255;0m"),
         ("\x1b[38;5;74m", "\x1b[38;2;111;168;220m"),
@@ -129,12 +104,12 @@ pub const LAGOON: Sgr = Sgr::fixed(
         ("\x1b[38;5;80m", "\x1b[38;2;63;208;212m"),
     ],
 );
-/// The human: your messages, the prompt, questions and anything else waiting on you.
+
 pub const FIN: Sgr = Sgr::fixed(
     "\x1b[38;5;209m",
     "\x1b[38;5;130m",
-    "\x1b[38;2;255;140;90m",
-    "\x1b[38;2;173;63;20m",
+    "\x1b[38;2;210;146;114m",
+    "\x1b[38;2;166;80;48m",
     [
         ("\x1b[38;5;146m", "\x1b[38;2;159;176;212m"),
         ("\x1b[38;5;224m", "\x1b[38;2;244;204;204m"),
@@ -147,12 +122,12 @@ pub const FIN: Sgr = Sgr::fixed(
         ("\x1b[38;5;116m", "\x1b[38;2;134;214;216m"),
     ],
 );
-/// Retries, a context window nearly full, an interrupted turn.
+
 pub const WARN: Sgr = Sgr::fixed(
     "\x1b[38;5;221m",
     "\x1b[38;5;94m",
-    "\x1b[38;2;242;193;78m",
-    "\x1b[38;2;138;90;0m",
+    "\x1b[38;2;204;171;101m",
+    "\x1b[38;2;132;95;39m",
     [
         ("\x1b[38;5;185m", "\x1b[38;2;230;200;50m"),
         ("\x1b[38;5;178m", "\x1b[38;2;224;156;38m"),
@@ -165,13 +140,12 @@ pub const WARN: Sgr = Sgr::fixed(
         ("\x1b[38;5;231m", "\x1b[38;2;255;255;255m"),
     ],
 );
-/// Failed tool calls, errors and removed lines. Skins with no red of their own keep the
-/// default's, so a failure reads as one in every theme.
+
 pub const DANGER: Sgr = Sgr::fixed(
     "\x1b[38;5;204m",
     "\x1b[38;5;124m",
-    "\x1b[38;2;255;111;125m",
-    "\x1b[38;2;179;38;30m",
+    "\x1b[38;2;210;123;130m",
+    "\x1b[38;2;161;61;57m",
     [
         ("\x1b[38;5;204m", "\x1b[38;2;255;111;125m"),
         ("\x1b[38;5;203m", "\x1b[38;2;239;104;104m"),
@@ -184,13 +158,13 @@ pub const DANGER: Sgr = Sgr::fixed(
         ("\x1b[38;5;204m", "\x1b[38;2;255;111;125m"),
     ],
 );
-/// Marks the eye may skip: gutters, hints, the empty part of a meter.
+
 pub const FAINT: Sgr = Sgr::derived(
     Role::Faint,
     "\x1b[38;5;242m",
     "\x1b[38;5;245m",
-    "\x1b[38;2;92;107;122m",
-    "\x1b[38;2;117;131;138m",
+    "\x1b[38;2;84;96;108m",
+    "\x1b[38;2;112;124;132m",
     [
         ("\x1b[38;5;60m", "\x1b[38;2;80;92;124m"),
         ("\x1b[38;5;60m", "\x1b[38;2;91;113;134m"),
@@ -203,13 +177,13 @@ pub const FAINT: Sgr = Sgr::derived(
         ("\x1b[38;5;66m", "\x1b[38;2;84;134;136m"),
     ],
 );
-/// Hairlines: the rules around the prompt. As faint as a mark until the ground is known.
+
 pub const RULE: Sgr = Sgr::derived(
     Role::Rule,
     "\x1b[38;5;242m",
     "\x1b[38;5;245m",
-    "\x1b[38;2;92;107;122m",
-    "\x1b[38;2;117;131;138m",
+    "\x1b[38;2;84;96;108m",
+    "\x1b[38;2;112;124;132m",
     [
         ("\x1b[38;5;59m", "\x1b[38;2;58;67;92m"),
         ("\x1b[38;5;59m", "\x1b[38;2;61;76;92m"),
@@ -222,8 +196,7 @@ pub const RULE: Sgr = Sgr::derived(
         ("\x1b[38;5;239m", "\x1b[38;2;50;88;92m"),
     ],
 );
-/// Secondary text. SGR dim is the fallback, not the design: Kil and Alacritty scale each
-/// channel to two thirds, which makes dim text darker than body text on a light theme.
+
 pub const DIM: Sgr = Sgr::derived(
     Role::Muted,
     "\x1b[2m",
@@ -242,12 +215,12 @@ pub const DIM: Sgr = Sgr::derived(
         ("\x1b[38;5;73m", "\x1b[38;2;110;175;180m"),
     ],
 );
-/// The thinking effort in the status line and the banner.
+
 pub const EFFORT: Sgr = Sgr::fixed(
     "\x1b[38;5;147m",
     "\x1b[38;5;60m",
-    "\x1b[38;2;170;169;235m",
-    "\x1b[38;2;94;90;154m",
+    "\x1b[38;2;163;157;205m",
+    "\x1b[38;2;103;99;146m",
     [
         ("\x1b[38;5;100m", "\x1b[38;2;152;136;41m"),
         ("\x1b[38;5;189m", "\x1b[38;2;207;226;243m"),
@@ -260,12 +233,12 @@ pub const EFFORT: Sgr = Sgr::fixed(
         ("\x1b[38;5;152m", "\x1b[38;2;185;232;234m"),
     ],
 );
-/// Token counts and the cache hit rate in the status line.
+
 pub const TOKENS: Sgr = Sgr::fixed(
     "\x1b[38;5;110m",
     "\x1b[38;5;24m",
-    "\x1b[38;2;129;188;229m",
-    "\x1b[38;2;43;105;145m",
+    "\x1b[38;2;119;163;196m",
+    "\x1b[38;2;46;97;126m",
     [
         ("\x1b[38;5;103m", "\x1b[38;2;126;147;189m"),
         ("\x1b[38;5;110m", "\x1b[38;2;143;192;232m"),
@@ -278,12 +251,12 @@ pub const TOKENS: Sgr = Sgr::fixed(
         ("\x1b[38;5;80m", "\x1b[38;2;100;205;215m"),
     ],
 );
-/// The git branch in the status line.
+
 pub const BRANCH: Sgr = Sgr::fixed(
     "\x1b[38;5;182m",
     "\x1b[38;5;96m",
-    "\x1b[38;2;215;160;202m",
-    "\x1b[38;2;134;76;122m",
+    "\x1b[38;2;189;151;181m",
+    "\x1b[38;2;124;85;117m",
     [
         ("\x1b[38;5;188m", "\x1b[38;2;199;207;223m"),
         ("\x1b[38;5;217m", "\x1b[38;2;240;154;154m"),
@@ -296,13 +269,13 @@ pub const BRANCH: Sgr = Sgr::fixed(
         ("\x1b[38;5;195m", "\x1b[38;2;210;244;245m"),
     ],
 );
-/// A background a step off the terminal's own, for your messages.
+
 pub const TINT: Sgr = Sgr::derived(
     Role::Tint,
     "\x1b[48;5;237m",
     "\x1b[48;5;254m",
-    "\x1b[48;2;23;30;35m",
-    "\x1b[48;2;223;229;226m",
+    "\x1b[48;2;19;24;29m",
+    "\x1b[48;2;231;235;232m",
     [
         ("\x1b[48;5;236m", "\x1b[48;2;40;46;60m"),
         ("\x1b[48;5;236m", "\x1b[48;2;34;48;62m"),
@@ -315,13 +288,13 @@ pub const TINT: Sgr = Sgr::derived(
         ("\x1b[48;5;235m", "\x1b[48;2;18;52;56m"),
     ],
 );
-/// The selected row of a list: a little more than a tint, with more lagoon in it.
+
 pub const SELECT: Sgr = Sgr::derived(
     Role::Select,
     "\x1b[48;5;237m",
     "\x1b[48;5;254m",
-    "\x1b[48;2;27;41;45m",
-    "\x1b[48;2;210;220;217m",
+    "\x1b[48;2;22;29;34m",
+    "\x1b[48;2;224;229;226m",
     [
         ("\x1b[48;5;60m", "\x1b[48;2;57;68;95m"),
         ("\x1b[48;5;238m", "\x1b[48;2;47;74;99m"),
@@ -334,13 +307,13 @@ pub const SELECT: Sgr = Sgr::derived(
         ("\x1b[48;5;23m", "\x1b[48;2;24;78;84m"),
     ],
 );
-/// Behind an added line of a diff. Only drawn in 24-bit color, where it can be this soft.
+
 pub const ADD: Sgr = Sgr::derived(
     Role::Add,
     "\x1b[49m",
     "\x1b[49m",
-    "\x1b[48;2;30;57;54m",
-    "\x1b[48;2;203;230;219m",
+    "\x1b[48;2;29;44;45m",
+    "\x1b[48;2;214;229;222m",
     [
         ("\x1b[49m", "\x1b[48;2;63;61;23m"),
         ("\x1b[49m", "\x1b[48;2;46;74;92m"),
@@ -353,13 +326,13 @@ pub const ADD: Sgr = Sgr::derived(
         ("\x1b[49m", "\x1b[48;2;20;84;80m"),
     ],
 );
-/// Behind a removed line of a diff.
+
 pub const DEL: Sgr = Sgr::derived(
     Role::Del,
     "\x1b[49m",
     "\x1b[49m",
-    "\x1b[48;2;72;45;50m",
-    "\x1b[48;2;249;211;208m",
+    "\x1b[48;2;52;39;44m",
+    "\x1b[48;2;238;218;215m",
     [
         ("\x1b[49m", "\x1b[48;2;72;45;50m"),
         ("\x1b[49m", "\x1b[48;2;95;47;44m"),
@@ -372,13 +345,13 @@ pub const DEL: Sgr = Sgr::derived(
         ("\x1b[49m", "\x1b[48;2;72;45;50m"),
     ],
 );
-/// Behind inline code, in 24-bit color.
+
 pub const CHIP: Sgr = Sgr::derived(
     Role::Chip,
     "\x1b[49m",
     "\x1b[49m",
-    "\x1b[48;2;30;35;40m",
-    "\x1b[48;2;217;219;218m",
+    "\x1b[48;2;23;27;32m",
+    "\x1b[48;2;227;229;227m",
     [
         ("\x1b[49m", "\x1b[48;2;46;52;68m"),
         ("\x1b[49m", "\x1b[48;2;43;56;68m"),
@@ -392,7 +365,6 @@ pub const CHIP: Sgr = Sgr::derived(
     ],
 );
 
-// Syntax colors for code blocks only; they carry no meaning in the rest of the UI.
 pub(super) const STRING: Sgr = Sgr::fixed(
     "\x1b[32m",
     "\x1b[38;5;28m",
@@ -444,7 +416,7 @@ pub(super) const KEYWORD: Sgr = Sgr::fixed(
         ("\x1b[38;5;38m", "\x1b[38;2;32;195;208m"),
     ],
 );
-/// Type names in code: the sky the token counts wear, in each skin's own shades.
+
 pub(super) const TYPE: Sgr = Sgr::fixed(
     "\x1b[36m",
     "\x1b[38;5;24m",
@@ -462,7 +434,7 @@ pub(super) const TYPE: Sgr = Sgr::fixed(
         ("\x1b[38;5;80m", "\x1b[38;2;100;205;215m"),
     ],
 );
-/// Function and macro names at a call: the periwinkle the effort wears, skin by skin.
+
 pub(super) const CALL: Sgr = Sgr::fixed(
     "\x1b[34m",
     "\x1b[38;5;26m",

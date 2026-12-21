@@ -547,7 +547,6 @@ fn mapped_tool_names_go_out_and_come_back() {
     );
 }
 
-/// An error object in a data line, read by its code (string or number) and its text.
 fn mid_stream(error: Value) -> Failure {
     Parser::default()
         .event(
@@ -603,7 +602,6 @@ fn a_refusal_delta_is_a_refusal() {
     assert_eq!(refused.kind, ErrorKind::Refused);
 }
 
-/// The calls a stream of tool-call fragments assembles, as (id, name, arguments).
 fn assembled(fragments: &[Value]) -> Vec<(String, String, String)> {
     let mut parser = Parser::default();
     let mut reply = Reply::default();
@@ -834,8 +832,6 @@ fn a_calls_id_goes_back_to_the_chat_api_exactly_as_it_came() {
     assert_eq!(body["messages"][1]["tool_call_id"], carried.as_str());
 }
 
-/// The body a fixed history goes out as, written out in full: the provider's own tool
-/// names, the image the model cannot see turned into text, and the same bytes every time.
 #[test]
 fn the_prepared_body_is_the_same_every_time() {
     let model = ResolvedModel {
@@ -899,7 +895,6 @@ fn the_prepared_body_is_the_same_every_time() {
     );
 }
 
-/// A provider that floods the reply with tool calls cannot grow it without bound.
 #[test]
 fn a_flood_of_streamed_calls_is_capped() {
     let mut parser = Parser::default();

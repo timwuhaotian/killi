@@ -62,7 +62,7 @@ fn thinking_follows_the_model_and_ignores_a_former_global_effort() {
         off.resolve(Some("test/model")).unwrap().thinking,
         super::Thinking::Off
     );
-    // An `effort` line from before the change is unknown and changes nothing.
+
     let legacy: super::Config =
         toml::from_str(&format!("[thinking]\neffort = \"high\"\n{base}")).unwrap();
     assert_eq!(
@@ -327,7 +327,7 @@ fn an_old_mode_line_still_reads_as_the_verbosity() {
     let normal: super::Config = toml::from_str("[agent]\nmode = \"normal\"\n").unwrap();
     assert_eq!(normal.agent.verbosity(), Verbosity::Normal);
     assert_eq!(normal.agent.mode(), Mode::Focus);
-    // A verbosity line of its own wins over the old one.
+
     let both: super::Config =
         toml::from_str("[agent]\nmode = \"ultra-concise\"\nverbosity = \"normal\"\n").unwrap();
     assert_eq!(both.agent.verbosity(), Verbosity::Normal);
@@ -344,12 +344,12 @@ fn saving_moves_an_old_mode_line_to_verbosity() {
     use crate::verbosity::Verbosity;
     let dir = crate::test_temp::TempDir::new("killi-migrate-mode");
     let path = dir.join("config.toml");
-    // /verbosity replaces the old line.
+
     std::fs::write(&path, "[agent]\nmode = \"ultra-concise\"\nswarm = true\n").unwrap();
     super::set_verbosity(&path, Verbosity::Normal).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert_eq!(saved, "[agent]\nverbosity = \"normal\"\nswarm = true\n");
-    // /mode keeps what the old line meant as `verbosity`.
+
     std::fs::write(&path, "[agent]\nmode = \"ultra-concise\"\nswarm = true\n").unwrap();
     super::set_mode(&path, Mode::Orchestrate).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
@@ -357,7 +357,7 @@ fn saving_moves_an_old_mode_line_to_verbosity() {
         saved,
         "[agent]\nverbosity = \"ultra-concise\"\nmode = \"orchestrate\"\nswarm = true\n"
     );
-    // The default mode is stored as no line at all, so an older killi still reads the file.
+
     super::set_mode(&path, Mode::Focus).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
@@ -367,7 +367,7 @@ fn saving_moves_an_old_mode_line_to_verbosity() {
     let config: super::Config = toml::from_str(&saved).unwrap();
     assert_eq!(config.agent.verbosity(), Verbosity::UltraConcise);
     assert_eq!(config.agent.mode(), Mode::Focus);
-    // Focus over an old line with nothing else to keep leaves the table as it was.
+
     std::fs::write(&path, "[agent]\nmode = \"normal\"\n").unwrap();
     super::set_mode(&path, Mode::Focus).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
@@ -642,7 +642,6 @@ fn yes_means_enter_or_yes_and_end_of_input_means_no() {
 
 #[test]
 fn confirm_on_empty_stdin_is_no() {
-    // stdin reads as end of input below; nothing else in this process reads it.
     // SAFETY: duplicates a /dev/null descriptor onto stdin and restores it right after.
     unsafe {
         let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY);
@@ -660,12 +659,11 @@ fn confirm_on_empty_stdin_is_no() {
 
 #[test]
 fn picker_row_count_wraps_text_past_the_width() {
-    // Exactly filling the row ends it: the newline after it starts the next one.
     assert_eq!(super::rows("12345", 5), 1);
     assert_eq!(super::rows("123456", 5), 2);
     assert_eq!(super::rows("123456789012", 5), 3);
     assert_eq!(super::rows("", 5), 1);
-    // The option line's indent counts from column 0.
+
     assert_eq!(super::rows("    123456", 5), 2);
 }
 

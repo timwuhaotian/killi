@@ -1,22 +1,11 @@
-//! Near-duplicate keys: calls that differ only in how they trim or page their output share
-//! one key per turn, so the model is warned once about repetition the exact repeat breaker
-//! cannot see (it hashes the exact arguments).
-
 use super::*;
 
-/// Repeats in a turn at which the model is warned once: reads that mostly return lines it
-/// already read, or one search run again with only its context, limit or output retuned.
-/// Paging to new lines and searching for something else are never counted, so the warning
-/// only names what is already in view. A warning only: nothing is blocked or stopped.
 pub(super) const NEAR_REPEAT_WARN_AT: u32 = 3;
 
-/// What the turn has read and run, for the near-duplicate warning.
 #[derive(Default)]
 pub(super) struct NearRepeats {
-    /// Runs of one search or bash command, by `near_key`.
     counts: HashMap<u64, u32>,
-    /// Per path: the line spans its reads returned, and how many of them were mostly lines
-    /// already read. Forgotten when a call may have changed a file.
+
     reads: HashMap<String, (Vec<(usize, usize)>, u32)>,
 }
 
@@ -31,12 +20,10 @@ impl NearRepeats {
         self.counts.is_empty() && self.reads.is_empty()
     }
 
-    /// After a call that may have changed files: a read of the same lines is a new look.
     pub(super) fn forget_reads(&mut self) {
         self.reads.clear();
     }
 
-    /// Counts a call that ran; true when it is the one that reaches its warning threshold.
     pub(super) fn note(&mut self, call: &ToolCall, output: &tools::Output) -> bool {
         if call.name == "read" {
             let Some(path) = parse_args(call)
@@ -73,24 +60,13 @@ impl NearRepeats {
         *count == threshold
     }
 }
-/// Bash runs of one command in a turn at which the model is warned once, however their
-/// output filters differ. Lower than for reads: a rerun pays the command's whole cost
-/// again, and a long output it already produced is saved to a file the model can read.
+
 pub(super) const NEAR_BASH_WARN_AT: u32 = 3;
 
-/// The pipe stages that only trim a command's output, so runs differing in them alone are
-/// one command run again. Anything else (`python`, `jq`, …) transforms the output and stays
-/// part of the key.
 const OUTPUT_FILTERS: [&str; 12] = [
     "tail", "head", "grep", "rg", "awk", "sed", "wc", "sort", "uniq", "cat", "less", "more",
 ];
 
-/// Identifies a search or command by what it looks for, so a call that only retunes its
-/// output shares the key. `grep` counts by path, pattern and file filter, `glob` by path and
-/// pattern, with context, limit and output mode dropped by construction; one without a path
-/// searches the working directory, so it counts against `.`. `bash` counts by its command
-/// with output-filter pipes and redirects stripped. `read` counts by lines, in
-/// `NearRepeats::note`.
 pub(super) fn near_key(call: &ToolCall) -> Option<u64> {
     let args = parse_args(call).ok()?;
     let target: Cow<str> = match call.name.as_str() {
@@ -111,10 +87,6 @@ pub(super) fn near_key(call: &ToolCall) -> Option<u64> {
     Some(hasher.finish())
 }
 
-/// The command with its output-filter pipes and redirects stripped: what remains is the
-/// work the command does, so runs that differ only in how they trim its output share it.
-/// Only known filters are stripped — a pipe into anything else stays part of the command —
-/// and a filter that starts the command is the command itself (`tail -f`), not a trim.
 fn base_command(command: &str) -> Option<String> {
     let mut base = String::new();
     for (i, segment) in pipe_segments(command.trim()).into_iter().enumerate() {
@@ -131,8 +103,6 @@ fn base_command(command: &str) -> Option<String> {
     (!base.is_empty()).then(|| base.to_string())
 }
 
-/// Splits a command at its top-level pipes, leaving quoted ones alone. `||` is a choice,
-/// not a pipe; `|&` pipes both streams and splits like `|`.
 fn pipe_segments(command: &str) -> Vec<&str> {
     let bytes = command.as_bytes();
     let mut segments = Vec::new();
@@ -168,8 +138,6 @@ fn pipe_segments(command: &str) -> Vec<&str> {
     segments
 }
 
-/// Removes a segment's output redirects (`> file`, `2>> log`, `&> all`, `2>&1`), leaving
-/// quoted text and input redirects alone: where the output goes doesn't change the work.
 fn strip_redirects(segment: &str) -> String {
     let bytes = segment.as_bytes();
     let mut out = String::new();
@@ -188,8 +156,6 @@ fn strip_redirects(segment: &str) -> String {
                 quote = None;
             }
         } else if b == b'>' {
-            // An fd number glued to the operator is a whole word of digits (`2>`, `12>`);
-            // digits inside a word (`x2>`, `-2>`) belong to the word.
             let mut start = i;
             while start > copied
                 && !bytes[start - 1].is_ascii_whitespace()
@@ -238,7 +204,6 @@ fn strip_redirects(segment: &str) -> String {
     out
 }
 
-/// The end of a redirect's target: a quoted string or a word, after any whitespace.
 fn redirect_target(bytes: &[u8], mut i: usize) -> usize {
     while i < bytes.len() && bytes[i].is_ascii_whitespace() {
         i += 1;

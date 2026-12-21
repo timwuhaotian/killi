@@ -49,7 +49,7 @@ fn a_registered_session_is_listed_until_it_ends_and_a_file_nobody_holds_is_remov
         !dir.join("12.json").exists(),
         "a session that ends removes its file"
     );
-    // A session that crashed leaves its file behind, but not its lock.
+
     fs::write(
         dir.join("14.json"),
         serde_json::to_string(&entry(14, "/w")).unwrap(),
@@ -336,8 +336,7 @@ fn a_task_request_keeps_its_shape_on_the_wire() {
         .unwrap(),
         r#"{"v":2,"type":"follow","id":"5-1"}"#
     );
-    // A release that doesn't know tasks reads the request as one it can't answer, with the
-    // fields it does know left alone.
+
     let old: Envelope =
         serde_json::from_str(r#"{"type":"ask","text":"x","later_field":1}"#).unwrap();
     assert_eq!(
@@ -353,7 +352,7 @@ fn a_task_request_keeps_its_shape_on_the_wire() {
 fn a_task_state_names_itself_and_says_when_it_is_over() {
     assert_eq!(TaskState::Submitted.as_str(), "submitted");
     assert_eq!(TaskState::InputRequired.as_str(), "input-required");
-    // The wire spells every state as `as_str` does, `input-required` included.
+
     for state in [
         TaskState::Submitted,
         TaskState::Working,
@@ -407,8 +406,7 @@ fn send_refuses_a_timeout_it_can_not_keep() {
         ("fix it", true, Some(90), Some("7-1"))
     );
     assert_eq!(send_args(&args(&["fix it"])).unwrap().2, None);
-    // A value that is not a number of seconds the task can have is said, not replaced by the
-    // default.
+
     for bad in [
         &["fix it", "--timeout", "30m"][..],
         &["fix it", "--timeout", "0"],
@@ -435,7 +433,7 @@ async fn a_followed_task_shows_its_report_and_an_error_is_not_an_event() {
         event_text(&json!({"state": "completed", "report": "Done."})),
         "completed\nDone."
     );
-    // A task that failed with a report keeps both: why it failed, and what it wrote.
+
     assert_eq!(
         event_text(&json!({"state": "failed", "message": "the build broke", "report": "I tried."})),
         "failed: the build broke\nI tried."
@@ -465,7 +463,7 @@ fn a_session_running_a_task_worked_since_then() {
     };
     assert!(!idle.worked_since(200));
     assert!(idle.worked_since(100));
-    // Its own turn sits idle while a task another session sent changes files.
+
     let tasked = Entry {
         tasks: 1,
         ..idle.clone()
@@ -477,7 +475,7 @@ fn a_session_running_a_task_worked_since_then() {
     };
     assert!(finished.worked_since(200));
     assert!(!finished.worked_since(300));
-    // A file from a release before tasks reads as a session that runs none.
+
     let old: Entry = serde_json::from_str(r#"{"pid":7,"since":100}"#).unwrap();
     assert_eq!((old.tasks, old.task_since), (0, 0));
 }

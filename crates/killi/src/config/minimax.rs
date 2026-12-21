@@ -1,15 +1,10 @@
-//! MiniMax's models on its Anthropic-compatible API.
-
 use super::*;
 use anyhow::Result;
 
-/// Where MiniMax's models answer.
 pub const BASE_URL: &str = "https://api.minimaxi.com/anthropic";
 
-/// What `/provider minimax` writes, said before the key is asked.
 pub const ABOUT: &str = "Writes a `minimax` provider on the Anthropic API at https://api.minimaxi.com/anthropic with the key, or repairs the one the config has; a wrong one shows as HTTP 401 on the first request.";
 
-/// The configured provider that is MiniMax: the one on MiniMax's API.
 pub fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -17,14 +12,10 @@ pub fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with("https://api.minimaxi.com"))
 }
 
-/// `/provider minimax`: writes the provider and its models with `api_key`. A MiniMax
-/// provider the config has already is repaired: it gets the preset's API and URL.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
 
-/// The provider and models the preset writes: the Anthropic API on MiniMax's URL and the
-/// MiniMax model.
 fn additions(api_key: &str) -> Additions {
     let mut provider = toml::Table::new();
     provider.insert("type".into(), "anthropic".into());
@@ -62,7 +53,6 @@ fn flash() -> NewModel {
 mod tests {
     use super::*;
 
-    /// The preset, rendered into an empty config the way `add_models` writes it.
     fn written() -> String {
         let (out, _, _, added) = models::with_models("", &additions("mm-key-1")).unwrap();
         assert_eq!(added, ["minimax/MiniMax-M3.1-Flash"]);

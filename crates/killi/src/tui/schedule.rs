@@ -1,5 +1,3 @@
-//! Session-local recurring jobs. The TUI chooses when it is free to dispatch one.
-
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -26,9 +24,6 @@ Return only strict JSON: {"interval":"30 mins","seconds":1800}, or null if inval
 Copy the interval exactly from the start of the input. Exclude the whitespace separating it from the task.
 Seconds must be a positive whole number. Never return, rewrite, or include the task in the interval."#;
 
-/// Parses just the interval with the configured model, outside the conversation and without tools.
-/// The outer error is a request that failed; the inner one a reply that named no valid interval,
-/// whose tokens were still spent.
 pub(super) async fn parse(
     client: &Client,
     arg: &str,
@@ -61,7 +56,6 @@ struct IntervalReply {
 }
 
 fn parse_reply(arg: &str, reply: &str) -> Result<(Duration, String)> {
-    // Serde accepts positional arrays for structs; the parser contract only allows objects or null.
     let shape = reply.trim_start();
     ensure!(
         shape.starts_with('{') || shape.starts_with("null"),
@@ -98,7 +92,6 @@ fn check_interval(interval: Duration) -> Result<()> {
     Ok(())
 }
 
-/// A recurring prompt and the earliest time it may next be dispatched.
 pub(super) struct Job {
     pub(super) id: u64,
     pub(super) interval: Duration,
@@ -106,7 +99,6 @@ pub(super) struct Job {
     pub(super) due: Instant,
 }
 
-/// Recurring jobs in creation order, with IDs unique for the life of the queue.
 #[derive(Default)]
 pub(super) struct Schedule {
     jobs: Vec<Job>,
@@ -114,17 +106,15 @@ pub(super) struct Schedule {
 }
 
 impl Schedule {
-    /// Whether a new job would exceed the session limit.
     pub(super) fn is_full(&self) -> bool {
         self.jobs.len() >= CAPACITY
     }
 
-    /// Registers a prompt, first due after one interval.
     pub(super) fn add(&mut self, interval: Duration, task: String, now: Instant) -> Result<u64> {
         ensure!(!self.is_full(), "at most {CAPACITY} jobs can be scheduled");
         check_interval(interval)?;
         ensure!(!task.trim().is_empty(), "{EXPECTED}");
-        // Sent as a prompt, `/review` or `!make` would reach the model as text, not run.
+
         ensure!(
             matches!(
                 submission(task.clone(), Vec::new()),
@@ -146,7 +136,6 @@ impl Schedule {
         Ok(id)
     }
 
-    /// Removes a job from future dispatches.
     pub(super) fn cancel(&mut self, id: u64) -> bool {
         let Some(index) = self.jobs.iter().position(|job| job.id == id) else {
             return false;
@@ -155,19 +144,14 @@ impl Schedule {
         true
     }
 
-    /// Lists jobs in creation order.
     pub(super) fn jobs(&self) -> impl Iterator<Item = &Job> {
         self.jobs.iter()
     }
 
-    /// The next deadline, even if already overdue.
     pub(super) fn next_due(&self) -> Option<Instant> {
         self.next_job().map(|(_, job)| job.due)
     }
 
-    /// Takes the earliest due prompt, breaking ties by ID. Missed ticks coalesce into one run;
-    /// the next interval starts at dispatch, not the old deadline, and `rearm` restarts it once
-    /// the turn ends.
     pub(super) fn take_due(&mut self, now: Instant) -> Option<(u64, String)> {
         let (index, job) = self.next_job()?;
         if job.due > now {
@@ -178,22 +162,17 @@ impl Schedule {
             job.due = due;
             Some((job.id, job.task.clone()))
         } else {
-            // No next deadline is representable. Dispatch once rather than leaving it due forever.
             let job = self.jobs.remove(index);
             Some((job.id, job.task))
         }
     }
 
-    /// Starts a job's next interval when its turn ends, so a turn that outlasts the interval
-    /// doesn't run again at once.
     pub(super) fn rearm(&mut self, id: u64, now: Instant) {
         if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
             job.due = now.checked_add(job.interval).unwrap_or(job.due);
         }
     }
 
-    /// After the user interrupts a turn, moves every due job one interval on: Esc means stop,
-    /// so nothing scheduled starts in its place.
     pub(super) fn defer_due(&mut self, now: Instant) {
         for job in self.jobs.iter_mut().filter(|job| job.due <= now) {
             job.due = now.checked_add(job.interval).unwrap_or(job.due);
@@ -208,7 +187,6 @@ impl Schedule {
     }
 }
 
-/// Runs `/schedule` without putting the interval parser in the session's history or tools.
 pub(super) async fn command(
     app: &mut App,
     agent: &Agent,
@@ -242,7 +220,6 @@ pub(super) async fn command(
         .strip_prefix("cancel")
         .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
     {
-        // The list shows `#3`; `cancel #3` and `cancel 3` both work.
         let id = id.trim();
         let id = id.strip_prefix('#').unwrap_or(id);
         return match id.parse::<u64>() {
@@ -309,8 +286,6 @@ fn cadence(interval: Duration) -> String {
 }
 
 impl App {
-    /// Only a quiet prompt may start unattended work; an unfinished prompt, question or pair
-    /// keeps its turn first, without consuming the schedule's deadline.
     pub(super) fn schedule_ready(&self) -> bool {
         self.editor.is_empty()
             && self.picker.is_none()

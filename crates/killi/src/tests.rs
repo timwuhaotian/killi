@@ -84,7 +84,6 @@ fn a_one_shot_and_an_interactive_prompt_are_not_both_accepted() {
     );
 }
 
-/// A stream a test reads back.
 #[derive(Clone, Default)]
 struct Captured(Rc<RefCell<Vec<u8>>>);
 
@@ -104,7 +103,6 @@ impl std::io::Write for Captured {
     }
 }
 
-/// A stream whose reader is gone.
 struct Gone;
 
 impl std::io::Write for Gone {
@@ -116,7 +114,6 @@ impl std::io::Write for Gone {
     }
 }
 
-/// Runs `events` through a printer and returns its stdout and stderr.
 fn printed(events: Vec<agent::Event>) -> (String, String) {
     let (out, err) = (Captured::default(), Captured::default());
     let mut printer = Printer::to(

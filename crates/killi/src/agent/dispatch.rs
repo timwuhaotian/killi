@@ -2,10 +2,9 @@ use super::*;
 
 pub(super) const REPEAT_WARNINGS: [u32; 3] = [3, 5, 7];
 pub(super) const REPEAT_STOP: u32 = 8;
-/// An identical call that has already returned the same result twice is not run again.
+
 pub(super) const REPEAT_BLOCK_AFTER: u32 = 2;
-/// A call the breaker already refused to run again stops the turn on the second such
-/// attempt: one "Not run again" is the chance to change course, trying it again is a loop.
+
 pub(super) const REPEAT_BLOCK_STOP_AFTER: u32 = REPEAT_BLOCK_AFTER + 2;
 
 mod calls;
@@ -13,21 +12,13 @@ mod guard;
 mod hooks;
 mod repeat;
 
-/// The result of a call that didn't run because the user sent a message before its turn.
 pub(super) const SKIPPED_FOR_MESSAGE: &str = "Not run: the user sent a message first, which follows. The request this call was for still stands unless that message replaces it; run it again if it is still needed, in an order that makes sense with the new message.";
 
-/// Whether a history message is a call skipped for a message typed meanwhile.
 pub(super) fn skipped_for_message(message: &Value) -> bool {
     message["role"] == "tool" && message["content"].as_str() == Some(SKIPPED_FOR_MESSAGE)
 }
 
 impl Agent {
-    /// Runs a reply's tool calls in order; consecutive read-only file/search calls and `agent`
-    /// calls run in parallel, and an `agent_swarm` call runs its subagents in parallel. Tool hooks
-    /// keep every call serial. A message typed meanwhile waits for the calls running now, not
-    /// for the ones after them: those are answered as not run. Reminders the results raise
-    /// follow the batch's last result, never sit between two of them.
-    /// Returns true when the repeat breaker trips.
     pub(super) async fn execute_calls(
         &mut self,
         calls: Vec<(String, ToolCall)>,
@@ -40,7 +31,6 @@ impl Agent {
         let mut images = Vec::new();
         let mut i = 0;
         while i < calls.len() {
-            // A subagent's messages come from its parent and wait for its next step.
             if self.depth == 0 && self.pending_steer() {
                 for (id, _) in &calls[i..] {
                     self.push(
@@ -140,8 +130,6 @@ impl Agent {
         Ok(stop)
     }
 
-    /// The images pasted into a prompt, as a user message right after it with each image
-    /// behind its placeholder, so the prompt itself stays a plain text message.
     pub(super) fn push_images(&mut self, images: &[Image]) -> Result<()> {
         if images.is_empty() {
             return Ok(());
@@ -154,14 +142,12 @@ impl Agent {
     }
 }
 
-/// Neutralizes untrusted text where it is (see `neutralize_reminder_tags`).
 pub(super) fn neutralize_in_place(text: &mut String) {
     if let Cow::Owned(safe) = neutralize_reminder_tags(text) {
         *text = safe;
     }
 }
 
-/// Whether a built-in call only reads files or search results and can share a read-only batch.
 pub(super) fn parallel_read(call: &ToolCall) -> bool {
     matches!(
         tools::route::route(&call.name, false),
@@ -169,7 +155,6 @@ pub(super) fn parallel_read(call: &ToolCall) -> bool {
     )
 }
 
-/// Dispatches the tools that need only their shared context, without borrowing the agent.
 pub(super) async fn dispatch_tool(
     ctx: &tools::Context,
     name: &str,
@@ -184,11 +169,6 @@ pub(super) async fn dispatch_tool(
     tools::run(ctx, name, args, &wake).await
 }
 
-/// Untrusted text as it is stored in history, from tools or `@` files: a reminder tag in it
-/// would read with killi's authority, so the tag's `<` reads as text instead. A model reads
-/// close variants as the tag too: any case, `_` for `-`, spaces or invisible characters
-/// inside, fullwidth forms. This runs before killi's own reminders are appended, so those stay
-/// real. Linear: each scan ends at the first character that can't continue the name.
 pub(crate) fn neutralize_reminder_tags(text: &str) -> Cow<'_, str> {
     let mut out = String::new();
     let mut copied = 0;
@@ -207,8 +187,6 @@ pub(crate) fn neutralize_reminder_tags(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Whether `rest`, the text after a `<`, spells `system-reminder` the way a model would read
-/// it: in any case or fullwidth, with a `/`, separators or invisible characters anywhere.
 fn names_reminder(rest: &str) -> bool {
     let mut name = "systemreminder".chars().peekable();
     for c in rest.chars() {
@@ -242,7 +220,6 @@ fn names_reminder(rest: &str) -> bool {
     false
 }
 
-/// An image in a user message: a line of text that says what it is, then the image.
 pub(super) fn image_parts(label: &str, url: &str) -> [Value; 2] {
     [
         json!({"type": "text", "text": label}),
@@ -266,7 +243,6 @@ pub(super) fn parse_args(call: &ToolCall) -> Result<Value, String> {
     }
 }
 
-/// Fixes common slips in tool-call JSON: a code fence around it, or trailing commas.
 fn repair_json(raw: &str) -> Option<String> {
     let mut text = raw.trim();
     if let Some(inner) = text
@@ -299,8 +275,6 @@ const REPEAT_KIND_MASK: u64 = 3 << 62;
 const REPEAT_READ: u64 = 1 << 62;
 const REPEAT_BASH: u64 = 2 << 62;
 
-/// Identifies a tool call by its name and exact arguments, without keeping the arguments.
-/// Calls the repeat breaker keys by their result as well, and never refuses before they run.
 fn answer_keyed(call: &ToolCall) -> bool {
     matches!(
         tools::route::route(&call.name, false),
@@ -322,11 +296,6 @@ pub(super) fn hash_call(call: &ToolCall) -> u64 {
     (hasher.finish() & !REPEAT_KIND_MASK) | kind
 }
 
-/// What the repeat breaker counts as the same call. A wait on a background task is a poll:
-/// asking again is the point, and its result says how long the task has run, so it only repeats
-/// when the result does too. An `advisor` call has no arguments and reads a conversation that
-/// has moved on since the last one, so it too repeats only when its answer does. Every other
-/// call repeats whatever it returns.
 pub(super) fn repeat_key(call: &ToolCall, result: u64) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     if !answer_keyed(call) {

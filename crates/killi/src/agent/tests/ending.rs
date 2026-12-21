@@ -1,17 +1,12 @@
-//! How a turn's answer is put together when its last replies aren't simply the answer: a
-//! reply cut off mid-thought, and a report that a reminder at the turn's end sent back.
-
 use super::super::ending::{CUT_THINKING, answer};
 use super::*;
 
-/// One SSE reply that only reasons and stops at the output token limit.
 fn cut_thought(reasoning: &str) -> String {
     format!(
         "data: {{\"choices\":[{{\"delta\":{{\"reasoning_content\":\"{reasoning}\"}},\"finish_reason\":\"length\"}}]}}\n\ndata: [DONE]\n\n"
     )
 }
 
-/// One SSE reply that makes a single tool call.
 fn tool_call(name: &str, arguments: Value) -> String {
     let chunk = json!({"choices": [{"delta": {"tool_calls": [{
         "index": 0, "id": "a", "function": {"name": name, "arguments": arguments.to_string()},
@@ -41,7 +36,6 @@ fn reminders(agent: &Agent, text: &str) -> usize {
 async fn a_reply_cut_off_while_still_thinking_is_not_kept() {
     let mut agent = agent_answering(
         "cut-thought",
-        // The short zero-tool "Done." is sent back once (`UNSTARTED`) and confirmed.
         vec![
             cut_thought("round and round"),
             sse("Done.", "stop"),
@@ -110,7 +104,6 @@ async fn work_after_the_reminder_makes_the_last_reply_the_answer() {
             sse("Draft: one finding so far.", "stop"),
             tool_call("glob", json!({"pattern": "*.none"})),
             sse("Final: two findings.", "stop"),
-            // The still-open list sends the final reply back once; it stands.
             sse("Final: two findings.", "stop"),
         ],
     )
@@ -140,7 +133,6 @@ async fn a_session_the_user_watches_keeps_its_last_reply_as_the_answer() {
     let url = stub_replies(vec![
         sse("REPORT: two findings.", "stop"),
         sse("The list waits on your call.", "stop"),
-        // The still-open list sends that reply back once; it stands.
         sse("The list waits on your call.", "stop"),
     ])
     .await;

@@ -1,7 +1,3 @@
-//! Copies providers, models, the default model and MCP servers from other coding
-//! agents' configs. Every importer ends in `write_import`; `sources` lists them for the
-//! first-run offer and `killi import`.
-
 mod claude;
 mod codex;
 mod gemini;
@@ -35,8 +31,6 @@ pub(crate) use pi::{import_omp_from, import_pi_from};
 
 use super::*;
 
-/// A coding agent whose config killi can import: its `killi import` id, display name, the
-/// config that shows it is set up on this machine, and the importer for it.
 pub struct Source {
     pub id: &'static str,
     pub name: &'static str,
@@ -44,8 +38,6 @@ pub struct Source {
     pub import: fn(bool) -> Result<()>,
 }
 
-/// The other coding agents whose config killi can import, in the order the first-run
-/// offer and `killi import` list them.
 pub fn sources() -> Vec<Source> {
     vec![
         Source {
@@ -93,9 +85,6 @@ pub fn sources() -> Vec<Source> {
     ]
 }
 
-/// `killi import [tool] [--force] [--list]`: copies another coding agent's config. Without
-/// a tool it imports the one agent found on the machine, or asks which when several are
-/// (interactive only); `--list` shows what killi reads from and what it found.
 pub fn import_command(args: &[String]) -> Result<()> {
     let force = args.iter().any(|arg| arg == "--force");
     if args.iter().any(|arg| arg == "--list") {
@@ -147,7 +136,6 @@ pub fn import_command(args: &[String]) -> Result<()> {
     }
 }
 
-/// The source ids, comma-separated, for the messages above.
 fn ids(all: &[Source]) -> String {
     all.iter()
         .map(|source| source.id)
@@ -190,8 +178,6 @@ fn detect_gemini() -> Option<PathBuf> {
     present(home().join(".muse/settings.json"))
 }
 
-/// Writes an imported config with the `[prompt]` table, and copies the source agent's MCP
-/// servers when killi has none. Every importer ends here.
 fn write_import(
     out: toml::Table,
     mcp_src: Option<&Path>,
@@ -229,9 +215,6 @@ fn write_import(
     Ok(())
 }
 
-/// Writes MCP servers in killi's `{"mcpServers": ...}` shape, which may carry secrets, so
-/// the file is 0600 like the config. Nothing happens when there are no servers, or when
-/// killi already has some and the import isn't forced.
 fn write_mcp_json(
     servers: &serde_json::Map<String, serde_json::Value>,
     dst_dir: &Path,
@@ -262,7 +245,6 @@ fn write_mcp_json(
     Ok(())
 }
 
-/// Reads a JSON file, or `None` when there isn't one.
 fn read_json(path: &Path) -> Result<Option<serde_json::Value>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -276,7 +258,6 @@ fn read_json(path: &Path) -> Result<Option<serde_json::Value>> {
     })?))
 }
 
-/// Reads a TOML file, or `None` when there isn't one.
 fn read_toml(path: &Path) -> Result<Option<toml::Table>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -290,12 +271,10 @@ fn read_toml(path: &Path) -> Result<Option<toml::Table>> {
     })?))
 }
 
-/// A set, non-blank process variable.
 fn live_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-/// A JSON object's string field, when it is set and not blank.
 fn json_str(value: &serde_json::Value, field: &str) -> Option<String> {
     value
         .get(field)
@@ -304,7 +283,6 @@ fn json_str(value: &serde_json::Value, field: &str) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-/// A JSON object's number field.
 fn json_u64(value: &serde_json::Value, field: &str) -> Option<u64> {
     value.get(field).and_then(serde_json::Value::as_u64)
 }

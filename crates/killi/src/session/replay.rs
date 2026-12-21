@@ -1,11 +1,7 @@
-//! What a resumed session shows again: the prompts, the model's text and each tool call.
-
 use super::*;
 
 pub const COMPACTED_MARK: &str = "<system-reminder>This conversation was compacted";
 
-/// What the user typed, oldest first: reminders killi added are left out, and a compaction's
-/// summary gives back the requests it kept.
 pub fn user_prompts(messages: &[Value]) -> Vec<String> {
     messages
         .iter()
@@ -15,8 +11,6 @@ pub fn user_prompts(messages: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// The prompts in one user message: a compaction's summary gives back the requests it
-/// kept, anything else is the typed text without its reminders.
 pub(super) fn text_prompts(text: &str) -> Vec<String> {
     if text.starts_with(COMPACTED_MARK) {
         let mut prompts = Vec::new();
@@ -33,7 +27,6 @@ pub(super) fn text_prompts(text: &str) -> Vec<String> {
     }
 }
 
-/// One thing a resumed session shows again, in the order it happened.
 #[derive(Debug, PartialEq)]
 pub enum Replayed {
     Note(String),
@@ -47,10 +40,6 @@ pub enum Replayed {
     },
 }
 
-/// The conversation as the terminal showed it, for a resumed session: prompts, the model's
-/// text and each tool call with its result. Only the last `keep` prompts are shown, with a
-/// note for the earlier ones. Logs from before tool results were kept with how they ended
-/// get a best guess from the result's text.
 pub fn replay(loaded: &Loaded, cwd: &Path, keep: usize) -> Vec<Replayed> {
     let results: HashMap<&str, &str> = loaded
         .messages
@@ -133,7 +122,6 @@ pub fn replay(loaded: &Loaded, cwd: &Path, keep: usize) -> Vec<Replayed> {
     shown
 }
 
-/// How a result ended, for logs that didn't keep it: a command that failed says so at the end.
 pub(super) fn guess_end(output: &str) -> (bool, String) {
     let failed = output
         .lines()
@@ -158,8 +146,6 @@ pub(super) fn guess_end(output: &str) -> (bool, String) {
     }
 }
 
-/// Reminders killi once wrote with an escaped tag: the goal notes and a subagent's delegation
-/// rule. Logs from those versions still hold them, and they are not what the user typed.
 const LEGACY_REMINDERS: [&str; 3] = [
     "&lt;system-reminder>Session goal:",
     "&lt;system-reminder>The session goal is over",
@@ -167,9 +153,6 @@ const LEGACY_REMINDERS: [&str; 3] = [
 ];
 const LEGACY_END: &str = "&lt;/system-reminder>";
 
-/// What the user typed for a message killi sent as `text`: without the reminders before it or
-/// the files it named with `@` after it, which a compaction may have cut before their end, and
-/// a skill run as the `/name request` that started it. `None` if it is only reminders.
 fn typed(text: &str) -> Option<String> {
     let prompt = strip_reminders(text)?;
     let mut prompt = crate::skills::typed(prompt).unwrap_or_else(|| prompt.to_string());
@@ -189,7 +172,6 @@ fn typed(text: &str) -> Option<String> {
     Some(prompt)
 }
 
-/// A user message without the reminders in front of it, or `None` if it is only reminders.
 pub(super) fn strip_reminders(text: &str) -> Option<&str> {
     let mut rest = text;
     loop {

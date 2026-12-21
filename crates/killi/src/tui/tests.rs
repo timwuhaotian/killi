@@ -5,7 +5,6 @@ mod helpers;
 mod pair;
 mod rows;
 
-/// `line` without escape codes, whatever colors the theme picked.
 pub(super) fn unstyled(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
@@ -20,15 +19,13 @@ pub(super) fn unstyled(line: &str) -> String {
     out
 }
 
-/// `row` without killi's own SGR (`ESC [ digits m`) and its own hyperlinks, so any other
-/// escape stays in plain sight.
 fn without_own_sgr(row: &str) -> String {
     let mut out = String::new();
     let mut rest = row;
     while let Some(at) = rest.find('\x1b') {
         out.push_str(&rest[..at]);
         let seq = &rest[at..];
-        // Killi's own hyperlinks are OSC 8 to a web address, closed the same way.
+
         if let Some(stripped) = seq.strip_prefix(text::LINK_CLOSE) {
             rest = stripped;
             continue;
@@ -65,7 +62,6 @@ fn without_own_sgr(row: &str) -> String {
     out
 }
 
-/// An `App` that never touched a terminal: events go to `pending`, which the tests read.
 pub(super) fn test_app() -> App {
     App {
         out: stdout(),

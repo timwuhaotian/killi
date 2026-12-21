@@ -1,17 +1,3 @@
-//! MCP servers, reached through one `mcp` tool so the tool list never changes: called with a
-//! server name it lists that server's tools, and with a tool name it calls it. No server
-//! starts until it is first used. Servers a project names in `[mcp] eager` start with the
-//! session instead and get native tool definitions, fixed for the session.
-//!
-//! A call that arrives without arguments the tool takes is answered with the tool's own
-//! schema — its properties, which are required, and an object to copy — so a model that
-//! can't express them is told what to send instead of being handed a server error.
-//!
-//! Servers come from `~/.killi/mcp.json` and the project's `.mcp.json`, in the
-//! `{"mcpServers": {...}}` format Claude Code and Kimi Code use. Stdio servers run in the
-//! shared broker (see `broker.rs`), so killi sessions share them: user servers start in the
-//! home folder, project servers in the project root.
-
 mod connection;
 mod gateway;
 
@@ -50,14 +36,11 @@ pub struct ServerConfig {
     bearer_token_env_var: Option<String>,
     enabled: Option<bool>,
     tool_timeout_ms: Option<u64>,
-    /// Where a stdio server starts: the home folder for user servers, else the project root.
+
     #[serde(skip)]
     cwd: PathBuf,
 }
 
-/// The answer a server's own request gets: `ping` must be answered, or a server that checks
-/// its client is alive takes it for dead, and killi offers nothing else a server may ask for.
-/// None for a notification, which has no id to answer.
 pub(crate) fn answer_to(message: &Value) -> Option<Value> {
     let id = message.get("id").filter(|id| !id.is_null())?;
     Some(if message["method"] == "ping" {
@@ -67,15 +50,12 @@ pub(crate) fn answer_to(message: &Value) -> Option<Value> {
     })
 }
 
-/// A config file's servers, each kept as JSON so one that doesn't read costs only itself.
 #[derive(Deserialize)]
 struct File {
     #[serde(rename = "mcpServers", default)]
     servers: BTreeMap<String, Value>,
 }
 
-/// The servers `text` defines that aren't disabled, and what couldn't be read: the file
-/// itself, or one server whose entry has a wrong shape while the others still load.
 fn parse_file(path: &Path, text: &str) -> (Vec<(String, ServerConfig)>, Vec<String>) {
     let file = match serde_json::from_str::<File>(text) {
         Ok(file) => file,
@@ -107,32 +87,30 @@ fn parse_file(path: &Path, text: &str) -> (Vec<(String, ServerConfig)>, Vec<Stri
 #[derive(Default)]
 pub struct Mcp {
     servers: BTreeMap<String, ServerConfig>,
-    /// Names whose effective definition came from the project's `.mcp.json` (it replaces a
-    /// user server of the same name), so global eager entries naming them need trust too.
+
     project: BTreeSet<String>,
     live: RefCell<HashMap<String, Rc<Connection>>>,
-    /// One open at a time per server, so callers that arrive together share one connection.
+
     opening: RefCell<HashMap<String, Rc<tokio::sync::Mutex<()>>>>,
     listed: RefCell<HashMap<String, Vec<Value>>>,
-    /// Native tool names of eager servers' tools, to their server and tool.
+
     native: HashMap<String, (String, String)>,
-    /// The broker's socket; without one, each stdio server is started directly.
+
     broker: Option<PathBuf>,
-    /// Servers the user turned off with /mcp.
+
     off: RefCell<BTreeSet<String>>,
-    /// Where `off` is kept for later sessions; nothing is kept without it.
+
     off_path: Option<PathBuf>,
-    /// Turning a server on or off, to tell the model at its next prompt.
+
     notes: RefCell<Vec<String>>,
-    /// Config files and servers that couldn't be read, to tell the user at startup.
+
     problems: Vec<String>,
 }
 
-/// A server as /mcp lists it.
 pub struct Listed {
     pub name: String,
     pub on: bool,
-    /// The URL's host, or the command that starts it.
+
     pub hint: String,
 }
 
@@ -184,7 +162,6 @@ impl Mcp {
         self.servers.is_empty()
     }
 
-    /// The servers that are on.
     pub fn names(&self) -> Vec<&str> {
         let off = self.off.borrow();
         self.servers
@@ -194,7 +171,6 @@ impl Mcp {
             .collect()
     }
 
-    /// Every configured server, on or off, for /mcp.
     pub fn list(&self) -> Vec<Listed> {
         let off = self.off.borrow();
         self.servers
@@ -223,14 +199,10 @@ impl Mcp {
             .collect()
     }
 
-    /// Whether `name`'s effective definition came from the project's `.mcp.json`.
     pub fn is_project(&self, name: &str) -> bool {
         self.project.contains(name)
     }
 
-    /// Everything `name` would run with or send, for the startup trust fingerprint: a change
-    /// to its environment, headers, credentials source or working folder re-asks, just as a
-    /// changed command does. Hashed by the caller, never shown.
     pub fn trust_input(&self, name: &str) -> Option<String> {
         let config = self.servers.get(name)?;
         Some(
@@ -247,8 +219,6 @@ impl Mcp {
         )
     }
 
-    /// The command line `name` would run, for the startup trust check: the expanded command
-    /// with its arguments, or the server's URL when it runs nowhere local.
     pub fn command_line(&self, name: &str) -> Option<String> {
         let config = self.servers.get(name)?;
         match (&config.command, &config.url) {
@@ -263,8 +233,6 @@ impl Mcp {
         }
     }
 
-    /// Turns a server on or off for this session and the ones after it, and returns whether
-    /// it is on now. The tool list stays as it is; calls to a server that is off are refused.
     pub fn toggle(&self, name: &str) -> Result<bool> {
         if !self.servers.contains_key(name) {
             bail!(
@@ -300,10 +268,6 @@ impl Mcp {
         Ok(on)
     }
 
-    /// Gives `name` a fresh start so it can re-authenticate itself: whatever connection it
-    /// has goes, a stdio server behind the broker is stopped and started anew, an HTTP one
-    /// is reached afresh, and how many tools it lists now is returned. A server that is off
-    /// is refused, like a call to it would be.
     pub async fn reauthenticate(&self, name: &str) -> Result<usize> {
         if !self.servers.contains_key(name) {
             bail!(
@@ -324,24 +288,18 @@ impl Mcp {
         Ok(count)
     }
 
-    /// Config files and servers that couldn't be read, for the startup notes.
     pub fn take_problems(&mut self) -> Vec<String> {
         std::mem::take(&mut self.problems)
     }
 
-    /// What changed since the model last heard, as notes for its next prompt.
     pub fn take_notes(&self) -> Vec<String> {
         std::mem::take(&mut self.notes.borrow_mut())
     }
 
-    /// The open connection to `server`, opened now when there is none. A server turned off
-    /// while it was opening still serves this call but isn't kept.
     async fn connection(&self, server: &str) -> Result<Rc<Connection>> {
         self.connect(server, false).await
     }
 
-    /// Opens a connection to `server`, a new one whatever is cached when `fresh` is set, so
-    /// a stdio server behind the broker is stopped and started anew.
     async fn connect(&self, server: &str, fresh: bool) -> Result<Rc<Connection>> {
         if !fresh && let Some(connection) = self.open_connection(server) {
             return Ok(connection);
@@ -384,7 +342,6 @@ impl Mcp {
     }
 }
 
-/// The servers turned off, from `path`; none when it is missing or unreadable.
 fn read_off(path: &Path) -> BTreeSet<String> {
     std::fs::read_to_string(path)
         .ok()
@@ -403,17 +360,14 @@ struct Connection {
     transport: Transport,
     next_id: Cell<u64>,
     timeout: Duration,
-    /// Set once a stdio server or the broker hangs up, a request goes unanswered past the
-    /// timeout, or a write is cut short, so the next use reconnects.
+
     closed: Arc<AtomicBool>,
-    /// Set once a request goes unanswered past the timeout.
+
     timed_out: Cell<bool>,
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
-/// A reply slot that goes away with the request: a timed-out, cancelled or never-sent
-/// request leaves nothing in `pending`, so dead ids never pile up behind later ones.
 struct PendingSlot {
     pending: Pending,
     id: u64,
@@ -426,9 +380,6 @@ impl Drop for PendingSlot {
 }
 
 enum Transport {
-    /// JSON lines to the broker, or to a server started directly when no broker answers.
-    /// A directly started server's group stays tracked while it runs, for quitting on a
-    /// signal, and is killed whole when the connection goes.
     Lines {
         writer: Arc<tokio::sync::Mutex<Box<dyn AsyncWrite + Unpin + Send>>>,
         pending: Pending,

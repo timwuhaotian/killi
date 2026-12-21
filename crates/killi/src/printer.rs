@@ -1,7 +1,3 @@
-//! What a one-shot run (`killi -p`) and the commands that print and exit write, through
-//! writes that never panic: a reader that went away (`killi -p … | head`) ends the output,
-//! not the process.
-
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::io::{self, Write};
@@ -12,8 +8,6 @@ use tokio::sync::Notify;
 use crate::agent::Event;
 use crate::llm;
 
-/// stdout can't be written any more, most often because its reader exited. A command that
-/// ends on it exits 141, as one killed by SIGPIPE would, and says nothing more.
 #[derive(Debug)]
 pub struct Closed;
 
@@ -25,10 +19,8 @@ impl Display for Closed {
 
 impl std::error::Error for Closed {}
 
-/// The exit code of a command whose stdout was closed under it.
 pub const CLOSED_EXIT: u8 = 141;
 
-/// Writes `text` to stdout and flushes it.
 pub fn out(text: &str) -> Result<(), Closed> {
     let mut stdout = io::stdout().lock();
     stdout
@@ -37,13 +29,10 @@ pub fn out(text: &str) -> Result<(), Closed> {
         .map_err(|_| Closed)
 }
 
-/// Writes `text` and a newline to stdout, for a command to end with `?` once its reader is
-/// gone.
 pub fn say(text: impl Display) -> anyhow::Result<()> {
     Ok(out(&format!("{text}\n"))?)
 }
 
-/// Writes `text` to stderr; a stderr that is gone is ignored, since nothing could report it.
 pub fn err(text: &str) {
     let mut stderr = io::stderr().lock();
     let _ = stderr.write_all(text.as_bytes());
@@ -57,7 +46,6 @@ enum Last {
     Tool,
 }
 
-/// Where the text stood when an attempt's own began, for a discarded attempt to put back.
 #[derive(Clone, Copy)]
 struct Mark {
     last: Last,
@@ -65,30 +53,26 @@ struct Mark {
     held_newlines: usize,
 }
 
-/// Prints a one-shot run as compact lines: the model's text on stdout, one line per tool call
-/// on stderr, a blank line between the two. Colors only when stderr is a terminal.
 pub struct Printer {
     cwd: String,
     last: Last,
-    /// Where the text stood when the current attempt's began; none while the attempt has
-    /// streamed no text, or once what it streamed is settled.
+
     mark: Option<Mark>,
-    /// The current attempt's text, held back so a retried or failed attempt never reaches
-    /// stdout: only the final reply is printed, when the attempt ends or the agent records it.
+
     attempt: String,
-    /// The model's text is mid-line in the attempt.
+
     line_open: bool,
-    /// Newlines at the end of the text so far, printed only if more text follows.
+
     held_newlines: usize,
-    /// The call whose line on stderr waits for its end mark.
+
     tool_open: Option<String>,
-    /// What each call in flight is, for an end that comes after its line was closed.
+
     tools: HashMap<String, String>,
     stdout: Box<dyn Write>,
     stderr: Box<dyn Write>,
-    /// stdout failed once; nothing more is written to it.
+
     closed: bool,
-    /// Told when stdout closes, so the run can end.
+
     halt: Option<Rc<Notify>>,
     pub dim: &'static str,
     accent: &'static str,
@@ -97,7 +81,6 @@ pub struct Printer {
 }
 
 impl Printer {
-    /// Writes to the process's stdout and stderr, and tells `halt` if stdout closes.
     pub fn new(cwd: &std::path::Path, halt: Rc<Notify>) -> Self {
         use std::io::IsTerminal;
         let color = io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
@@ -106,12 +89,10 @@ impl Printer {
         printer
     }
 
-    /// Tells `halt` when stdout closes.
     pub fn halt_on(&mut self, halt: Rc<Notify>) {
         self.halt = Some(halt);
     }
 
-    /// Writes to the given streams.
     pub fn to(
         cwd: &std::path::Path,
         stdout: Box<dyn Write>,
@@ -139,7 +120,6 @@ impl Printer {
         }
     }
 
-    /// Whether stdout failed: its reader is gone.
     pub fn closed(&self) -> bool {
         self.closed
     }
@@ -204,7 +184,7 @@ impl Printer {
                     ));
                 }
             }
-            // The recorded part is the reply's for good: a continuation's retry keeps it.
+
             Event::Settled => self.flush_attempt(),
             Event::ToolStart { id, summary } => {
                 if self.last == Last::Text {
@@ -232,7 +212,6 @@ impl Printer {
                     };
                     self.write_err(&format!("{mark}\n"));
                 } else if is_error {
-                    // Another call's line came after this one's: the mark gets a line of its own.
                     self.close_tool_line();
                     self.note(&format!("{}✗{} {summary}", self.red, self.reset));
                 }
@@ -304,7 +283,6 @@ impl Printer {
         }
     }
 
-    /// Drops the attempt's held text, putting back what came before it; whether there was any.
     fn drop_attempt(&mut self) -> bool {
         let Some(mark) = self.mark.take() else {
             return false;
@@ -316,14 +294,12 @@ impl Printer {
         true
     }
 
-    /// Ends an open tool line, whose end mark won't follow on it.
     fn close_tool_line(&mut self) {
         if self.tool_open.take().is_some() {
             self.write_err("\n");
         }
     }
 
-    /// Prints the attempt's text so far; a retry no longer takes it back.
     fn flush_attempt(&mut self) {
         self.mark = None;
         if !self.attempt.is_empty() {
@@ -332,7 +308,6 @@ impl Printer {
         }
     }
 
-    /// Ends the model's text with exactly one newline, dropping any it held back.
     fn end_text(&mut self) {
         self.flush_attempt();
         if self.line_open {
@@ -342,14 +317,11 @@ impl Printer {
         self.held_newlines = 0;
     }
 
-    /// Ends what is open: the reply's text and a tool line. At the end of the run, also one
-    /// cut short.
     pub fn finish(&mut self) {
         self.close_tool_line();
         self.end_text();
     }
 
-    /// A line on stderr.
     pub fn note(&mut self, line: &str) {
         self.write_err(&format!("{line}\n"));
     }

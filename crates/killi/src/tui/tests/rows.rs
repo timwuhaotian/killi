@@ -458,8 +458,6 @@ fn a_queued_message_says_ctrl_s_sends_it_now() {
     );
 }
 
-/// A working row with its escapes off and its embers as dots, split at `word`: the cells
-/// before it, and what follows its right-hand ember strip.
 fn around_word(row: &str, word: &str) -> (String, String) {
     let dots: String = unstyled(row)
         .chars()
@@ -498,7 +496,7 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
         after,
         "  The internal § references · ~128 out · 45s · Esc to interrupt"
     );
-    // The island carries its ground across the resets inside it, padding and embers included.
+
     let ground = SELECT.to_string();
     assert!(styled[0].starts_with(&ground), "{:?}", styled[0]);
     let island = styled[0].split("The internal").next().unwrap();
@@ -506,7 +504,7 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
         island.matches(&ground).count() > 1,
         "the ground is reapplied inside: {island:?}"
     );
-    // Narrow: the detail is cut, never the count or the hint.
+
     let narrow = working_rows(
         30,
         secs(45),
@@ -665,7 +663,7 @@ fn a_recap_is_a_labelled_block_that_fits_the_width() {
     let rows = recap_rows("Fixed the repeat breaker.", "12k in, 98% cached", 60);
     assert_eq!(
         rows.iter().map(|row| unstyled(row)).collect::<Vec<_>>(),
-        ["recap Fixed the repeat breaker. · 12k in, 98% cached"]
+        ["recap · 12k in, 98% cached", "  Fixed the repeat breaker."]
     );
     let chinese = recap_rows(
         &"已修复重复调用熔断器，并让会话脚本按正确顺序配对。".repeat(3),
@@ -680,7 +678,7 @@ fn a_recap_is_a_labelled_block_that_fits_the_width() {
         chinese
             .iter()
             .skip(1)
-            .all(|row| unstyled(row).starts_with("      "))
+            .all(|row| unstyled(row).starts_with("  "))
     );
 }
 

@@ -1,10 +1,3 @@
-//! Whether a `sed` command line writes or runs something: an in-place flag, a script file
-//! plan mode can't read, or a script with a `w`, `W` or `e` command or an `s///w` or `s///e`
-//! flag anywhere in it, `p;w out` included.
-
-/// `words` is a `sed` command line, quotes already removed. A script or an option's value
-/// that is `opaque` (a glob or an unknown variable, which bash may turn into other words) is
-/// refused, since what sed runs is then unknown.
 pub(super) fn sed_writes(words: &[&str], opaque: &[bool]) -> bool {
     let opaque = |at: usize| opaque.get(at).copied().unwrap_or(false);
     let mut scripts = Vec::new();
@@ -49,12 +42,8 @@ pub(super) fn sed_writes(words: &[&str], opaque: &[bool]) -> bool {
         }
         for (i, letter) in word.char_indices().skip(1) {
             match letter {
-                // GNU `-i[SUFFIX]`, BSD `-i SUFFIX` and `-I SUFFIX`; `-f` reads a script file.
                 'i' | 'I' | 'f' => return true,
-                // GNU `-l N` takes a value and BSD `-l` doesn't: `N` is left as an operand,
-                // and a number read as the script refuses. A next word that is no number is
-                // the script to BSD and `-l`'s value to GNU, which reads its script from the
-                // word after, so which script runs is unknown.
+
                 'l' if word[i + 1..].is_empty()
                     && words
                         .get(at)
@@ -89,13 +78,11 @@ pub(super) fn sed_writes(words: &[&str], opaque: &[bool]) -> bool {
     }
     scripts.iter().any(|script| {
         let chars: Vec<char> = script.chars().collect();
-        // A `/` inside `[…]` ends a regex for some seds and not others: read it both ways.
+
         script_writes(&chars, true) || script_writes(&chars, false)
     })
 }
 
-/// Walks a sed script command by command. True when a command writes or runs something, or
-/// when the script doesn't parse, since what sed makes of it then is unknown.
 fn script_writes(s: &[char], brackets: bool) -> bool {
     let mut at = 0;
     loop {
@@ -133,7 +120,7 @@ fn script_writes(s: &[char], brackets: bool) -> bool {
                 }
             }
             'a' | 'i' | 'c' => text_end(s, at),
-            // A file name ends at the newline; a `\` before it doesn't carry it on.
+
             'r' | 'R' => line_end(s, at),
             ':' | 'b' | 't' | 'T' | 'v' => label_end(s, at),
             'q' | 'Q' | 'l' | 'L' => {
@@ -149,8 +136,6 @@ fn script_writes(s: &[char], brackets: bool) -> bool {
     }
 }
 
-/// Past up to two addresses and any `!`: a line number, `first~step`, `$`, `/re/` or `\cREc`
-/// with its `I`/`M` flags, and a second address's `+N` or `~N`. `None` when one doesn't parse.
 fn addresses(s: &[char], mut at: usize, brackets: bool) -> Option<usize> {
     for _ in 0..2 {
         match s.get(at) {
@@ -185,8 +170,6 @@ fn addresses(s: &[char], mut at: usize, brackets: bool) -> Option<usize> {
     Some(at)
 }
 
-/// Past the `delim` that ends a regex or replacement starting at `at`. With `brackets`, a
-/// `[…]` bracket expression doesn't end on `delim`.
 fn regex_end(s: &[char], mut at: usize, delim: char, brackets: bool) -> Option<usize> {
     if delim == '\n' || delim == '\\' {
         return None;
@@ -224,8 +207,6 @@ fn regex_end(s: &[char], mut at: usize, delim: char, brackets: bool) -> Option<u
     None
 }
 
-/// Past an `s` command's regex, replacement and flags, starting at its delimiter. `None`
-/// when it doesn't parse or a flag writes (`w`) or runs the pattern space (`e`).
 fn substitute(s: &[char], at: usize, brackets: bool) -> Option<usize> {
     let delim = *s.get(at)?;
     let mut at = regex_end(s, at + 1, delim, brackets)?;
@@ -242,7 +223,6 @@ fn substitute(s: &[char], at: usize, brackets: bool) -> Option<usize> {
     Some(at)
 }
 
-/// `a`, `i` and `c` take the rest of the line, and a text line ending in `\` goes on.
 fn text_end(s: &[char], mut at: usize) -> usize {
     while at < s.len() && s[at] != '\n' {
         at += if s[at] == '\\' { 2 } else { 1 };
@@ -250,7 +230,6 @@ fn text_end(s: &[char], mut at: usize) -> usize {
     at
 }
 
-/// A label or version runs to the next `;` or newline.
 fn label_end(s: &[char], mut at: usize) -> usize {
     while at < s.len() && !matches!(s[at], ';' | '\n') {
         at += 1;
@@ -258,7 +237,6 @@ fn label_end(s: &[char], mut at: usize) -> usize {
     at
 }
 
-/// Past the end of a `#` comment line.
 fn line_end(s: &[char], at: usize) -> usize {
     (at..s.len()).find(|&i| s[i] == '\n').unwrap_or(s.len())
 }

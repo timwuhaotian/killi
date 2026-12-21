@@ -1,39 +1,28 @@
-//! The offer to update. A session asks the release site for a newer killi when it starts and
-//! every few hours after; when there is one, it prints what changed since this version and
-//! asks at once whether to install it. The install runs beside the session, and the new
-//! binary is used from the next start. `KILLI_NO_UPDATE_CHECK` turns the checks off.
-
 use super::*;
 use crate::update::{self, Release, notes::Section};
 use picker::PickerChoice;
 
-/// How long after one check the next one starts.
 const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
-/// The most releases whose notes are printed; older ones are only counted.
+
 const MAX_SECTIONS: usize = 3;
 
-/// The checks, the release waiting to be offered, and the install under way. Tasks are
-/// spawned, so a check or a download keeps going while a turn runs; its result is taken at
-/// the next prompt.
 #[derive(Default)]
 pub(super) struct Updates {
-    /// When the next check starts; never when checks are off or this session installed one.
     pub(super) due: Option<Instant>,
     pub(super) check: Option<tokio::task::JoinHandle<Result<Option<Release>>>>,
-    /// A newer release, waiting for the prompt to be free to ask about it.
+
     pub(super) found: Option<Release>,
-    /// The release the open picker asks about.
+
     pub(super) asking: Option<Release>,
-    /// The version the user said no to: not asked about again in this session.
+
     pub(super) declined: Option<String>,
-    /// The version being installed, and its install.
+
     pub(super) install: Option<(String, tokio::task::JoinHandle<Result<()>>)>,
-    /// A newer killi is installed: nothing more to check or offer in this session.
+
     pub(super) installed: bool,
 }
 
 impl Updates {
-    /// Checks due at once, unless `KILLI_NO_UPDATE_CHECK` is set.
     pub(super) fn new() -> Self {
         let off = std::env::var_os("KILLI_NO_UPDATE_CHECK").is_some_and(|v| !v.is_empty());
         Self {
@@ -49,8 +38,6 @@ impl App {
         self.updates.check = Some(tokio::spawn(update::check()));
     }
 
-    /// Takes a check's answer: a newer version not yet declined is offered as soon as the
-    /// prompt is free. A failed check says nothing; the next one is a few hours away.
     pub(super) fn on_update_checked(
         &mut self,
         result: std::result::Result<Result<Option<Release>>, tokio::task::JoinError>,
@@ -70,9 +57,6 @@ impl App {
         self.offer_update();
     }
 
-    /// Prints the release's notes and opens the picker that asks whether to install it, when
-    /// a release waits and nothing else has the keys: no picker or question open, nothing
-    /// typed, no turn running.
     pub(super) fn offer_update(&mut self) {
         if self.picker.is_some()
             || self.asking.is_some()
@@ -110,7 +94,6 @@ impl App {
         self.updates.asking = Some(release);
     }
 
-    /// The update picker's answer; `install` false is the same as closing it.
     pub(super) fn on_update_choice(&mut self, install: bool) {
         let Some(release) = self.updates.asking.take() else {
             return;
@@ -129,7 +112,6 @@ impl App {
         self.updates.install = Some((version, tokio::spawn(update::install(release))));
     }
 
-    /// The update picker closed without an answer (Esc, Ctrl+C): taken as "not now".
     pub(super) fn update_dismissed(&mut self) {
         if self.updates.asking.is_some() {
             self.on_update_choice(false);
@@ -161,8 +143,6 @@ impl App {
     }
 }
 
-/// What a newer release changes: a head naming it, then each release's heading and notes,
-/// newest first, the oldest past `MAX_SECTIONS` only counted.
 pub(super) fn release_rows(version: &str, notes: &[Section], width: usize) -> Vec<String> {
     let current = env!("CARGO_PKG_VERSION");
     let mut rows = wrap_words(

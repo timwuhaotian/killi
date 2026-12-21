@@ -1,8 +1,3 @@
-//! Swarms: one `agent_swarm` call runs a subagent per item of a prompt template, and swarm
-//! mode (`/swarm`, on unless `[agent] swarm = false`) tells the agent to split work that way.
-//! Like plan mode, the mode reaches the model as appended reminders, so the system prompt and
-//! tool list stay as they are.
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -12,27 +7,18 @@ use crate::tools::{self, Output};
 pub const ITEM: &str = "{{item}}";
 pub const MAX_ITEMS: usize = 128;
 
-/// The start of the swarm mode reminder; the cap it names follows.
 pub const ON_HEAD: &str = "<system-reminder>Swarm mode is on.";
 
-/// The clause that names the cap, and the number that follows it.
 const CAP: &str = "the user lets ";
 
 pub const OFF: &str = "<system-reminder>Swarm mode is off. Use agent_swarm only when a request clearly benefits from it.</system-reminder>";
 
-/// The swarm mode reminder, with the number of subagents a swarm runs at once. The cap is the
-/// user's, and the model needs it to size a swarm: without it the model splits the work into
-/// as many parts as it likes, and a swarm the user allowed 32 of at a time runs five. It also
-/// says to bring every part to one call: a 10-PR review that allowed 32 at once ran two 5-item
-/// swarms one after the other, because nothing stopped it from batching.
 pub fn on(limit: usize) -> String {
     format!(
         "<system-reminder>Swarm mode is on. When a task splits into independent parts (several files, PRs, modules, questions), explore only as much as you need to split it, then hand the parts to agent_swarm: a prompt_template with {{item}} and one item per part, with no two subagents touching the same thing. Give each only the background it needs, and don't hold back on the number of subagents (up to {MAX_ITEMS}) unless the user sets a limit; the user lets {limit} run at once, so a swarm can have that many items. Put every part in one call and let the items past that number queue their turn: one swarm of {limit} beats several smaller batches one after another, so never run the same template in sequential batches. A task with one part, or a small one, you do yourself.</system-reminder>"
     )
 }
 
-/// Whether the log's last swarm reminder turned swarm mode on, so a resumed session knows
-/// whether a change needs saying instead of announcing the mode it ended in again.
 pub fn last_swarm_state(messages: &[Value]) -> bool {
     messages
         .iter()
@@ -46,8 +32,6 @@ pub fn last_swarm_state(messages: &[Value]) -> bool {
         .unwrap_or(false)
 }
 
-/// The cap the log's last swarm reminder named, so a resumed session knows what the model was
-/// told; `None` when it named none, as a log from before the cap was in the reminder does.
 pub fn last_swarm_cap(messages: &[Value]) -> Option<usize> {
     messages
         .iter()
@@ -63,7 +47,6 @@ pub fn last_swarm_cap(messages: &[Value]) -> Option<usize> {
         })
 }
 
-/// Each item with its filled-in prompt, or why the call can't run.
 pub fn prompts(args: &Value) -> Result<Vec<(String, String)>, String> {
     let template = args["prompt_template"].as_str().unwrap_or_default().trim();
     if !template.contains(ITEM) {
@@ -117,10 +100,6 @@ pub fn prompts(args: &Value) -> Result<Vec<(String, String)>, String> {
     Ok(prompts)
 }
 
-/// Every subagent's report in item order. When they don't fit in `limit` characters, each is
-/// cut to an equal share and the full text is saved to a file. `logs` holds each subagent's
-/// log file in the session folder (`""` when unknown), so a failed item points at its partial
-/// work instead of being run again from scratch.
 pub fn report(
     ctx: &tools::Context,
     items: &[String],
@@ -153,7 +132,7 @@ pub fn report(
                 }
                 _ => output.text.clone(),
             };
-            // After the cut, so the pointer survives it.
+
             if output.is_error
                 && let Some(log) = logs.get(n).filter(|log| !log.is_empty())
             {
@@ -336,7 +315,7 @@ mod tests {
             "{}",
             out.text
         );
-        // The pointer survives the cut to fit.
+
         let outputs = vec![
             Output::ok("x".repeat(30_000)),
             Output::error("y".repeat(30_000)),

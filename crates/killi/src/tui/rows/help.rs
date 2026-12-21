@@ -1,6 +1,5 @@
 use super::super::*;
 
-/// `/help`: the commands, then the keys, each description wrapped under its own column.
 pub(in crate::tui) fn help_rows(width: usize, enhanced: bool) -> Vec<String> {
     let mut rows = vec![format!(
         "{BOLD}Commands{RESET} {DIM}type / to search them and your skills{RESET}"
@@ -57,20 +56,12 @@ pub(in crate::tui) fn help_rows(width: usize, enhanced: bool) -> Vec<String> {
     rows
 }
 
-/// A recap as one block: its label, the text wrapped under it, and what asking for it cost.
 pub(in crate::tui) fn recap_rows(text: &str, note: &str, width: usize) -> Vec<String> {
-    wrap_words(
-        &format!(
-            "{BOLD}{LAGOON}recap{RESET} {} {DIM}· {note}{RESET}",
-            text::sanitize_row(text)
-        ),
-        width,
-        6,
-    )
+    let mut rows = vec![format!("{BOLD}{LAGOON}recap{RESET} {DIM}· {note}{RESET}")];
+    rows.extend(wrap_words(&text::sanitize_row(text), width, 2));
+    rows
 }
 
-/// What the empty prompt says it takes, in fg-faint: the hint while the agent works, and the
-/// usual one when it doesn't.
 pub(in crate::tui) fn placeholder(busy: bool) -> &'static str {
     if busy {
         "a message for the next step · Ctrl+S sends it now · /btw asks on the side"
@@ -79,32 +70,28 @@ pub(in crate::tui) fn placeholder(busy: bool) -> &'static str {
     }
 }
 
-/// A full-width line around the prompt, in lagoon when a mode has a `label`.
 pub(in crate::tui) fn rule(label: Option<&str>, width: usize) -> String {
     match label {
         None => format!("{RULE}{}{RESET}", "─".repeat(width)),
-        Some("") => format!("{LAGOON}{}{RESET}", "─".repeat(width)),
+        Some("") => format!("{RULE}{}{RESET}", "─".repeat(width)),
         Some(label) => {
             let rest = width.saturating_sub(text::width(label) + 4);
             format!(
-                "{LAGOON}── {BOLD}{label}{RESET}{LAGOON} {}{RESET}",
+                "{RULE}── {BOLD}{label}{RESET}{RULE} {}{RESET}",
                 "─".repeat(rest)
             )
         }
     }
 }
 
-/// A full-width line with `title` on it in lagoon, above a list of choices.
 pub(in crate::tui) fn title_rule(title: &str, width: usize) -> String {
     let rest = width.saturating_sub(text::width(title) + 4);
     format!(
-        "{LAGOON}── {BOLD}{title}{RESET}{LAGOON} {}{RESET}",
+        "{RULE}── {BOLD}{title}{RESET}{RULE} {}{RESET}",
         "─".repeat(rest)
     )
 }
 
-/// A row of key hints under a list: each `(rank, hint)` in its place, the lowest ranks left out
-/// first when the window is too narrow, so what stays reads whole.
 pub(in crate::tui) fn hint_row(hints: &[(u8, String)], width: usize) -> String {
     let mut keep: Vec<&(u8, String)> = hints.iter().filter(|(_, hint)| !hint.is_empty()).collect();
     let line = |keep: &[&(u8, String)]| {
@@ -127,8 +114,6 @@ pub(in crate::tui) fn hint_row(hints: &[(u8, String)], width: usize) -> String {
     fit(&line(&keep), width)
 }
 
-/// `items` in rows of at most `width` columns, a faint dot between them and never one split
-/// across two rows.
 pub(in crate::tui) fn wrap_items(items: &[String], width: usize) -> Vec<String> {
     let dot = format!(" {FAINT}·{RESET} ");
     let mut rows = Vec::new();

@@ -2,17 +2,12 @@ use super::start::{ENHANCED, RESUMED, restore_terminal, take_terminal};
 use super::*;
 use crate::tools::{MAX_BYTES, MAX_LINES, OwnSession};
 
-/// The shell command in `text`, when it starts with `!`: the rest of the line, or empty
-/// for a bare `!`, which opens an interactive shell instead of running one command.
 pub(super) fn shell_arg(text: &str) -> Option<String> {
     let rest = text.trim().strip_prefix('!')?;
     Some(rest.trim_start().to_string())
 }
 
 impl App {
-    /// `!cmd` while the agent works: runs now without interrupting the turn. True when
-    /// the prompt was one. A bare `!` waits for the turn to end, as an interactive
-    /// shell needs the terminal the running turn draws on.
     pub(super) fn shell_while_busy(&mut self) -> bool {
         let Some(cmd) = shell_arg(self.editor.text()) else {
             return false;
@@ -28,8 +23,6 @@ impl App {
     }
 }
 
-/// Runs `cmd` in the working directory and prints its output like a bash tool call:
-/// one `$` row, a short preview, the rest behind Ctrl+O. Never sent to the model.
 pub(super) fn run_shell_once(app: &mut App, cmd: &str) {
     let cmd = cmd.trim();
     if cmd.is_empty() {
@@ -74,11 +67,8 @@ pub(super) fn run_shell_once(app: &mut App, cmd: &str) {
     app.push_detail(summary, output);
 }
 
-/// What a command that printed nothing shows in the transcript.
 const NO_OUTPUT: &str = "(no output)";
 
-/// The output as shown: all of it within budgets, else its last lines, so a huge
-/// command can't grow memory beyond the transcript's share of it.
 fn truncate_shell_output(output: &str) -> String {
     let output = output.trim_end_matches('\n');
     if output.is_empty() {
@@ -104,8 +94,6 @@ fn truncate_shell_output(output: &str) -> String {
     )
 }
 
-/// Opens the user's shell in the working directory: typing `exit` there returns to
-/// killi. The terminal goes back first and is taken again after, as for Ctrl+Z.
 pub(super) fn run_interactive_shell(app: &mut App) -> Result<()> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
     let (fullscreen, enhanced) = (app.fullscreen, ENHANCED.load(Ordering::Relaxed));
@@ -121,7 +109,7 @@ pub(super) fn run_interactive_shell(app: &mut App) -> Result<()> {
         .stderr(std::process::Stdio::inherit())
         .status();
     take_terminal(fullscreen, enhanced)?;
-    // The shell wrote below the erased live area; draw afresh where the cursor is.
+
     RESUMED.store(true, Ordering::Relaxed);
     app.shown.clear();
     match status {

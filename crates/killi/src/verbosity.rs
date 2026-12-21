@@ -1,8 +1,3 @@
-//! Reply verbosity (`/verbosity`, `[agent] verbosity`): how long the model's text to the user
-//! runs. Like plan and swarm mode, it reaches the model as appended reminders, so the system
-//! prompt stays as it is. Ultra-concise repeats its reminder after every prompt, since a rule said
-//! once fades over a long session.
-
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -11,7 +6,7 @@ use serde_json::Value;
 pub enum Verbosity {
     #[default]
     Normal,
-    /// The fewest words that keep the meaning.
+
     UltraConcise,
 }
 
@@ -44,8 +39,6 @@ pub const ON: &str = "<system-reminder>Ultra-concise mode is on. Use the fewest 
 pub const OFF: &str =
     "<system-reminder>Ultra-concise mode is off. Answer at your usual length.</system-reminder>";
 
-/// Whether the log's last mode reminder turned ultra-concise on, so a resumed session knows
-/// whether switching it off needs saying.
 pub fn last_concise_state(messages: &[Value]) -> bool {
     messages
         .iter()

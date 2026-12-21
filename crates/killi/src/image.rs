@@ -1,7 +1,3 @@
-//! Image generation behind `/image`: one OpenAI-compatible `POST {base_url}/images/generations`
-//! call, the picture saved into the working folder. Any service that speaks that API works —
-//! OpenAI, xAI, SiliconFlow, a local gateway — so the config is just a base URL, a model and a key.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -9,20 +5,16 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde_json::{Value, json};
 
-/// What `/image` calls, from `[image]` in the config.
 #[derive(Clone, Default)]
 pub struct Settings {
-    /// Such as "https://api.openai.com/v1"; `/images/generations` is appended.
     pub base_url: String,
     pub model: String,
     pub api_key: Option<String>,
-    /// Such as "1024x1024"; empty lets the service pick.
+
     pub size: String,
 }
 
 impl Settings {
-    /// Whether the base URL and model are set; a key is a service's business, a local
-    /// gateway may want none.
     pub fn configured(&self) -> bool {
         !self.base_url.trim().is_empty() && !self.model.trim().is_empty()
     }
@@ -30,13 +22,11 @@ impl Settings {
 
 const MAX_DOWNLOAD: usize = 25 * 1024 * 1024;
 
-/// What a generations reply carries for its first picture.
 enum Payload {
     Bytes(Vec<u8>),
     Url(String),
 }
 
-/// Generates one picture for `prompt` and saves it in `dir`; the path saved to.
 pub async fn generate(settings: &Settings, prompt: &str, dir: &Path) -> Result<PathBuf> {
     let http = reqwest::Client::builder()
         .user_agent(crate::llm::USER_AGENT)
@@ -83,7 +73,10 @@ pub async fn generate(settings: &Settings, prompt: &str, dir: &Path) -> Result<P
             while let Some(chunk) = response.chunk().await? {
                 bytes.extend_from_slice(&chunk);
                 if bytes.len() > MAX_DOWNLOAD {
-                    bail!("the picture at {url} is over {} MB", MAX_DOWNLOAD / 1024 / 1024);
+                    bail!(
+                        "the picture at {url} is over {} MB",
+                        MAX_DOWNLOAD / 1024 / 1024
+                    );
                 }
             }
             bytes
@@ -92,7 +85,6 @@ pub async fn generate(settings: &Settings, prompt: &str, dir: &Path) -> Result<P
     save(dir, &bytes)
 }
 
-/// The first picture of a generations reply: `b64_json` decoded, else its `url`.
 fn payload(reply: &Value) -> Result<Payload> {
     let first = reply["data"]
         .as_array()
@@ -115,7 +107,6 @@ fn payload(reply: &Value) -> Result<Payload> {
     bail!("the image service returned neither b64_json nor a url")
 }
 
-/// One line of an error body: its `error.message` when it has one, else its first words.
 fn error_gist(text: &str) -> String {
     if let Ok(value) = serde_json::from_str::<Value>(text)
         && let Some(message) = value["error"]["message"].as_str()
@@ -125,18 +116,30 @@ fn error_gist(text: &str) -> String {
     crate::llm::truncate(text.trim(), 200).to_string()
 }
 
-/// The extension the bytes carry: png, jpg, webp or gif by their magic, png when unknown.
 fn extension(bytes: &[u8]) -> &'static str {
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => "png",
         [0xff, 0xd8, ..] => "jpg",
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => "webp",
         [b'G', b'I', b'F', ..] => "gif",
         _ => "png",
     }
 }
 
-/// Writes the picture as `image-<time>.<ext>` in `dir`, never over an existing file.
 fn save(dir: &Path, bytes: &[u8]) -> Result<PathBuf> {
     use std::io::Write;
     let nanos = std::time::SystemTime::now()
@@ -242,10 +245,19 @@ mod tests {
         };
         let path = generate(&settings, "a cat", &dir).await.unwrap();
         assert_eq!(path.extension().unwrap(), "png");
-        assert_eq!(std::fs::read(&path).unwrap(), [0x89, b'P', b'N', b'G', 1, 2]);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            [0x89, b'P', b'N', b'G', 1, 2]
+        );
         let request = seen_rx.await.unwrap();
-        assert!(request.starts_with("POST /v1/images/generations"), "{request}");
-        assert!(request.contains("authorization: Bearer the-key"), "{request}");
+        assert!(
+            request.starts_with("POST /v1/images/generations"),
+            "{request}"
+        );
+        assert!(
+            request.contains("authorization: Bearer the-key"),
+            "{request}"
+        );
         assert!(request.contains("\"prompt\":\"a cat\""), "{request}");
         assert!(request.contains("\"size\":\"1024x1024\""), "{request}");
     }

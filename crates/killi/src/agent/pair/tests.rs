@@ -10,7 +10,6 @@ fn config() -> PairConfig {
     }
 }
 
-/// A parent with a system prompt for the pair children to inherit.
 fn parent(name: &str) -> Agent {
     let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
     agent
@@ -19,9 +18,6 @@ fn parent(name: &str) -> Agent {
     agent
 }
 
-/// Serves `replies` as SSE responses, reading each request's body before answering: pair
-/// requests grow with the history, so answering on the headers alone can close the
-/// connection while the client is still sending.
 async fn stub_replies_full(replies: Vec<String>) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -58,8 +54,6 @@ async fn stub_replies_full(replies: Vec<String>) -> String {
     url
 }
 
-/// One SSE reply that reasons and stops at the output token limit, committing nothing. Only
-/// a run of these leaves a turn empty: an llm-level reply with no text is retried.
 fn cut_thought() -> String {
     "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"
         .into()
@@ -96,7 +90,6 @@ fn the_prompts_carry_the_protocol() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_review_with_the_mark_ends_the_pair_after_one_round() {
-    // Newlines stay escaped: the text goes into one JSON string of the SSE reply.
     let mentor_url = stub_replies(vec![
         sse("the plan", "stop"),
         sse("good work\\nTASK_COMPLETE", "stop"),
@@ -262,8 +255,6 @@ async fn the_drive_marks_the_main_agent_busy_while_the_roles_work() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn an_empty_turn_fails_the_drive_and_keeps_the_pair() {
-    // Each cut leaves only thinking, which the drive drops; the run of them leaves the
-    // mentor with no reply at all.
     let mentor_url = stub_replies(vec![cut_thought(); 4]).await;
     let mut agent = parent("empty");
     agent
@@ -282,8 +273,6 @@ async fn an_empty_turn_fails_the_drive_and_keeps_the_pair() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_turn_stays_queued_and_resume_retries_it() {
-    // Four cuts exhaust the mentor's continuations and fail the turn; the resume then gets
-    // the plan and the wrap-up.
     let mentor_url = stub_replies_full(vec![
         cut_thought(),
         cut_thought(),
@@ -322,8 +311,6 @@ async fn a_failed_turn_stays_queued_and_resume_retries_it() {
 async fn an_interrupted_plan_stays_queued_and_resume_retries_it() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    // The mentor's first request is held until the test drops the drive; later requests get
-    // the scripted replies.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mentor_url = format!("http://{}", listener.local_addr().unwrap());
     let (arrived_tx, arrived_rx) = tokio::sync::oneshot::channel();
@@ -415,8 +402,7 @@ async fn the_budget_holds_across_an_interjection() {
             vec![],
         )
         .unwrap();
-    // The budget is spent and only an executor step stands (what an interjection at the
-    // boundary would leave): the pair ends without running a hundred-and-first round.
+
     let pair = agent.pair.as_mut().unwrap();
     pair.rounds = MAX_ROUNDS;
     pair.pending.clear();

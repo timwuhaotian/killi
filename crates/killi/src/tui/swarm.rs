@@ -1,19 +1,13 @@
-//! The live view of an `agent_swarm` call: how many subagents there are, how many have
-//! finished, and for each one whether it is waiting, working (and on what) or done. While the
-//! call runs its subagents' calls stay out of the conversation; each one that ends leaves a
-//! single line there.
-
 use std::time::{Duration, Instant};
 
 use super::banner;
 use super::text::{self, BOLD, DANGER, DIM, FAINT, LAGOON, RESET};
 use super::{QUARTER, clip, clock, fit, gist, tool_text};
 
-/// The longest a subagent's name takes in the panel.
 const NAME_MAX: usize = 24;
-/// The most rows the strip of one cell per subagent takes.
+
 const STRIP_ROWS: usize = 3;
-/// The columns the header's meter takes.
+
 const METER: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,13 +23,12 @@ struct Member {
     state: State,
     started: Option<Instant>,
     ended: Option<Instant>,
-    /// Calls it has made, and the last one's summary.
+
     calls: usize,
     doing: String,
 }
 
 pub struct Swarm {
-    /// The `agent_swarm` call's tool id.
     pub id: String,
     description: String,
     started: Instant,
@@ -63,7 +56,6 @@ impl Swarm {
         }
     }
 
-    /// Subagent `index` began; a later signal from one that hasn't been seen start counts too.
     pub fn start(&mut self, index: usize) {
         if let Some(member) = self
             .members
@@ -75,7 +67,6 @@ impl Swarm {
         }
     }
 
-    /// Subagent `index` made a call.
     pub fn call(&mut self, index: usize, summary: &str) {
         self.start(index);
         if let Some(member) = self.members.get_mut(index) {
@@ -84,8 +75,6 @@ impl Swarm {
         }
     }
 
-    /// Subagent `index` is waiting out a provider retry, such as a rate limit's backoff: what
-    /// it shows instead of a call until one comes or it ends.
     pub fn retry(&mut self, index: usize, attempt: u32, wait: Duration, reason: &str) {
         self.start(index);
         if let Some(member) = self.members.get_mut(index) {
@@ -97,7 +86,6 @@ impl Swarm {
         }
     }
 
-    /// Subagent `index` ended: its name, calls and time, for the line it leaves behind.
     pub fn finish(&mut self, index: usize, failed: bool) -> Option<(String, usize, Duration)> {
         self.start(index);
         let member = self.members.get_mut(index)?;
@@ -112,9 +100,6 @@ impl Swarm {
         self.members.iter().filter(|m| m.state == state).count()
     }
 
-    /// The panel in at most `budget` rows: the header, then a row for every subagent. When
-    /// they don't all fit, a strip of one cell each stands for all of them and the rows are
-    /// for the ones working.
     pub fn rows(&self, width: usize, frame: usize, budget: usize) -> Vec<String> {
         let mut rows = vec![self.header(width, frame)];
         let mut room = budget.saturating_sub(1);
@@ -163,8 +148,6 @@ impl Swarm {
         rows
     }
 
-    /// `◐ swarm Review PRs  ━━━━───── 3/5 done · 2 running · 9m49s`, the parts after the
-    /// description dropping out as the window narrows so the count stays.
     fn header(&self, width: usize, frame: usize) -> String {
         let (total, running, waiting, failed) = (
             self.members.len(),
@@ -202,7 +185,7 @@ impl Swarm {
         ];
         let wanted = text::width(&self.description).min(NAME_MAX + 4);
         let left = |tail: &String| width.saturating_sub(text::width(&lead) + text::width(tail));
-        // The meter is worth a cut description, the queue count is not.
+
         let tail = if left(&tails[0]) >= wanted {
             &tails[0]
         } else if left(&tails[1]) >= wanted.min(10) {
@@ -217,7 +200,6 @@ impl Swarm {
         )
     }
 
-    /// One cell per subagent in item order, wrapped under the header.
     fn strip(&self, width: usize, frame: usize) -> Vec<String> {
         let cells: Vec<String> = self.members.iter().map(|m| glyph(m.state, frame)).collect();
         cells
@@ -228,8 +210,6 @@ impl Swarm {
     }
 }
 
-/// `text` cut to `max` columns with the ellipsis in the middle and more of the end kept: items
-/// that share a folder or a prefix differ at the end.
 fn clip_middle(text: &str, max: usize) -> String {
     if text::width(text) <= max {
         return text.to_string();
@@ -299,7 +279,6 @@ fn member_row(member: &Member, width: usize, frame: usize, name: usize) -> Strin
     )
 }
 
-/// The line a subagent leaves in the conversation when it ends.
 pub fn finished_row(
     item: &str,
     failed: bool,
@@ -418,13 +397,13 @@ mod tests {
             assert!(rows[1].contains("⚠ retry 2 in 32s"), "{width}: {}", rows[1]);
             assert!(text::width(&rows[1]) <= width, "{width}: {}", rows[1]);
         }
-        // Where it fits, the reason is there too.
+
         let row = unstyled(&s.rows(118, 0, 12)[1]);
         assert!(
             row.contains("⚠ retry 2 in 32s · HTTP 429: slow down"),
             "{row}"
         );
-        // The call that follows the retry takes the row back.
+
         s.call(0, "bash make");
         let row = unstyled(&s.rows(100, 0, 12)[1]);
         assert!(row.contains("$ make") && !row.contains("retry"), "{row}");

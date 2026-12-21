@@ -1,17 +1,12 @@
-//! A group of `agent` calls run together: in the foreground until the user sends a message,
-//! which moves what is left to the background.
-
 use super::*;
 
 const MAX_PARALLEL_AGENTS: usize = 4;
 
-/// One step of a group running in the foreground: a member ended, or the user sent a message.
 pub(super) enum Step {
     Ended(Option<ChildDone>),
     Steered,
 }
 
-/// Resolves once the user has a message waiting.
 pub(super) async fn steered(steer: &RefCell<VecDeque<Steered>>) {
     while steer.borrow().is_empty() {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -19,11 +14,6 @@ pub(super) async fn steered(steer: &RefCell<VecDeque<Steered>>) {
 }
 
 impl Agent {
-    /// Runs a group of `agent` calls in parallel and returns each one's result as history
-    /// stores it (see `post_hook`).
-    /// Hooks see each call like any other: a blocked call reports why instead of starting. In
-    /// orchestrate mode every call starts in the background at once; otherwise the group runs
-    /// in the foreground until the user sends a message, which moves what is left there.
     pub(in crate::agent) async fn run_subagents(
         &mut self,
         group: &[(String, ToolCall)],
@@ -70,8 +60,7 @@ impl Agent {
                 hooked.push(None);
             } else {
                 hooked.push(Some(args.clone()));
-                // In orchestrate mode the main agent keeps the conversation, so a subagent
-                // starts from it unless told otherwise.
+
                 let fork = args["fork"].as_bool().unwrap_or(orchestrate);
                 jobs.push(self.child(&label, None, fork, prompt));
             }
@@ -98,14 +87,10 @@ impl Agent {
         outputs
     }
 
-    /// Whether this call starts its subagents in the background: orchestrate mode in a session
-    /// that takes background work.
     pub(in crate::agent) fn orchestrating(&self) -> bool {
         self.background_ready() && self.controls.mode.get() == crate::mode::Mode::Orchestrate
     }
 
-    /// Runs `agent` calls in the foreground, `MAX_PARALLEL_AGENTS` at once. A message from the
-    /// user meanwhile moves every member still working to the background.
     async fn run_agent_group(
         &mut self,
         jobs: Vec<Job>,
@@ -139,7 +124,6 @@ impl Agent {
         crew.finish().outputs
     }
 
-    /// A member's report with its counts on the screen, its usage added to this agent's.
     pub(super) fn child_ended(
         &mut self,
         mut output: tools::Output,
@@ -157,9 +141,6 @@ impl Agent {
         output
     }
 
-    /// Moves every member of a foreground `agent` group that hasn't ended to the background,
-    /// each as a task of its own, and returns the group's results: reports for the ones that
-    /// ended, the task for each that moved.
     fn move_agents(
         &mut self,
         mut crew: Crew,
@@ -199,7 +180,6 @@ impl Agent {
         outputs
     }
 
-    /// Starts every `agent` call of a group in the background (orchestrate mode).
     fn detach_agents(&mut self, jobs: Vec<Job>, labels: &[String]) -> Vec<tools::Output> {
         let mut outputs = Vec::new();
         for (index, job) in jobs.into_iter().enumerate() {
@@ -230,8 +210,6 @@ impl Agent {
         outputs
     }
 
-    /// Launches one `agent` call's work as a background task, points its events there, and
-    /// returns the call's result.
     fn detach(
         &mut self,
         label: String,
@@ -260,7 +238,7 @@ impl Agent {
             meta.route
                 .detach(&self.controls.background, id, Some(meta.steer.clone()));
         }
-        // Its calls in flight leave the screen's running rows; the registry follows it now.
+
         (self.sink)(Event::Sub {
             label,
             slot: None,
@@ -282,7 +260,6 @@ impl Agent {
     }
 }
 
-/// A background member's report and usage, from how it ended.
 fn ended(done: ChildDone) -> (tools::Output, Stats) {
     (done.output, done.stats.unwrap_or_default())
 }

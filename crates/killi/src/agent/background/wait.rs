@@ -1,15 +1,8 @@
-//! `task_output` on a background subagent: reading its report, and waiting for it without
-//! holding up the user or another task's report.
-
 use super::*;
 
 use crate::agent::dispatch::skipped_for_message;
 
 impl Agent {
-    /// `task_output` on a background subagent: its report once it ended, else where it is.
-    /// `wait` waits for it to end, as long as the user doesn't send a message and no other
-    /// background task's report is waiting: that one is delivered at the next step, so a wait
-    /// on one task never holds back another's.
     pub(in crate::agent) async fn background_output(
         &mut self,
         id: u32,
@@ -101,19 +94,11 @@ impl Agent {
                 "\n[Stopped waiting: background task {other} ended, and its report follows.]"
             ));
         } else if wait > 0 && task.state != BgState::Queued {
-            // Models told not to wait polled anyway, one 300 s wait after another for hours,
-            // which kept the turn open so no report could start one of its own.
             text.push_str("\n[Its report comes to you by itself when it ends, and starts a turn of its own if you are idle then. Rather than waiting again, tell the user what is still running and end your turn.]");
         }
         tools::Output::ok(text).brief(format!("task {id} running"))
     }
 
-    /// `task_output` with a `wait`, made right after a wait that stopped for a message from
-    /// the user: not run, since the model has yet to say anything back. Models re-waited
-    /// without answering, once per message the user typed meanwhile. The refusal holds for the
-    /// rest of that reply's calls; a reply that says something counts as answered, and a plain
-    /// look, with no `wait`, always runs. Calls skipped for the message are looked past, so
-    /// their results don't bury the stop.
     pub(in crate::agent) fn unanswered_wait(
         &self,
         call: &ToolCall,
@@ -148,7 +133,7 @@ impl Agent {
             && !reply["content"]
                 .as_str()
                 .is_some_and(|text| !text.trim().is_empty());
-        // A refusal earlier in this same reply: nothing was answered since either.
+
         let refused_again = text.contains(UNANSWERED_MESSAGE) && in_reply(&call.id);
         (stopped || refused_again).then(|| {
             tools::Output::error(format!(
@@ -158,8 +143,6 @@ impl Agent {
         })
     }
 
-    /// A background task other than `id` that ended and whose report the model hasn't had,
-    /// one that ended before the wait began included: its report waits for the next step too.
     fn ended_other(&self, id: u32) -> Option<u32> {
         self.controls
             .background

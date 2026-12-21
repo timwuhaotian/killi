@@ -1,6 +1,3 @@
-//! One command run to a deadline. A snapshot's `git add -A` reads the whole tree, and a huge
-//! file, a slow disk or a clean filter from the user's git config can make it take minutes.
-
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -12,14 +9,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-/// How long the output pipes may stay open after the command exited, held by something it
-/// started, before its output is given up on.
 const PIPE_GRACE: Duration = Duration::from_secs(2);
 
-/// How often a thread reading a pipe that stays quiet checks whether it was given up on.
 const DRAIN_POLL_MS: libc::c_int = 50;
 
-/// A command stopped for running past its deadline.
 #[derive(Debug)]
 pub(super) struct TimedOut(Duration);
 
@@ -31,7 +24,6 @@ impl std::fmt::Display for TimedOut {
 
 impl std::error::Error for TimedOut {}
 
-/// A command stopped because the snapshot it was part of was given up on.
 #[derive(Debug)]
 pub(super) struct Canceled;
 
@@ -43,16 +35,10 @@ impl std::fmt::Display for Canceled {
 
 impl std::error::Error for Canceled {}
 
-/// Whether a command stopped early, at its deadline or because its work was given up on, so
-/// it may have left its lock behind and is not worth another try.
 pub(super) fn stopped(error: &anyhow::Error) -> bool {
     error.is::<TimedOut>() || error.is::<Canceled>()
 }
 
-/// Runs `command` to its end, writing `input` to its stdin, and returns what it printed. It
-/// runs in a process group of its own; past `limit`, or once `cancel` is set, that whole group
-/// is killed, so what it started goes too, and this fails. The threads reading its output end
-/// with this call, even when something outside that group still holds the pipes.
 pub(super) fn output(
     command: &mut Command,
     input: Option<Vec<u8>>,
@@ -91,7 +77,7 @@ pub(super) fn output(
         let canceled = cancel.load(Ordering::Relaxed);
         if canceled || elapsed >= limit {
             // SAFETY: killpg only signals the group this command leads; the leader isn't
-            // reaped yet, so its id still names that group.
+
             unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
             let _ = child.wait();
             return Err(if canceled {
@@ -116,8 +102,6 @@ pub(super) fn output(
     })
 }
 
-/// Tells the threads reading a command's output to stop when the call that started them
-/// returns.
 struct GiveUp(Arc<AtomicBool>);
 
 impl Drop for GiveUp {
@@ -126,8 +110,6 @@ impl Drop for GiveUp {
     }
 }
 
-/// Reads a pipe to its end on a thread of its own, so a command that prints more than a pipe
-/// holds never waits on this one. The thread stops early once `given_up` is set.
 fn drain(
     pipe: Option<impl Read + AsRawFd + Send + 'static>,
     given_up: Arc<AtomicBool>,

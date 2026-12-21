@@ -1,20 +1,13 @@
-//! A custom endpoint: `/provider custom` asks its name, protocol, endpoint and key, reads
-//! the models the endpoint lists and writes the ones the user ticks.
-
 use std::time::Duration;
 
 use super::*;
 use anyhow::{Context, Result, bail};
 
-/// What `/provider custom` writes, said before its questions.
 pub const ABOUT: &str = "Asks a name, the endpoint's protocol (openai or anthropic), its base URL and its API key, reads the models the endpoint lists and writes a provider of that name with the ones you tick. The key is kept in config.toml, readable only by you; a wrong one shows on the first request.";
 
-/// The model ids the endpoint lists: `/models` on the openai protocol (the shape OpenAI,
-/// vLLM and LM Studio serve), `/v1/models` on anthropic's. Sorted, without repeats.
 pub async fn served(protocol: &str, base_url: &str, api_key: &str) -> Result<Vec<String>> {
     let root = base_url.trim_end_matches('/');
     let url = if protocol == "anthropic" {
-        // Messages' list pages at 20 by default; the tick list should offer them all.
         format!("{root}/v1/models?limit=1000")
     } else {
         format!("{root}/models")
@@ -27,7 +20,6 @@ pub async fn served(protocol: &str, base_url: &str, api_key: &str) -> Result<Vec
     let request = if protocol == "anthropic" {
         http.get(&url)
             .header("x-api-key", api_key)
-            // The version Messages requests carry, as `llm/anthropic.rs` sends it.
             .header("anthropic-version", "2023-06-01")
     } else {
         http.get(&url).bearer_auth(api_key)
@@ -63,9 +55,6 @@ pub async fn served(protocol: &str, base_url: &str, api_key: &str) -> Result<Vec
     Ok(ids)
 }
 
-/// A provider name the endpoint's URL suggests for its question's prefill: the host's
-/// first label without a leading api. (`api.example.com` → `example`, `localhost:8000` →
-/// `localhost`), cleaned the way [`name`] cleans.
 pub fn suggested_name(url: &str) -> String {
     let host = url
         .split_once("://")
@@ -77,8 +66,6 @@ pub fn suggested_name(url: &str) -> String {
     name(host.split('.').next().unwrap_or_default())
 }
 
-/// A provider name as the config can carry it: letters, digits, dashes and underscores,
-/// anything else folded into one dash. `custom` when nothing is left.
 pub fn name(wanted: &str) -> String {
     let mut cleaned = String::new();
     let mut dash = false;
@@ -99,8 +86,6 @@ pub fn name(wanted: &str) -> String {
     }
 }
 
-/// `/provider custom`'s write: a provider of the given name on the protocol with the
-/// endpoint and key, and a model per ticked id.
 pub fn add(
     name: &str,
     protocol: &str,
@@ -111,9 +96,6 @@ pub fn add(
     add_models(&additions(name, protocol, base_url, api_key, ids))
 }
 
-/// The provider and models the flow writes. A repeat under the same name writes another
-/// provider (`example-2`, …) instead of repairing: only the endpoint's own list says which
-/// models it serves, so the ticked ones decide what changes.
 fn additions(
     wanted: &str,
     protocol: &str,
@@ -145,8 +127,6 @@ fn additions(
 mod tests {
     use super::*;
 
-    /// Serves one JSON answer, returning its root URL and the request as received once the
-    /// caller's client has run.
     async fn serve(
         body: &'static str,
         status: &'static str,

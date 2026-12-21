@@ -127,7 +127,7 @@ fn dispatches_by_due_time_then_id() {
     assert_eq!(schedule.take_due(due), Some((first, "first".into())));
     assert_eq!(schedule.take_due(due), Some((second, "second".into())));
     assert_eq!(schedule.take_due(due), None);
-    // At the next tie, the job registered first wins despite having a longer interval.
+
     assert_eq!(
         schedule.take_due(due + MIN_INTERVAL),
         Some((later, "later".into()))
@@ -224,13 +224,13 @@ fn a_finished_turn_restarts_the_interval_and_an_interrupt_defers_due_jobs() {
     let other = schedule.add(MIN_INTERVAL * 2, "other".into(), now).unwrap();
     let due = now + MIN_INTERVAL;
     assert_eq!(schedule.take_due(due), Some((long, "long".into())));
-    // The turn took three intervals: it doesn't run again the moment it ends.
+
     let ended = due + MIN_INTERVAL * 3;
     schedule.rearm(long, ended);
     assert_eq!(schedule.take_due(ended), Some((other, "other".into())));
     assert_eq!(schedule.take_due(ended), None);
     assert_eq!(schedule.next_due(), Some(ended + MIN_INTERVAL));
-    // Esc after both are due again: neither starts in the interrupted turn's place.
+
     let stopped = ended + MIN_INTERVAL * 2;
     schedule.defer_due(stopped);
     assert_eq!(schedule.take_due(stopped), None);

@@ -1,6 +1,3 @@
-//! What a paste can carry besides text: the clipboard's image, for Ctrl+V and for the empty
-//! paste Kil sends on Cmd+V, and the files a terminal pastes when they are dropped on it.
-
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -10,9 +7,6 @@ use std::process::Command;
 use super::mention;
 use crate::tools::{image_type, image_url_async};
 
-/// The files a paste names when it is a drop: a terminal writes each dropped file's absolute
-/// path, shell-escaped, so a paste that is nothing but existing absolute paths is one. Anything
-/// else, text with a path in it included, is None.
 pub fn dropped_files(text: &str) -> Option<Vec<PathBuf>> {
     let paths: Vec<PathBuf> = mention::words(text)
         .into_iter()
@@ -21,9 +15,6 @@ pub fn dropped_files(text: &str) -> Option<Vec<PathBuf>> {
     (!paths.is_empty() && paths.iter().all(|p| p.is_absolute() && p.exists())).then_some(paths)
 }
 
-/// A private folder for one paste's image file, removed with it. Its name is new to this call
-/// and it is created only if nothing holds that name, so no one else can plant a link where
-/// the image is written or read the image back.
 struct PasteDir(PathBuf);
 
 impl PasteDir {
@@ -49,7 +40,6 @@ impl PasteDir {
         ))
     }
 
-    /// The path of the image file, named for its extension.
     fn file(&self, ext: &str) -> PathBuf {
         self.0.join(format!("clipboard.{ext}"))
     }
@@ -61,8 +51,6 @@ impl Drop for PasteDir {
     }
 }
 
-/// Asks for a file copied in Finder first, so its icon isn't taken for the image; then writes
-/// the image as PNG to the path it is given. macOS offers PNG for images copied as TIFF too.
 #[cfg(target_os = "macos")]
 const CLIPBOARD_SCRIPT: &str = r#"on run argv
 	try
@@ -80,8 +68,6 @@ const CLIPBOARD_SCRIPT: &str = r#"on run argv
 	return "png"
 end run"#;
 
-/// The clipboard's image as a data URL, or why there is none to attach. The image is read
-/// off the runtime thread by `image_url_async`, so a slow shrinker doesn't freeze the screen.
 pub async fn clipboard_image() -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
@@ -97,7 +83,6 @@ pub async fn clipboard_image() -> Result<String, String> {
     }
 }
 
-/// The clipboard's image through `osascript`, as PNG bytes or a Finder file.
 #[cfg(target_os = "macos")]
 async fn macos_clipboard_image() -> Result<String, String> {
     let dir = PasteDir::new()?;
@@ -125,8 +110,6 @@ async fn macos_clipboard_image() -> Result<String, String> {
     image.map(|(url, _)| url)
 }
 
-/// The clipboard's image through Wayland/X11 readers; a tool that ran but gave no image
-/// bytes yields to the next, and no tool at all reads as a missing clipboard.
 #[cfg(target_os = "linux")]
 async fn linux_clipboard_image() -> Result<String, String> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
@@ -151,7 +134,6 @@ async fn linux_clipboard_image() -> Result<String, String> {
     }
 }
 
-/// Clipboard readers to try in order: Wayland's `wl-paste` first when on Wayland, then X11's.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn paste_candidates(wayland: bool) -> &'static [(&'static str, &'static [&'static str])] {
     const WAYLAND: &[(&str, &[&str])] = &[
@@ -172,7 +154,6 @@ fn paste_candidates(wayland: bool) -> &'static [(&'static str, &'static [&'stati
     if wayland { WAYLAND } else { X11 }
 }
 
-/// The media type and file extension the first bytes say the clipboard holds, if an image.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn media_type_from_magic(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if bytes.starts_with(b"\x89PNG") {
@@ -190,8 +171,6 @@ fn media_type_from_magic(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     None
 }
 
-/// Clipboard bytes as a data URL, through a file in a private folder so `image_url_async` checks
-/// the magic and can shrink it.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 async fn image_url_from_bytes(bytes: &[u8]) -> Result<String, String> {
     let Some((_, ext)) = media_type_from_magic(bytes) else {

@@ -1,7 +1,5 @@
 use super::*;
 
-/// How the rows of subagents outside a swarm panel are found again: their label and the
-/// call's id, since two subagents' providers can hand out the same id.
 fn sub_key(label: &str, id: &str) -> String {
     format!("{label}\0{id}")
 }
@@ -60,7 +58,7 @@ impl App {
                 reason,
             } => {
                 self.retry = Some((attempt, Instant::now() + wait));
-                // The discarded partial streams again on the retry; don't count it twice.
+
                 self.streamed_bytes = 0;
                 let discarded = self.flush_partial();
                 self.thinking = None;
@@ -76,8 +74,7 @@ impl App {
                 self.begin(Kind::Tool);
                 self.emit(Line::Fit(line));
             }
-            // A retry's discard without its countdown: what streamed stays on screen, marked
-            // as not the answer, and isn't counted again.
+
             Event::Discard { reason } => {
                 self.streamed_bytes = 0;
                 self.flush_partial();
@@ -241,14 +238,13 @@ impl App {
                 self.swarm = Some(swarm::Swarm::new(id, description, items));
                 self.swarm_send_armed = false;
             }
-            // What streamed stays on screen either way; only `-p` holds a reply back.
+
             Event::Settled | Event::Started | Event::Finished { .. } | Event::Detached => {}
             Event::Sub { label, slot, event } => self.on_sub(label, slot, *event),
         }
     }
 
     pub(super) fn on_sub(&mut self, label: String, slot: Option<Slot>, event: Event) {
-        // A swarm's subagents show in its panel and leave a line when they end, not a line per call.
         let member = slot
             .filter(|slot| self.swarm.as_ref().is_some_and(|s| s.id == slot.swarm))
             .map(|slot| slot.index);
@@ -308,8 +304,7 @@ impl App {
             }
             Event::Usage(usage) => self.add_usage(&usage, false),
             Event::Notice(text) => self.notice(&format!("{label}: {text}")),
-            // A swarm's panel shows what a waiting member waits on; anywhere else the retry
-            // is a dim line under the subagent's label.
+
             Event::Retry {
                 attempt,
                 wait,
@@ -333,7 +328,7 @@ impl App {
             Event::Ask(question) => {
                 let _ = question.reply.send(String::new());
             }
-            // It went on in the background: its calls in flight no longer end here.
+
             Event::Detached => self
                 .running
                 .retain(|r| r.label.as_deref() != Some(label.as_str())),
@@ -389,7 +384,6 @@ impl App {
         }));
     }
 
-    /// The first lines of a bash command's output under its line, or the last when it failed.
     pub(super) fn output_preview(&mut self, output: &str, is_error: bool) {
         let lines: Vec<String> = output
             .lines()
@@ -416,9 +410,6 @@ impl App {
         self.hidden_note(skipped, if is_error { "earlier" } else { "more" });
     }
 
-    /// The row under a call's output that says `count` lines were left out, and, the first time
-    /// in a session, that Ctrl+O shows them: only the newest call's key does anything, so the
-    /// rows after it would just repeat themselves.
     pub(super) fn hidden_note(&mut self, count: usize, which: &str) {
         if count == 0 {
             return;

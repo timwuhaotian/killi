@@ -1,5 +1,3 @@
-//! OpenAI Chat Completions: history keeps its stored form; structured reasoning is converted on a copy.
-
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -22,7 +20,7 @@ struct Request<'a> {
     tools: &'a [Value],
     stream: bool,
     stream_options: StreamOptions,
-    /// Left out for Gemini, which refuses a field it doesn't know.
+
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_cache_key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,7 +59,7 @@ pub(super) fn prepare(
     let completion_style = model.model.starts_with("gpt-5")
         || (model.model.starts_with('o')
             && model.model[1..].starts_with(|c: char| c.is_ascii_digit()));
-    // Some gateways reject reasoning in history unless reasoning is switched on.
+
     let has_reasoning = || {
         messages
             .iter()
@@ -96,10 +94,6 @@ pub(super) fn prepare(
     })
 }
 
-/// Puts `cache_control` on the system message and the newest message, on the copy being sent.
-/// A gateway in front of a model with explicit prompt caching (Claude on Bedrock) reads the
-/// prefix up to the newest mark from the cache, and finds the previous request's prefix by
-/// looking back from it, so history itself stays unmarked and byte-for-byte as stored.
 fn mark_cache_breakpoints(messages: &mut [Value]) {
     let last = messages.len().saturating_sub(1);
     for (i, message) in messages.iter_mut().enumerate() {
@@ -125,8 +119,6 @@ fn mark_content(message: &mut Value) {
     }
 }
 
-/// Image parts become plain text when the model can't see images. The words never vary,
-/// so the conversion stays deterministic per model and the cached prefix still hits.
 fn omit_images(messages: &mut [Value]) {
     for message in messages.iter_mut() {
         let Some(parts) = message.get_mut("content").and_then(Value::as_array_mut) else {
@@ -160,8 +152,7 @@ fn replay_history(messages: &[Value]) -> Vec<Value> {
                     })
                     .map(|item| {
                         let mut item = item.clone();
-                        // Kimi's summary/encrypted dialect uses `index` only while streaming and
-                        // rejects it when the items are replayed; other providers keep theirs.
+
                         if matches!(item["type"].as_str(), Some("summary" | "encrypted"))
                             && let Some(object) = item.as_object_mut()
                         {
@@ -179,9 +170,6 @@ fn replay_history(messages: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// Stored arguments that aren't valid JSON become `{}` on the copy being sent: an API that
-/// validates arguments would reject the whole request, and a call some provider once streamed
-/// empty (or history an older build wrote) would then fail every request with the same 400.
 fn repair_call_arguments(messages: &mut [Value]) {
     for call in messages
         .iter_mut()
@@ -197,8 +185,6 @@ fn repair_call_arguments(messages: &mut [Value]) {
     }
 }
 
-/// The copy being sent carries the provider's tool names where it maps any, so an API that
-/// refuses another client's names still serves the request; the history stays as stored.
 fn map_history_calls(messages: &mut [Value], tool_names: &BTreeMap<String, String>) {
     for call in messages
         .iter_mut()
@@ -212,7 +198,6 @@ fn map_history_calls(messages: &mut [Value], tool_names: &BTreeMap<String, Strin
     }
 }
 
-/// The tools as the API takes them: the provider's names where it maps any.
 fn map_tools(tools: &[Value], tool_names: &BTreeMap<String, String>) -> Vec<Value> {
     tools
         .iter()
@@ -229,9 +214,9 @@ fn map_tools(tools: &[Value], tool_names: &BTreeMap<String, String>) -> Vec<Valu
 #[derive(Default)]
 pub(super) struct Parser {
     done: bool,
-    /// Each provider call index, in arrival order, to the reply slot it was first given.
+
     call_slots: Vec<(u64, usize)>,
-    /// The provider's `tool_names` inverted: the name the API sends back to the session's.
+
     names: BTreeMap<String, String>,
 }
 
@@ -327,10 +312,7 @@ impl StreamParser for Parser {
                 .pointer("/function/name")
                 .and_then(Value::as_str)
                 .is_some_and(|name| !name.is_empty());
-            // A fragment continues the slot its index was given or the call its id names;
-            // with neither it continues the latest call. A different id starts a new call
-            // only beside a name: some providers number separate calls the same, others
-            // send a fresh id on every fragment of one call.
+
             let latest = reply.tool_calls.len().checked_sub(1);
             let known = match index {
                 Some(index) => self
@@ -341,9 +323,7 @@ impl StreamParser for Parser {
                     .map(|(_, slot)| *slot)
                     .filter(|slot| {
                         let current = &reply.tool_calls[*slot];
-                        // With no id to tell calls apart, a name arriving for a slot whose
-                        // call is already whole starts the next call: merging would glue
-                        // two calls' names and arguments together.
+
                         let whole = id.is_none()
                             && !current.name.is_empty()
                             && serde_json::from_str::<Value>(&current.arguments)
@@ -384,8 +364,6 @@ impl StreamParser for Parser {
                 slot.extra_content.get_or_insert_with(|| extra.clone());
             }
             if let Some(function) = call.get("function") {
-                // A name arrives whole or in pieces; one sent again on a later fragment
-                // is the same name, not more of it.
                 if let Some(name) = function.get("name").and_then(Value::as_str)
                     && slot.name != name
                 {
@@ -405,7 +383,6 @@ impl StreamParser for Parser {
     }
 
     fn finish(&mut self, reply: &mut Reply) -> Result<(), Failure> {
-        // A name can arrive in pieces, so it maps back to the session's once whole.
         for call in &mut reply.tool_calls {
             call.name = session_name(&self.names, &call.name);
         }
@@ -438,8 +415,6 @@ impl StreamParser for Parser {
     }
 }
 
-/// Providers identify a reasoning detail by its stream index or id; without either, it continues
-/// the latest item of that type. Text-like fields accumulate; metadata is replaced, not repeated.
 fn merge_reasoning_detail(reply: &mut Reply, detail: &Value) {
     let same_type = |item: &Value| item["type"] == detail["type"];
     let position = detail
@@ -493,8 +468,7 @@ fn merge_reasoning_detail(reply: &mut Reply, detail: &Value) {
 
 fn parse_usage(usage: &Value) -> Usage {
     let num = |v: Option<&Value>| v.and_then(Value::as_u64).unwrap_or(0);
-    // The cache count under whichever of these names the server gives it; one that sends
-    // none reports no count at all.
+
     let cached = [
         usage.pointer("/prompt_tokens_details/cached_tokens"),
         usage.get("prompt_cache_hit_tokens"),

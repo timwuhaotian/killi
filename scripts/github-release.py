@@ -93,11 +93,11 @@ def publish(root, target):
             gh("release", "edit", tag, "--title", title, "--notes", body, "--latest")
         changed = stale_assets or stale_page
     else:
-        # An existing tag (pushed at the source commit) is kept; otherwise it is made at `target`.
+
         gh("release", "create", tag, *files, "--title", title, "--notes", body, "--latest", "--target", target)
         changed = True
     for old in sorted(existing - {tag}):
-        # Tags stay so old commits remain addressable; only the release pages go.
+
         gh("release", "delete", old, "--yes")
     removed = len(existing - {tag})
     print(f"{'published' if changed else 'up to date:'} {tag}; removed {removed} older release(s)")

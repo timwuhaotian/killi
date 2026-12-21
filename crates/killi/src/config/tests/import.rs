@@ -258,7 +258,6 @@ enabled = false
     );
     assert!(config.missing_key(None), "the key variable isn't set");
 
-    // Without a configured model the providers still come over, with no default.
     std::fs::write(
         src.join("bare.toml"),
         r#"
@@ -301,7 +300,7 @@ fn importing_claude_reads_the_key_endpoint_model_and_servers() {
     let src = root.join("claude");
     let dst = root.join("killi");
     std::fs::create_dir_all(&src).unwrap();
-    // Only this test touches these variables; their values come back at the end.
+
     let saved: Vec<(&str, Option<String>)> =
         ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL"]
             .into_iter()
@@ -382,7 +381,6 @@ fn importing_claude_reads_the_key_endpoint_model_and_servers() {
         &serde_json::json!(["--root", "/tmp"])
     );
 
-    // A live key stays a reference, and wins over the file's.
     // SAFETY: as above.
     unsafe { std::env::set_var("ANTHROPIC_API_KEY", "sk-live") };
     let live = root.join("live");
@@ -412,7 +410,7 @@ fn importing_gemini_needs_an_endpoint_and_reads_the_rest_from_files_or_env() {
     let src = root.join("gemini");
     let dst = root.join("killi");
     std::fs::create_dir_all(&src).unwrap();
-    // Only this test touches these variables; their values come back at the end.
+
     let saved: Vec<(&str, Option<String>)> = [
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
@@ -490,7 +488,6 @@ fn importing_gemini_needs_an_endpoint_and_reads_the_rest_from_files_or_env() {
         serde_json::from_str(&std::fs::read_to_string(dst.join("mcp.json")).unwrap()).unwrap();
     assert!(mcp.get("mcpServers").unwrap().get("files").is_some());
 
-    // Live variables win over the file and stay references.
     // SAFETY: as above.
     unsafe {
         std::env::set_var("GEMINI_API_KEY", "sk-live");

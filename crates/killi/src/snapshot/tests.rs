@@ -261,8 +261,6 @@ fn snapshot_repos_are_private_to_this_user() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// A work tree under the temp folder with a `.git` folder in it, and its snapshots kept in a
-/// repo beside it.
 fn scratch_tree(name: &str) -> (PathBuf, Snapshots) {
     let root = std::env::temp_dir().join(format!("killi-snap-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -278,7 +276,6 @@ fn clean_up(root: PathBuf, snaps: &Snapshots) {
     let _ = fs::remove_dir_all(root);
 }
 
-/// A pid no process has: one that just ended.
 fn dead_pid() -> u32 {
     let mut child = Command::new("true").spawn().unwrap();
     let pid = child.id();
@@ -325,7 +322,6 @@ fn a_taken_back_turn_forgets_its_missing_snapshot_too() {
     clean_up(root, &snaps);
 }
 
-/// A sparse file over `BIG_FILE`: as big as git would see it, without writing it out.
 fn big_file(path: &Path) {
     fs::File::create(path)
         .unwrap()

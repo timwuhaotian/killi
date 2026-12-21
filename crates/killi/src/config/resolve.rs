@@ -3,7 +3,6 @@ use std::fs;
 
 use anyhow::{Context, Result, bail};
 
-/// A config path with a leading `~/` under the user's home, unchanged otherwise.
 fn expand_home(path: &str) -> String {
     match path.strip_prefix("~/") {
         Some(rest) => home().join(rest).display().to_string(),
@@ -33,9 +32,6 @@ impl Config {
         self.resolve_with(requested, true)
     }
 
-    /// `resolve` without insisting on the provider's key: an interactive start still opens
-    /// on a model whose key isn't there so `/provider` can add one, and the first request
-    /// names what is missing.
     pub fn resolve_without_key(&self, requested: Option<&str>) -> Result<ResolvedModel> {
         self.resolve_with(requested, false)
     }
@@ -77,7 +73,6 @@ impl Config {
             model.base_url.as_ref().or(provider.base_url.as_ref()),
             protocol,
         ) {
-            // A plan's token is good only on its own API, so it goes nowhere else.
             (_, _) if plan == Some(Plan::Grok) => super::GROK_BASE_URL.to_string(),
             (Some(url), _) => url.clone(),
             (None, Protocol::Anthropic) => "https://api.anthropic.com".to_string(),
@@ -111,9 +106,6 @@ impl Config {
         })
     }
 
-    /// The first configured model whose provider has an API key and that
-    /// `[models_filter]` keeps, in alias order: an interactive start prefers it over a
-    /// default model whose key is missing.
     pub fn first_keyed(&self) -> Option<&str> {
         self.models
             .iter()
@@ -126,8 +118,6 @@ impl Config {
             .map(|(alias, _)| alias.as_str())
     }
 
-    /// Whether `[models_filter.<provider>]` keeps `alias`; a provider without an entry
-    /// keeps every model.
     pub fn model_allowed(&self, alias: &str) -> bool {
         let provider = alias
             .split_once('/')
@@ -137,8 +127,6 @@ impl Config {
             .is_none_or(|filter| filter.allows(alias))
     }
 
-    /// Whether the model killi would start on has no usable key. False when it has one, and
-    /// when something else is wrong with it, which `resolve` reports.
     pub fn missing_key(&self, requested: Option<&str>) -> bool {
         let Some(alias) = requested.or(self.default_model.as_deref()) else {
             return false;
@@ -152,7 +140,6 @@ impl Config {
         Plan::of(&provider.kind).is_none() && provider.key().is_none()
     }
 
-    /// The configured provider `ours` picks out: its name, and whether it has a key.
     pub fn find_provider(&self, ours: fn(&Provider) -> bool) -> Option<(&str, bool)> {
         self.providers
             .iter()
@@ -160,22 +147,18 @@ impl Config {
             .map(|(name, provider)| (name.as_str(), provider.key().is_some()))
     }
 
-    /// The model killi would start on, when it runs on a Command Code subscription.
     pub fn commandcode_model<'a>(&'a self, requested: Option<&'a str>) -> Option<&'a str> {
         let alias = requested.or(self.default_model.as_deref())?;
         let model = self.models.get(alias)?;
         (self.providers.get(&model.provider)?.kind == "commandcode").then_some(alias)
     }
 
-    /// The model killi would start on, when it runs on a ChatGPT plan.
     pub fn chatgpt_model<'a>(&'a self, requested: Option<&'a str>) -> Option<&'a str> {
         let alias = requested.or(self.default_model.as_deref())?;
         let model = self.models.get(alias)?;
         (self.providers.get(&model.provider)?.kind == "chatgpt").then_some(alias)
     }
 
-    /// `[thinking] enabled = false` turns reasoning off, then the model's `default_effort`
-    /// (where `/effort` keeps the last pick), then the middle of its supported efforts.
     fn thinking_for(&self, model: &Model) -> Thinking {
         if self.thinking.enabled == Some(false) {
             return Thinking::Off;
@@ -187,7 +170,6 @@ impl Config {
         effort.as_deref().map_or(Thinking::On, Thinking::parse)
     }
 
-    /// The system prompt's guidance: `[prompt] system`, or the built-in text.
     pub fn guidance(&self) -> &str {
         self.prompt
             .system
@@ -196,7 +178,6 @@ impl Config {
             .unwrap_or(crate::prompt::DEFAULT)
     }
 
-    /// The name to show for `alias`: its `display_name` when set, else the alias itself.
     pub fn display_name<'a>(&'a self, alias: &'a str) -> &'a str {
         self.models
             .get(alias)
@@ -204,8 +185,6 @@ impl Config {
             .unwrap_or(alias)
     }
 
-    /// The efforts `/effort` offers for a model, as Kimi Code lists them: off, then the
-    /// model's `support_efforts`, or on/off and the common levels when it declares none.
     pub fn efforts(&self, alias: &str) -> Vec<String> {
         let declared = self
             .models
@@ -234,7 +213,6 @@ impl Thinking {
         }
     }
 
-    /// The name `parse` reads back.
     pub fn label(&self) -> &str {
         match self {
             Thinking::Off => "off",

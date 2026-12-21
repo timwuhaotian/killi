@@ -1,7 +1,6 @@
 use super::*;
 use error::QUOTA_RECHECK;
 
-/// A spent quota gets one more attempt after `QUOTA_RECHECK`, never the ten a rate limit gets.
 fn rechecked_once(failure: &Failure) -> bool {
     failure.kind == ErrorKind::Quota
         && failure.retryable
@@ -53,8 +52,6 @@ fn a_spent_chinese_token_plan_is_tried_once_more() {
     )));
 }
 
-/// The body qwen's gateway sent for a per-minute token limit: the same model answered within
-/// 27 s every time, so it must not end the request on the first attempt.
 #[test]
 fn a_quota_worded_rate_limit_is_tried_again() {
     let body = r#"{"error":{"message":"Allocated quota exceeded, please increase your quota limit. For details, see: https://www.alibabacloud.com/help/en/model-studio/error-code#token-limit","type":"insufficient_quota","code":"insufficient_quota"}}"#;
@@ -63,7 +60,7 @@ fn a_quota_worded_rate_limit_is_tried_again() {
         None,
         body
     )));
-    // A server that names its own wait is taken at its word, unless it is too long to sit out.
+
     let named = classify(
         StatusCode::TOO_MANY_REQUESTS,
         Some(Duration::from_secs(5)),
@@ -167,7 +164,7 @@ fn statuses_classify_into_kinds() {
             "{body}"
         );
     }
-    // "immediately" and "intermediate" spell "media" without naming any.
+
     for body in [
         "`tool_use` ids were found without `tool_result` blocks immediately after: toolu_1",
         "an intermediate step failed",
@@ -520,8 +517,6 @@ fn only_missing_arguments_become_empty_json() {
     );
 }
 
-/// A cut-off call kept as streamed goes back to every protocol as valid JSON, on the copy
-/// being sent, and the same bytes every time.
 #[test]
 fn a_cut_off_call_in_history_is_sent_back_valid_by_every_protocol() {
     let history = vec![
@@ -575,8 +570,6 @@ fn a_cut_off_call_in_history_is_sent_back_valid_by_every_protocol() {
     assert_eq!(history, original, "history stays as stored");
 }
 
-/// Every tool call's arguments in a request body: `arguments` in the OpenAI dialects,
-/// `input` on an Anthropic `tool_use` or a Command Code `tool-call`.
 fn collect_arguments(value: &Value, found: &mut Vec<Value>) {
     match value {
         Value::Object(map) => {
@@ -653,8 +646,6 @@ fn an_html_body_becomes_a_one_line_excerpt() {
     assert_eq!(excerpt(&"x".repeat(600)).len(), 500);
 }
 
-/// A gateway's 502 carries its own HTML page, 2,000+ chars of markup per retry: the message
-/// keeps the page's text, not its tags. A JSON body is kept as it was.
 #[test]
 fn an_html_error_body_is_kept_as_its_text() {
     let links =
@@ -737,7 +728,7 @@ fn text_less_replies_are_asked_again_unless_truncated_or_refused() {
         finish_reason: reason.map(str::to_string),
         ..Reply::default()
     };
-    // Nothing to commit and the turn might go on: ask again instead of ending silently.
+
     assert!(validate_reply(empty(Some("stop"))).unwrap_err().retryable);
     assert!(
         validate_reply(empty(Some("tool_calls")))
@@ -766,7 +757,7 @@ fn text_less_replies_are_asked_again_unless_truncated_or_refused() {
         bare.message,
         "empty response without a termination reason (0 output tokens, 0 reasoning)"
     );
-    // Cut off at the output limit: kept for the agent's CUT_THINKING reminder.
+
     assert_eq!(
         validate_reply(empty(Some("length")))
             .unwrap()
@@ -780,7 +771,7 @@ fn text_less_replies_are_asked_again_unless_truncated_or_refused() {
         ..Reply::default()
     };
     assert!(validate_reply(cut_thought).is_ok());
-    // A filter or refusal keeps its own path: a hard error, not a retry.
+
     for reason in ["content_filter", "refusal"] {
         let failure = validate_reply(empty(Some(reason))).unwrap_err();
         assert_eq!(
@@ -841,8 +832,6 @@ fn output_cap_reserves_estimated_input_and_never_reaches_zero() {
     assert_eq!(cap_output(&unknown, &messages, &[], 8_000), 1);
 }
 
-/// A local HTTP server: answers connections with `replies` in order and closes, and
-/// beyond those just reads and closes, recording when each request arrived.
 async fn serve(replies: Vec<String>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Instant>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1015,7 +1004,6 @@ async fn a_connection_failure_can_recover_on_retry() {
     assert_eq!(arrivals.lock().unwrap().len(), 2);
 }
 
-/// An event stream that carries nothing but a termination reason.
 fn sse_finish_only(reason: &str) -> String {
     format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
@@ -1024,7 +1012,6 @@ fn sse_finish_only(reason: &str) -> String {
     )
 }
 
-/// A stop that committed nothing is asked again instead of ending the turn silently.
 #[tokio::test]
 async fn a_reply_with_nothing_to_commit_is_asked_again() {
     let thought_only = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
@@ -1051,7 +1038,6 @@ async fn a_reply_with_nothing_to_commit_is_asked_again() {
     assert_eq!((retries, arrivals.lock().unwrap().len()), (2, 3));
 }
 
-/// A filtered reply is a hard error on its first attempt, never an empty turn or a retry.
 #[tokio::test]
 async fn a_filtered_empty_reply_is_an_error_not_a_retry() {
     let (url, arrivals) = serve(vec![sse_finish_only("content_filter"), sse_ok()]).await;
@@ -1256,9 +1242,6 @@ async fn a_shared_cooldown_paces_concurrent_completes() {
     );
 }
 
-/// A 429 that ends a request still paces what starts next on the same client: the next
-/// clone's request is held for about the base spacing, announced as a retry of its own, and
-/// its reply takes a quarter off the spacing.
 #[tokio::test]
 async fn a_rate_limit_paces_the_next_start_of_every_clone() {
     let limited = "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"rpm error\"}}".to_string();
@@ -1280,7 +1263,7 @@ async fn a_rate_limit_paces_the_next_start_of_every_clone() {
     );
     assert_eq!(pace.interval(), base);
     assert_eq!(arrivals.lock().unwrap().len(), 1);
-    // The cooldown is the other mechanism, with its own tests; the pacer is measured alone.
+
     client.cooldown.set(None);
 
     let clone = client.clone();
@@ -1317,10 +1300,6 @@ async fn a_rate_limit_paces_the_next_start_of_every_clone() {
     assert_eq!(arrivals.lock().unwrap().len(), 2);
 }
 
-/// The pace wait is the swarm's turn-taking, not a rate limit the request hit: it spends
-/// none of the request's rate-limit budget. With a budget of one second and a 200 ms pace
-/// before its 429, the request still sits out that 429's whole one-second wait; the pace
-/// charged to the budget would have cut it to 800 ms.
 #[tokio::test]
 async fn a_paced_start_spends_none_of_the_rate_limit_budget() {
     let limited = "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\nretry-after: 1\r\nconnection: close\r\n\r\n{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"rpm error\"}}".to_string();
@@ -1391,7 +1370,6 @@ async fn a_request_gives_up_once_it_has_waited_out_its_budget() {
     );
 }
 
-/// A 429 worded as a spent quota, with the wait the server names.
 fn quota_429(retry_after: u32) -> String {
     format!(
         "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\nretry-after: {retry_after}\r\nconnection: close\r\n\r\n{{\"error\":{{\"message\":\"Allocated quota exceeded, please increase your quota limit.\",\"code\":\"insufficient_quota\"}}}}"
@@ -1400,7 +1378,6 @@ fn quota_429(retry_after: u32) -> String {
 
 #[tokio::test]
 async fn a_quota_429_that_clears_gets_its_answer_and_one_that_stays_fails_after_two() {
-    // A per-minute limit worded as a quota: the second attempt is answered.
     let (url, arrivals) = serve(vec![quota_429(0), sse_ok()]).await;
     let client = Client::new(test_model(&url)).unwrap();
     let message = [serde_json::json!({"role": "user", "content": "hi"})];
@@ -1409,7 +1386,7 @@ async fn a_quota_429_that_clears_gets_its_answer_and_one_that_stays_fails_after_
         .await
         .unwrap();
     assert_eq!(arrivals.lock().unwrap().len(), 2);
-    // A plan that is really spent fails on its second attempt, not its tenth.
+
     let (url, arrivals) = serve(vec![quota_429(0), quota_429(0), sse_ok()]).await;
     let client = Client::new(test_model(&url)).unwrap();
     let error = client

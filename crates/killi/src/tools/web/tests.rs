@@ -2,8 +2,6 @@ use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// Serves one response: `head` (status line and headers), then `body_len` bytes of `a`, then
-/// holds the connection open for `hold`.
 async fn serve_once(head: &'static str, body_len: usize, hold: std::time::Duration) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -25,7 +23,6 @@ async fn serve_once(head: &'static str, body_len: usize, hold: std::time::Durati
     url
 }
 
-/// Serves one response with a fixed `body`.
 async fn serve_body(head: &'static str, body: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -203,7 +200,6 @@ async fn an_unresolvable_host_says_not_to_guess_spellings() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_pdf_is_read_as_text_or_says_why_not() {
-    // Smallest valid one-page PDF with the word Hello.
     let pdf = "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 44>>stream\nBT /F1 24 Tf 100 700 Td (Hello) Tj ET\nendstream\nendobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF";
     let url = serve_body(
         "HTTP/1.1 200 OK\r\ncontent-type: application/pdf\r\n\r\n",
@@ -283,7 +279,6 @@ fn searxng(url: Option<String>) -> super::SearchSettings {
     }
 }
 
-/// Answers 429 to the first request and results to the rest, counting hits.
 async fn serve_flaky(hits: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -361,8 +356,6 @@ fn the_chain_is_the_provider_then_what_else_is_usable() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn every_source_failing_names_them_all() {
-    // Nothing listens on ports 1 and 9, so both instances fail at once without a
-    // network; the public page isn't in the chain because it answers for real when online.
     let chain = [
         super::Source::Searxng {
             base: "http://127.0.0.1:1".into(),
@@ -546,7 +539,6 @@ fn the_docker_run_mounts_killis_settings_on_localhost_only() {
     assert!(joined.ends_with("searxng/searxng"), "{joined}");
 }
 
-/// Serves `n` probes with 503 and the rest with a json results body, counting requests.
 async fn serve_warming(
     up_after: usize,
 ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
@@ -602,7 +594,6 @@ async fn an_instance_that_never_answers_times_out() {
     assert!(err.contains("never answered"), "{err}");
 }
 
-/// Serves one JSON `body` and sends back the request it read.
 async fn serve_capturing(body: &'static str) -> (String, tokio::sync::oneshot::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());

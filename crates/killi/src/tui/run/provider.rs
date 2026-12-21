@@ -1,12 +1,5 @@
-//! `/provider` writes and list calls, each inside a busy spell so the keys stay live.
-
 use super::super::*;
 
-/// Applies a /provider pick: writes the preset's provider and models with the key, or
-/// repairs the provider the config has, then re-reads the config so /model lists them at
-/// once and a session already on that provider uses it as written from its next request.
-/// The write itself runs inside a turn, so keys stay live while OpenCode Go's model list is
-/// fetched.
 pub(in crate::tui) async fn provider_add(
     app: &mut App,
     session: &mut Setup,
@@ -51,9 +44,6 @@ pub(in crate::tui) async fn provider_add(
     Ok(())
 }
 
-/// `/provider custom` between the key and the ticks: reads the endpoint's model list
-/// inside a turn (the key stays live while it runs), then offers the models to tick. A
-/// failed list call ends the flow with the reason; nothing is written.
 pub(in crate::tui) async fn provider_custom(
     app: &mut App,
     keys: &mut EventStream,
@@ -62,7 +52,7 @@ pub(in crate::tui) async fn provider_custom(
 ) -> Result<()> {
     let outcome = Rc::new(RefCell::new(None));
     let slot = outcome.clone();
-    // The closure takes copies: the answers also build the flow the ticked models write.
+
     let (ask, kept) = (
         (
             flow.protocol.clone(),
@@ -100,8 +90,6 @@ pub(in crate::tui) async fn provider_custom(
     Ok(())
 }
 
-/// `/provider custom`'s write: the provider and the ticked models, inside a turn so the
-/// key stays live; then the same reload and notices as a preset.
 pub(in crate::tui) async fn provider_custom_add(
     app: &mut App,
     session: &mut Setup,
@@ -134,8 +122,6 @@ pub(in crate::tui) async fn provider_custom_add(
     Ok(())
 }
 
-/// What a /provider write leaves: the notices, the reload, and the model switch when the
-/// session sat on the provider or on a model it no longer serves.
 fn provider_written(
     app: &mut App,
     session: &mut Setup,
@@ -195,8 +181,6 @@ fn provider_written(
                     Err(e) => app.error_report(&e),
                 }
             } else if !session.config().models.contains_key(&alias) {
-                // The list sync removed the model this session was on; move to one the
-                // provider still serves rather than leaving the status on a stale alias.
                 let first = session
                     .config()
                     .models
@@ -224,7 +208,6 @@ fn provider_written(
     }
 }
 
-/// The model switch after `/provider`: first configuration has no removed model to name.
 pub(in crate::tui) fn provider_switch_notice(alias: &str, first: &str) -> String {
     if alias.is_empty() {
         format!("Now on `{first}`; /model picks another.")

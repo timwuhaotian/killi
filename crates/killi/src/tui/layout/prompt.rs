@@ -1,11 +1,6 @@
-//! The prompt's own rows: the placeholder it shows, and the slash menu.
-
 use super::super::*;
 
 impl App {
-    /// What the empty prompt shows: the suggestion the model gave, or what the prompt takes.
-    /// Nothing once something is typed or while a picker or a question waits, since those say
-    /// it themselves.
     pub(super) fn placeholder(&self) -> Option<String> {
         if !self.editor.is_empty() || self.picker.is_some() || self.asking.is_some() {
             return None;
@@ -24,7 +19,6 @@ impl App {
         ))
     }
 
-    /// The slash or `@` menu, `visible` items at a time around the selection, and a line of keys.
     pub(super) fn menu_rows(&self, menu: &Suggestions, visible: usize) -> Vec<String> {
         let count = menu.items.len();
         let selected = self.menu_selected.min(count - 1);

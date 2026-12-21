@@ -1,14 +1,8 @@
-//! Plan mode: the tool list stays the same, and calls are checked when they run. Writes are
-//! refused, and bash runs only commands known to be read-only.
-
 mod braces;
 mod sed;
 pub(crate) mod words;
 mod writes;
 
-/// Commands whose every form only reads. Matched as the start of each pipeline segment.
-/// `cd` is here because a segment only moves the shell the other segments run in; each of
-/// them is still checked on its own.
 const READ_ONLY: &[&str] = &[
     "cd",
     "ls",
@@ -99,15 +93,6 @@ const READ_ONLY: &[&str] = &[
     "killi ask",
 ];
 
-/// The parts of `command` between its control operators (`|`, `;`, `&`, a newline) that bash
-/// would act on: one outside quotes and past a backslash is text to the command instead, as
-/// in `grep -E 'a|b'`. `$'…'` is like `'…'` with backslash escapes; `'…'` has none. An
-/// unquoted `#` that starts a word comments out the rest of its line, and a heredoc's body
-/// (the lines after a `<<WORD` up to the line `WORD`) is input, so neither is in a part. A
-/// backslash-newline is removed before any of this, so `\⏎#` starts a comment; `$$` is a
-/// variable, so `$$'…'` is `$$` and a plain `'…'`; and the `&` of `>&`, `<&` and `&>` is part
-/// of a redirect. Each part's words are read again by [`words`], which refuses a part holding
-/// a control operator bash would act on, so a split this misreads can't hide a command.
 pub(crate) fn segments(command: &str) -> Vec<&str> {
     #[derive(PartialEq)]
     enum Quote {
@@ -169,7 +154,7 @@ pub(crate) fn segments(command: &str) -> Vec<&str> {
                     }
                     b'<' | b'>' if bytes.get(at + 1) == Some(&b'&') => at += 1,
                     b'&' if bytes.get(at + 1) == Some(&b'>') => {}
-                    // Inside a word, `(` opens an extglob pattern (`?(#x)`), not a list.
+
                     b'(' if !starts_word => word_start = false,
                     b'\n' => {
                         parts.push(&command[start..at]);
@@ -204,8 +189,6 @@ pub(crate) fn segments(command: &str) -> Vec<&str> {
     parts
 }
 
-/// The heredoc word that starts at `at`, just past `<<`, with its quotes removed, and the
-/// index past it. The flag says `<<-`, whose body lines may start with tabs.
 fn heredoc_delimiter(command: &str, mut at: usize) -> (Option<(String, bool)>, usize) {
     let bytes = command.as_bytes();
     let strip_tabs = bytes.get(at) == Some(&b'-');
@@ -247,8 +230,6 @@ fn heredoc_delimiter(command: &str, mut at: usize) -> (Option<(String, bool)>, u
     )
 }
 
-/// Where `command` goes on past the bodies of `heredocs`, which start at `at`: each ends at
-/// its word alone on a line, or at the end of the command.
 fn skip_heredocs(command: &str, mut at: usize, heredocs: &mut Vec<(String, bool)>) -> usize {
     for (delimiter, strip_tabs) in heredocs.drain(..) {
         while at < command.len() {
@@ -268,18 +249,12 @@ fn skip_heredocs(command: &str, mut at: usize, heredocs: &mut Vec<(String, bool)
     at.min(command.len())
 }
 
-/// Commands no argument can make write or run anything, so they may take words plan mode
-/// can't see: arguments `xargs` reads from its input, a glob that could name a file
-/// called `-o` or `--pre=sh`, or a variable such as `$PATH`.
 const ANY_ARGUMENTS: &[&str] = &[
     "cat", "head", "tail", "wc", "ls", "grep", "egrep", "fgrep", "stat", "du", "basename",
     "dirname", "realpath", "readlink", "echo", "nl", "cut", "tr", "cmp", "diff", "column", "jq",
     "true", "false", "test", "[", "printenv", "od",
 ];
 
-/// The first segment of `command` plan mode refuses, if any, so the refusal can name it.
-/// `extra` holds additional allowed prefixes from config. The segments share one budget for
-/// brace expansion, so a long command of small expansions is as cheap as one large one.
 pub fn bash_refused(command: &str, extra: &[String]) -> Option<String> {
     let mut budget = braces::Budget::new(command.len());
     segments(command)
@@ -296,11 +271,6 @@ pub fn bash_refused(command: &str, extra: &[String]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The command a segment runs, for the checks: `git -C <dir> log` is `git log`, and `xargs
-/// wc -l` runs `wc` on what it reads (`xargs` alone runs `echo`). `git -c` stays in view,
-/// since a config value can name a command to run. The flag says the command came after
-/// `xargs`, so it gets arguments the checks never see. `None` when `xargs` would put what it
-/// reads into the command's name (`-I`, `-J`, `-i`, `--replace`).
 fn command_words(words: &[String]) -> Option<(Vec<&str>, bool)> {
     let mut words = words.iter().map(String::as_str).peekable();
     if words.peek() == Some(&"git") {
@@ -337,7 +307,7 @@ fn command_words(words: &[String]) -> Option<(Vec<&str>, bool)> {
                 if writes::long_flag(word, "--replace") {
                     replace = Some(word.split_once('=').map_or("{}", |(_, value)| value));
                 }
-                // GNU's long options that need a value take the next word without `=`.
+
                 let needs_value = [
                     "--arg-file",
                     "--delimiter",
@@ -351,8 +321,7 @@ fn command_words(words: &[String]) -> Option<(Vec<&str>, bool)> {
                 }
                 continue;
             }
-            // Letters that take a value take the rest of the word or, when it is empty, the
-            // next word; `-e`, `-i` and `-l` take only the rest.
+
             for (i, letter) in word.char_indices().skip(1) {
                 let rest = &word[i + letter.len_utf8()..];
                 match letter {
@@ -409,7 +378,7 @@ fn segment_allowed(words: &[words::Word], extra: &[String]) -> bool {
                 .enumerate()
                 .all(|(i, w)| words_run.get(i) == Some(&w))
     };
-    // `words_run` is a tail of `words`, but for `git`, whose name stays first.
+
     let opaque: Vec<bool> = words[words.len().saturating_sub(words_run.len())..]
         .iter()
         .map(|w| w.opaque)
@@ -418,10 +387,7 @@ fn segment_allowed(words: &[words::Word], extra: &[String]) -> bool {
         return false;
     }
     let configured = extra.iter().any(|prefix| starts(prefix));
-    // A word past `--` is an operand, not a flag, except to `find`, whose expression comes
-    // after its paths, and `cargo`, which hands what follows to another program. For `uniq`,
-    // `sed` and `xxd` an operand's position matters too (an output file, the script), so a
-    // word plan mode can't see is refused there as well.
+
     let operands_after_dashes = !matches!(
         words_run.first(),
         Some(&("find" | "cargo" | "uniq" | "sed" | "xxd"))

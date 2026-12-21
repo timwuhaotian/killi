@@ -139,7 +139,6 @@ impl App {
         app
     }
 
-    /// Asks the terminal which row the cursor is on, to know how much of the screen is free.
     pub(super) fn locate(&mut self) {
         if let Ok((_, row)) = crossterm::cursor::position() {
             self.content_rows = usize::from(row).min(self.height);
@@ -241,10 +240,7 @@ impl App {
         self.idle_mark = (!resumed).then(Instant::now);
     }
 
-    /// Draws the banner again with the model, effort and setup now in use, when its top row is
-    /// still on screen; everything printed below it is printed again as it was.
     pub(super) fn redraw_banner(&mut self, agent: &Agent, session: &Setup, snapshots: &Snapshots) {
-        // Drawing the banner again must not revive or restart the mark once a prompt ended it.
         let idle_mark = self.idle_mark;
         if self.fullscreen {
             let Some(rest) = self.history.cut_banner() else {
@@ -286,10 +282,6 @@ impl App {
         }
     }
 
-    /// Repaints the banner in the colors now in use while a /theme preview moves, when its
-    /// top row is still on screen (or it is still kept in fullscreen), so the header the
-    /// session opened with previews a theme along with the live area. Only the logo block is
-    /// drawn again; what was printed under it is printed again as it was.
     pub(super) fn follow_theme_preview(&mut self) {
         if self.fullscreen {
             self.history.repaint_banner();
@@ -330,7 +322,6 @@ impl App {
         self.pending.extend(waiting);
     }
 
-    /// Shows the model and effort the agent runs on in the status line and the slash menu.
     pub(super) fn show_model(&mut self, agent: &Agent, config: &Config) {
         self.sees_images = agent.sees_images();
         self.status.model = agent.model_display().to_string();
@@ -347,8 +338,6 @@ impl App {
         self.refresh_choices(config);
     }
 
-    /// Remembers the model just picked for the sessions started after this one; its effort
-    /// is the model's `default_effort` in the config, which `/effort` keeps up to date.
     pub(super) fn save_choice(&mut self, agent: &Agent) {
         let choice = Choice {
             model: Some(agent.model_alias().to_string()),
@@ -399,7 +388,6 @@ impl App {
             .collect();
     }
 
-    /// Clears the screen and its scrollback, dropping lines not yet shown.
     pub(super) fn wipe_screen(&mut self) {
         self.pending.clear();
         self.last_blank = false;
@@ -423,7 +411,6 @@ impl App {
     }
 
     pub(super) fn resize(&mut self, columns: u16, rows: u16) {
-        // A todo press is a screen row, which the new size moves.
         if matches!(self.pressed, Some((Spot::Todos(_), _, _))) {
             self.pressed = None;
         }
@@ -445,7 +432,6 @@ impl App {
         self.content_rows = self.height;
     }
 
-    /// Scrolls the conversation by `rows`, up when negative; fullscreen mode only.
     pub(super) fn scroll(&mut self, rows: isize) {
         if rows < 0 {
             self.history.scroll_up(rows.unsigned_abs(), self.view_rows);
@@ -454,7 +440,6 @@ impl App {
         }
     }
 
-    /// Leaves the conversation on screen and puts the shell prompt below it.
     pub(super) fn finish_screen(&mut self) -> Result<()> {
         if self.fullscreen {
             leave_fullscreen(&mut self.out);

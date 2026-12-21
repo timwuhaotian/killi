@@ -114,7 +114,7 @@ fn the_resume_list_tells_sessions_that_began_alike_by_where_they_were_left() {
     let row = session_prompts(&long, &long.replace('x', "y"));
     assert_eq!(row.chars().filter(|c| *c == 'x').count(), 32);
     assert_eq!(row.chars().filter(|c| *c == 'y').count(), 36);
-    // Columns, not bytes: Chinese gets the same share of the row.
+
     let row = session_prompts(&"修".repeat(60), "done");
     assert_eq!(row.chars().filter(|c| *c == '修').count(), 16);
 }
@@ -156,7 +156,7 @@ fn a_status_report_is_osc_7501_with_its_text_in_base64() {
     );
     assert!(status_sequence(TermState::Failed, "x").starts_with("\x1b]7501;state=error:"));
     assert!(status_sequence(TermState::Idle, "").starts_with("\x1b]7501;state=idle:"));
-    // Model text can't end the sequence, and a long line stays inside the 2048-byte cap.
+
     let done = status_sequence(TermState::Done, &format!("ok\u{1b}\\{}", "é".repeat(2000)));
     let body = &done[..done.len() - 2];
     assert_eq!(body.matches(['\u{7}', '\u{1b}']).count(), 1, "{done:?}");
@@ -302,7 +302,6 @@ fn bang_runs_a_shell_command_and_bang_alone_opens_one() {
 
 #[test]
 fn bang_help_row_fits_narrow_windows() {
-    /// SGR escapes out of a styled row, so wrapped help text reads as plain words.
     fn stripped(row: &str) -> String {
         let mut out = String::with_capacity(row.len());
         let mut chars = row.chars();
@@ -322,7 +321,7 @@ fn bang_help_row_fits_narrow_windows() {
     for width in [80, 60] {
         let rows = super::super::rows::help_rows(width, false);
         let all: Vec<String> = rows.iter().map(|r| stripped(r)).collect();
-        // Continuation rows indent; collapse whitespace so a wrapped phrase reads whole.
+
         let all = all
             .join(" ")
             .split_whitespace()
@@ -610,8 +609,7 @@ fn a_closed_pipe_reads_as_a_gone_terminal() {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: fills the two descriptors.
     assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-    // Other tests spawn processes in parallel; a child forked before this flag is set keeps
-    // the write end open for a moment, so the hangup is waited for rather than read once.
+
     for fd in fds {
         // SAFETY: sets a flag on a descriptor this test owns.
         unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };

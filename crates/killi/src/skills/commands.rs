@@ -1,10 +1,3 @@
-//! The sub-commands a skill declares for itself: playbooks in its own folder, like
-//! impeccable's `polish`, that its SKILL.md routes to by name. A skill declares them in a
-//! Commands table (a row per command, linking its playbook) and, for harnesses that
-//! register them as skills, in a `command-metadata.json` beside the SKILL.md or under
-//! `scripts/`. Only declared commands count: a `reference/` folder alone is material the
-//! skill reads as it works, not names for the prompt, the slash menu or the `skill` tool.
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -12,9 +5,6 @@ use serde_json::Value;
 
 use super::{Parent, Skill};
 
-/// The skills for the sub-commands `parent` declares, in the order its table declares them,
-/// then any further commands only its metadata names. A command whose playbook file isn't
-/// in the parent's folder declares nothing.
 pub(super) fn declared(parent: &Skill) -> Vec<Skill> {
     let Some(folder) = parent.path.parent() else {
         return Vec::new();
@@ -49,8 +39,6 @@ pub(super) fn declared(parent: &Skill) -> Vec<Skill> {
             .iter_mut()
             .find(|s| s.name.eq_ignore_ascii_case(&name))
         {
-            // The metadata's description is written for finding the command by what it
-            // does, so it replaces the table's one line.
             Some(skill) if !description.is_empty() => skill.description = description,
             Some(_) => {}
             None => {
@@ -66,7 +54,6 @@ pub(super) fn declared(parent: &Skill) -> Vec<Skill> {
     found
 }
 
-/// A command name as the slash menu and the `skill` tool take it: one word, not a path.
 fn valid(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -74,10 +61,6 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// The `(name, description, playbook)` rows of SKILL.md's tables: a row whose first cell is
-/// a backticked command (`| \`polish [target]\` | …`) and which links a `.md` file in the
-/// folder. The description is the cell before the one holding the link, so a category
-/// column between the command and it is skipped either way.
 fn table(text: &str) -> Vec<(String, String, String)> {
     let mut rows = Vec::new();
     for line in text.lines() {
@@ -107,7 +90,6 @@ fn table(text: &str) -> Vec<(String, String, String)> {
     rows
 }
 
-/// The first relative `.md` link in `line`, without its `#anchor`.
 fn link(line: &str) -> Option<String> {
     let mut rest = line;
     while let Some((_, tail)) = rest.split_once("](") {
@@ -125,8 +107,6 @@ fn link(line: &str) -> Option<String> {
     None
 }
 
-/// The `(name, description)` pairs of the folder's `command-metadata.json`, when it has
-/// one beside the SKILL.md or under `scripts/`.
 fn metadata(folder: &std::path::Path) -> Vec<(String, String)> {
     let text = [
         folder.join("command-metadata.json"),

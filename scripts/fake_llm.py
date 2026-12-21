@@ -138,8 +138,8 @@ def without_reminders(text):
 
 
 def step_for(messages):
-    # A conversation that asked for "carefully" keeps its suggestions on their way for a while,
-    # so the island the prompt carries meanwhile can be drawn.
+
+
     wait = 30 if any("carefully" in text_of(m) for m in messages) else 0
     if messages and "The user's turn is over" in text_of(messages[-1]):
         return {"wait": wait, "text": "test the empty title"}
@@ -193,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.answer()
         except (BrokenPipeError, ConnectionResetError):
-            pass  # killi dropped the request: Esc before the first token.
+            pass
 
     def answer(self):
         request = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
@@ -221,8 +221,8 @@ class Handler(BaseHTTPRequestHandler):
             self.event(delta({"tool_calls": [{"index": n, "id": c["id"], "type": "function",
                                               "function": {"name": c["name"], "arguments": c["arguments"]}}]}))
         self.event(delta({}, "tool_calls" if step.get("calls") else "stop"))
-        # Near a real killi run's counts (the README's shots are drawn from these): a small
-        # fixed prefix, growing by what each step adds.
+
+
         prompt_tokens = 2400 + 600 * len(messages)
         self.event({"choices": [], "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 120 + len(text) // 4,
                                              "prompt_tokens_details": {"cached_tokens": int(prompt_tokens * 0.83)}}})

@@ -128,7 +128,7 @@ def claude_metrics(stdout, _workdir, _started):
 def tool_commands():
     return {
         "killi": (lambda p: [binary("KILLI_BIN", "killi"), "--json", "-m", MODEL, "-p", p], killi_metrics),
-        # Prompt mode uses the configured default permission mode; ours is "auto" (never asks).
+
         "kimi": (lambda p: [binary("KIMI_BIN", "kimi"), "-m", MODEL, "-p", p], kimi_metrics),
         "claude": (
             lambda p: [binary("CLAUDE_BIN", "claude"), "-p", p, "--output-format", "json", "--dangerously-skip-permissions"],
@@ -204,17 +204,16 @@ def latest_results():
     rows = [json.loads(line) for line in RESULTS.read_text().splitlines() if line.strip()]
     configs = {}
     for row in rows:
-        # A metrics failure must not make `(version, "?")` look like a new configuration.
-        # Old records only have the model metrics() reported, so use it as their fallback.
+
+
         if "config_model" in row or "model" in row:
             configs[row["tool"]] = config_of(row)
     latest = {}
     for row in rows:
         if configs.get(row["tool"]) == config_of(row):
             latest.setdefault((row["tool"], row["task"]), []).append(row)
-    # A row that predates config_model and lacks model after a metrics failure cannot be
-    # attributed with certainty; if its tool/version has exactly one selected config, keep
-    # its pass/fail there while metrics_valid keeps it out of performance means.
+
+
     for row in rows:
         if configs.get(row["tool"]) != config_of(row) and "config_model" not in row and "model" not in row:
             config = configs.get(row["tool"])

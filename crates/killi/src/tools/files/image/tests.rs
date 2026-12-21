@@ -83,8 +83,6 @@ fn each_shrink_gets_its_own_private_folder() {
     assert!(!path.exists());
 }
 
-/// A shrinker that never finishes, with a child of its own in its group; it writes both pids
-/// to `pids` first.
 fn hung(pids: &Path) -> Command {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg(format!(
@@ -94,19 +92,16 @@ fn hung(pids: &Path) -> Command {
     command
 }
 
-/// A command that exits at once with `code`.
 fn exits(code: i32) -> Command {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg(format!("exit {code}"));
     command
 }
 
-/// Whether the hung shrinker has written both its pids yet.
 fn started(pids: &Path) -> bool {
     fs::read_to_string(pids).is_ok_and(|s| s.split_whitespace().count() == 2)
 }
 
-/// Waits up to five seconds for the hung shrinker to write its pids.
 fn wait_started(pids: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !started(pids) {
@@ -115,7 +110,6 @@ fn wait_started(pids: &Path) {
     }
 }
 
-/// `wait_started` while the runtime runs.
 async fn wait_started_async(pids: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !started(pids) {
@@ -124,7 +118,6 @@ async fn wait_started_async(pids: &Path) {
     }
 }
 
-/// Whether any pid written to `pids` still runs or waits to be reaped.
 fn any_left(pids: &Path) -> bool {
     let pids: Vec<libc::pid_t> = fs::read_to_string(pids)
         .unwrap()
@@ -136,8 +129,6 @@ fn any_left(pids: &Path) -> bool {
     pids.iter().any(|&pid| unsafe { libc::kill(pid, 0) } == 0)
 }
 
-/// Whether the shrinker and its child are gone within two seconds, the time init takes to
-/// reap the orphaned child.
 fn all_gone(pids: &Path) -> bool {
     let deadline = Instant::now() + Duration::from_secs(2);
     while any_left(pids) {
@@ -149,7 +140,6 @@ fn all_gone(pids: &Path) -> bool {
     true
 }
 
-/// `all_gone` while the runtime runs, so it can reap the shrinker it killed.
 async fn all_gone_async(pids: &Path) -> bool {
     let deadline = Instant::now() + Duration::from_secs(2);
     while any_left(pids) {
@@ -218,8 +208,6 @@ async fn an_interrupted_shrink_kills_its_group() {
     assert!(all_gone_async(&pids).await);
 }
 
-/// A PNG over `SHRINK_ABOVE`, made by ImageMagick when it is installed: noise, so it can't
-/// compress below it.
 fn large_png(path: &Path) -> bool {
     Command::new("magick")
         .args(["-size", "1200x1200", "xc:", "+noise", "Random"])
@@ -250,7 +238,7 @@ async fn a_large_image_is_shrunk_to_a_jpeg_both_ways() {
 #[test]
 fn an_unshrunk_image_too_large_to_send_whole_is_refused() {
     if cfg!(target_os = "macos") {
-        return; // sips is always there; its failure is reported instead.
+        return;
     }
     let err = after_shrink(
         "big.png",
@@ -264,7 +252,6 @@ fn an_unshrunk_image_too_large_to_send_whole_is_refused() {
     assert!(err.contains("bash"), "{err}");
 }
 
-/// The width and height a baseline or progressive JPEG's frame header gives.
 fn jpeg_size(bytes: &[u8]) -> Option<(u16, u16)> {
     let be16 = |at: usize| Some(u16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));
     let mut at = 2;

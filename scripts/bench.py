@@ -35,7 +35,7 @@ from pathlib import Path
 PROMPT = "Reply with the single word OK."
 MODEL = os.environ.get("BENCH_MODEL", "mimo/mimo-v2.6-pro")
 ROOT = Path(__file__).resolve().parent.parent
-# Claude Code refuses some flags when it thinks it runs inside itself.
+
 ENV = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
 
 

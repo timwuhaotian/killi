@@ -7,8 +7,6 @@ use tokio::process::Child;
 use crate::broker::{BrokerRefused, Launch};
 use crate::tools::Tracked;
 
-/// A server's error reply, kept as an error with its code so a caller can tell a reply that
-/// rejected the arguments it was sent (invalid params) from a tool that failed to run.
 #[derive(Debug)]
 pub(super) struct RpcError {
     pub code: Option<i64>,
@@ -26,8 +24,6 @@ impl std::fmt::Display for RpcError {
 
 impl std::error::Error for RpcError {}
 
-/// An HTTP server's 404 for a request that carried a session id: the server has forgotten
-/// the session, so the client starts a new one.
 #[derive(Debug)]
 struct SessionExpired(String);
 
@@ -39,9 +35,6 @@ impl std::fmt::Display for SessionExpired {
 
 impl std::error::Error for SessionExpired {}
 
-/// A server started directly. Its whole group is killed when the connection goes, so the
-/// real server behind a wrapper such as `npx` or `uvx` doesn't outlive it. The child is
-/// never waited on here, so its pid can't be reused while this holds it.
 pub(super) struct Direct {
     child: Child,
     _tracked: Option<Tracked>,
@@ -56,8 +49,6 @@ impl Drop for Direct {
     }
 }
 
-/// Marks the connection closed if dropped before `done`: a line cut short by a timeout or a
-/// cancel would garble every message after it.
 struct Unfinished<'a>(Option<&'a AtomicBool>);
 
 impl Unfinished<'_> {
@@ -81,10 +72,6 @@ fn initialize_params() -> Value {
 }
 
 impl Connection {
-    /// Connects to the server `config` names, through the broker when there is one. `stuck`
-    /// says the last connection's request went unanswered past the timeout, so the broker
-    /// can start the server afresh if it has said nothing since. `fresh` asks the broker to
-    /// stop a running server and start a new one, so it can re-authenticate itself.
     pub(super) async fn open(
         config: &ServerConfig,
         broker: Option<&Path>,
@@ -109,11 +96,9 @@ impl Connection {
                             broker::attach(socket, &launch, true, fresh, stuck.then_some(timeout));
                         match await_attach.await {
                             Ok(stream) => Some(stream),
-                            // The broker ran the server and gave up waiting on it, or is still
-                            // waiting; a direct start would only wait as long again.
+
                             Err(e) if e.is::<BrokerRefused>() => return Err(e),
-                            // No usable broker, or one whose start failed where this session's
-                            // own environment may succeed.
+
                             Err(_) => None,
                         }
                     }
@@ -130,7 +115,7 @@ impl Connection {
                     }
                     None => {
                         let mut child = launch.spawn()?;
-                        // Tracked while the server runs, so quitting on a signal ends its group too.
+
                         let tracked = child.id().map(crate::tools::track);
                         let stdout = child.stdout.take().expect("stdout is piped");
                         let stdin = child.stdin.take().expect("stdin is piped");
@@ -152,8 +137,6 @@ impl Connection {
                             continue;
                         };
                         if message.get("method").is_some() {
-                            // Off this task, so a server slow to read can't stop its own
-                            // replies from being read.
                             if let Some(answer) = answer_to(&message) {
                                 let writer = answers.clone();
                                 tokio::spawn(async move {
@@ -233,9 +216,7 @@ impl Connection {
                 };
                 match tokio::time::timeout(self.timeout, exchange).await {
                     Ok(reply) => reply?,
-                    // A server that doesn't answer in time may never answer: the next call
-                    // reconnects and tells the broker, which restarts a server that has said
-                    // nothing since.
+
                     Err(_) => {
                         self.closed.store(true, Ordering::SeqCst);
                         self.timed_out.set(true);
@@ -270,7 +251,6 @@ impl Connection {
         id
     }
 
-    /// Writes one message as a line, marking the connection closed if the write is cut short.
     async fn send(&self, writer: &Writer, message: &Value) -> Result<()> {
         let mut writer = writer.lock().await;
         let unfinished = Unfinished(Some(&self.closed));
@@ -299,7 +279,6 @@ impl Connection {
         Ok(())
     }
 
-    /// Starts a new HTTP session after the server forgot the old one.
     async fn reinitialize(&self) -> Result<()> {
         let id = self.take_id();
         let message = json!({"jsonrpc": "2.0", "id": id, "method": "initialize", "params": initialize_params()});
@@ -315,7 +294,6 @@ impl Connection {
         Ok(())
     }
 
-    /// Streamable HTTP: the reply comes back as JSON or as server-sent events.
     async fn post(&self, message: &Value, id: Option<u64>) -> Result<Value> {
         let Transport::Http {
             client,

@@ -1,12 +1,5 @@
-//! Flags and subcommands that make a command on the read-only list write a file or run a
-//! program. The words have their quotes removed already.
-
 use super::sed::sed_writes;
 
-/// Flags and subcommands that write behind a read-only command name: `sort -o`, `git tag v1`,
-/// `sed -n ... w out`, or run a program the command line names: `rg --pre`, `git grep -O`,
-/// `go vet -vettool`. The whole segment is refused when one shows up. `opaque` says, word by
-/// word, that bash may hand the command something else there (see `Word::opaque`).
 pub(super) fn writes_behind_a_read_only_name(words: &[&str], opaque: &[bool]) -> bool {
     let args = || words.iter().skip(1);
     let has = |flags: &[&str]| args().any(|w| flags.iter().any(|f| long_flag(w, f)));
@@ -38,7 +31,7 @@ pub(super) fn writes_behind_a_read_only_name(words: &[&str], opaque: &[bool]) ->
         Some(&"uniq") => uniq_has_output(words) || opaque.iter().skip(1).any(|&o| o),
         Some(&"sed") => sed_writes(words, opaque),
         Some(&"xxd") => xxd_writes(words) || opaque.iter().skip(1).any(|&o| o),
-        // `env` with a command runs it; alone it prints the environment.
+
         Some(&"env") => words.len() > 1,
         Some(&"git") => git_writes(words),
         Some(&"cargo") => {
@@ -48,9 +41,7 @@ pub(super) fn writes_behind_a_read_only_name(words: &[&str], opaque: &[bool]) ->
                 || cluster("Z", "")
                 || cargo_passes_on(words)
         }
-        // Go's flags take one dash or two and no abbreviations. Flags for the compiler,
-        // assembler and linker can name an output file; `-mod` and `-modfile` let go rewrite
-        // go.mod; `-pkgdir` writes installed packages.
+
         Some(&"go") => args().any(|w| {
             let name = w.trim_start_matches('-');
             let name = name.split('=').next().unwrap_or(name);
@@ -69,17 +60,14 @@ pub(super) fn writes_behind_a_read_only_name(words: &[&str], opaque: &[bool]) ->
                         | "mod"
                 )
         }),
-        // pnpm runs the JavaScript a pnpmfile names, and takes any setting as `--config.x`.
-        // It expands an unambiguous abbreviation, but `--global` is a flag of its own. Plain
-        // `pnpm ls` runs the project's own `.pnpmfile.cjs`, as `cargo check` runs its build
-        // scripts: that is the project's code, not a program the command line picks.
+
         Some(&"pnpm") => args().any(|w| {
             let name = w.split('=').next().unwrap_or(w);
             (name.len() >= "--pn".len() && "--pnpmfile".starts_with(name))
                 || (name.len() > "--global".len() && "--global-pnpmfile".starts_with(name))
                 || w.starts_with("--config.")
         }),
-        // npm writes its debug log, and `view` its cache, wherever these point.
+
         Some(&"npm") => has(&["--logs-dir", "--cache"]),
         Some(&"xcodebuild") => xcodebuild_writes(words),
         Some(&"less" | &"more") => {
@@ -99,15 +87,11 @@ pub(super) fn writes_behind_a_read_only_name(words: &[&str], opaque: &[bool]) ->
     }
 }
 
-/// `--name` or `--name=…`, or an unambiguous abbreviation of it such as `--out=f`, which
-/// getopt_long, git's option parser and less all accept.
 pub(super) fn long_flag(word: &str, full: &str) -> bool {
     let name = word.split('=').next().unwrap_or(word);
     name.len() > 2 && name.starts_with("--") && full.starts_with(name)
 }
 
-/// A combined short flag like `-nO`: `-`, not `--`, read letter by letter. True when a letter
-/// in `flags` comes before any letter in `takes_value`, whose value is the rest of the word.
 fn short_cluster(word: &str, flags: &str, takes_value: &str) -> bool {
     let Some(letters) = word.strip_prefix('-') else {
         return false;
@@ -126,13 +110,10 @@ fn short_cluster(word: &str, flags: &str, takes_value: &str) -> bool {
     false
 }
 
-/// A combined short flag like `-ro`: `-`, not `--`, with `flag` among the letters.
 fn short_has(word: &str, flag: char) -> bool {
     word.starts_with('-') && !word.starts_with("--") && word[1..].contains(flag)
 }
 
-/// `words` without the words git reads as the value of a flag in `takes_value` (spelled in
-/// full or abbreviated, without `=`), so `-l` after `--format` isn't taken for a flag.
 fn unvalued<'a>(words: &[&'a str], takes_value: &[&str]) -> Vec<&'a str> {
     let mut kept = Vec::new();
     let mut skip_next = false;
@@ -146,8 +127,6 @@ fn unvalued<'a>(words: &[&'a str], takes_value: &[&str]) -> Vec<&'a str> {
     kept
 }
 
-/// `uniq` with an input and an output file writes the second one. Flags that take a value
-/// (`-f`, `-s`, `-w`) don't count their value as a file; past `--` every word is a file.
 fn uniq_has_output(words: &[&str]) -> bool {
     let mut operands = 0;
     let mut skip_next = false;
@@ -173,10 +152,6 @@ fn uniq_has_output(words: &[&str]) -> bool {
     operands >= 2
 }
 
-/// `xxd` with a second file writes it, and `-r` (`-revert`) turns a dump back into bytes.
-/// xxd matches flags by their first letters. `-c`, `-g`, `-l`, `-o`, `-s`, `-n` and `-R` take
-/// a value, the next word when given alone or under their long names (`-cols 8`); counting a
-/// value as a file only refuses more.
 fn xxd_writes(words: &[&str]) -> bool {
     let mut operands = 0;
     let mut options_done = false;
@@ -215,9 +190,6 @@ fn xxd_writes(words: &[&str]) -> bool {
     operands > 1
 }
 
-/// What cargo hands on past `--`: rustfmt reads it as options that can write files, and the
-/// compiler as flags that can name an output (`--emit=metadata=/path`). Only lint levels
-/// (`-D warnings`, `--allow=x`) pass, and nothing for `cargo fmt`.
 fn cargo_passes_on(words: &[&str]) -> bool {
     let Some(dashes) = words.iter().position(|w| *w == "--") else {
         return false;
@@ -248,8 +220,6 @@ fn cargo_passes_on(words: &[&str]) -> bool {
     false
 }
 
-/// `xcodebuild -list` with anything but the flags that pick what to list: build actions and
-/// the `-…Path` flags write.
 fn xcodebuild_writes(words: &[&str]) -> bool {
     let mut args = words.iter().skip(1);
     while let Some(&word) = args.next() {
@@ -264,9 +234,6 @@ fn xcodebuild_writes(words: &[&str]) -> bool {
     false
 }
 
-/// `tsc --noEmit` that writes anyway: a trace or profile, an incremental build-info file,
-/// `--init`'s tsconfig.json, or `--noEmit false`. tsc reads option names in any case and
-/// with one dash or two.
 fn tsc_writes(words: &[&str]) -> bool {
     let name = |w: &str| {
         w.strip_prefix('-').map(|w| {
@@ -293,9 +260,6 @@ fn tsc_writes(words: &[&str]) -> bool {
     })
 }
 
-/// A `--git-dir` before git's subcommand that names anything but a `.git` folder. A bare
-/// repository committed to the project brings its own config, and `core.fsmonitor` there
-/// runs a program on `git status`. A path ending in `.git` can't be committed.
 pub(super) fn foreign_git_dir(words: &[String]) -> bool {
     if words.first().map(String::as_str) != Some("git") {
         return false;
@@ -322,9 +286,6 @@ pub(super) fn foreign_git_dir(words: &[String]) -> bool {
     false
 }
 
-/// `git branch` creating, deleting or renaming a branch, `git tag` creating or deleting one,
-/// `git remote` beyond a listing, `git grep -O` opening files in a program, and `--output=`
-/// on any subcommand: all write or run. Bare `git branch`, `git tag` and listings stay allowed.
 fn git_writes(words: &[&str]) -> bool {
     if words.len() < 2 || words[0] != "git" {
         return false;
@@ -393,7 +354,6 @@ fn git_writes(words: &[&str]) -> bool {
             false
         }
         "tag" if words.len() > 2 => {
-            // List filters imply `--list`, so `--contains HEAD` lists just as `-l` does.
             if words.iter().skip(2).any(|w| w.starts_with("--no-l")) {
                 return true;
             }

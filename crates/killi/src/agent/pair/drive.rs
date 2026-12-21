@@ -1,16 +1,9 @@
-//! Running a pair: the children it starts, the turns the two roles take and the loop that
-//! hands each turn its next step.
-
 use anyhow::Context;
 
 use super::prompts::{handoff_prompt, kickoff_prompt, replan_prompt, review_prompt};
 use super::types::{Step, is_done};
 use super::*;
 
-/// A forwarding sink for a pair child: its text, tools and tasks show as the session's own,
-/// under the role header the loop prints before each turn. Tool ids carry the role so the
-/// two agents' providers can't hand out the same one; usage stays off the context meter,
-/// which measures the session's own conversation.
 fn forward_sink(parent: &Sink, role: Role) -> Sink {
     let parent = parent.clone();
     let prefix = role.label().to_lowercase();
@@ -50,14 +43,14 @@ fn forward_sink(parent: &Sink, role: Role) -> Sink {
             }),
             Event::Sub { label, slot, event } => parent(Event::Sub {
                 label: format!("{} {label}", role.label()),
-                // The swarm panel matches the call's id, which ToolEnd carries role-tagged.
+
                 slot: slot.map(|Slot { swarm, index }| Slot {
                     swarm: tag(swarm),
                     index,
                 }),
                 event,
             }),
-            // The loop's role headers cover these; children can't ask anyway.
+
             Event::Started | Event::Finished { .. } => {}
             Event::Ask(question) => {
                 let _ = question.reply.send(String::new());
@@ -68,8 +61,6 @@ fn forward_sink(parent: &Sink, role: Role) -> Sink {
 }
 
 impl Agent {
-    /// Starts a pair on `task`: a read-only mentor and a full executor, each with its own
-    /// model, effort and history. The session's own history is untouched.
     pub fn pair_begin(
         &mut self,
         config: &PairConfig,
@@ -86,7 +77,6 @@ impl Agent {
         let executor = match self.pair_child(Role::Executor, executor) {
             Ok(executor) => executor,
             Err(e) => {
-                // Without the pair the mentor's log would orphan the session folder.
                 let _ = std::fs::remove_file(&mentor.session.log_path);
                 return Err(e).context("could not start the executor's log");
             }
@@ -106,9 +96,6 @@ impl Agent {
         Ok(())
     }
 
-    /// A pair child: its own model and history, the session's system prompt and `child_tools`.
-    /// The mentor is plan-locked and reports its plan; the executor keeps the rest, subagents
-    /// included.
     fn pair_child(&mut self, role: Role, client: Client) -> Result<Agent> {
         let (mut session, used) = self.session.child(self.children + 1)?;
         self.children = used;
@@ -183,16 +170,13 @@ impl Agent {
             pair_exec: role == Role::Executor,
         };
         if role == Role::Mentor {
-            agent.push(json!({"role": "user", "content": super::super::subagent::CHILD_PLAN_ON}))?;
+            agent
+                .push(json!({"role": "user", "content": super::super::subagent::CHILD_PLAN_ON}))?;
             agent.plan_announced = true;
         }
         Ok(agent)
     }
 
-    /// Runs pair turns until the mentor ends it, the budget runs out, or the terminal stops
-    /// or interrupts the loop. Each step queues the next, so an interruption resumes where
-    /// the queue stands. The drive is the session's turn: the roles run below it, so it keeps
-    /// the machine awake and marks the main agent busy until it returns.
     pub async fn pair_drive(&mut self) -> Result<(String, Stop)> {
         let _awake = self.awake.hold();
         let _busy = background::Busy::new(&self.controls.background);
@@ -209,8 +193,7 @@ impl Agent {
                 self.pair_finish(Outcome::Stopped);
                 return Ok((String::new(), Stop::Completed));
             }
-            // Peek, don't pop: a step stays queued until its turn finishes, so an
-            // interruption or a failed turn leaves it for `/pair resume` to retry.
+
             let step = self
                 .pair
                 .as_mut()
@@ -232,8 +215,6 @@ impl Agent {
                         .push_back(Step::Executor(handoff_prompt(&text, marked)));
                 }
                 Step::Executor(prompt) => {
-                    // The budget is a hard cap: an interjection at the boundary must not let a
-                    // hundred-and-first executor turn run.
                     if self
                         .pair
                         .as_ref()
@@ -283,9 +264,6 @@ impl Agent {
         }
     }
 
-    /// Runs one role's turn; the other role's agent is untouched. An empty turn breaks the
-    /// protocol (a plan, report or review of nothing), so it fails the drive and the
-    /// terminal pauses the pair where it stands.
     async fn pair_run(&mut self, role: Role, prompt: &str, images: &[Image]) -> Result<String> {
         let pair = self.pair.as_mut().expect("a pair is running");
         let child = match role {
@@ -302,7 +280,6 @@ impl Agent {
         Ok(text)
     }
 
-    /// Prints the role header a turn shows under.
     fn pair_header(&mut self, role: Role, what: &str) {
         let Some(pair) = self.pair.as_ref() else {
             return;
@@ -322,8 +299,6 @@ impl Agent {
         });
     }
 
-    /// Answers the tool calls an interruption left without results in both roles, so either
-    /// resumes with a valid history.
     pub fn pair_recover(&mut self) -> Result<()> {
         let Some(pair) = self.pair.as_mut() else {
             return Ok(());
@@ -337,14 +312,11 @@ impl Agent {
         Ok(())
     }
 
-    /// Hands the queued interjections to the mentor as a replan: whatever was queued is
-    /// dropped, and the mentor plans again from its full context. True when any waited.
     pub fn pair_interject(&mut self) -> bool {
         let Some(pair) = self.pair.as_mut() else {
             return false;
         };
         if pair.outcome.is_some() {
-            // An interjection that raced the done mark: the pair is over.
             pair.ctl.interject.borrow_mut().clear();
             return false;
         }

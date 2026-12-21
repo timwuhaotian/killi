@@ -1,9 +1,6 @@
-//! The slash and `@` menus: what the prompt offers as it is typed.
-
 use super::super::*;
 use super::swarm_choices;
 
-/// What `/mode ` offers: every reply mode.
 fn mode_choices() -> Vec<Item> {
     Mode::ALL
         .into_iter()
@@ -25,9 +22,6 @@ fn verbosity_choices() -> Vec<Item> {
 }
 
 impl App {
-    /// Keys for the slash and `@` menus: ↑↓ choose; Tab or Enter runs a command at the start of
-    /// the prompt, completes a skill, a later command or a path and fills in an argument; Esc
-    /// closes it (the `/` or `@` is then plain text). None lets the key through.
     pub(in crate::tui) fn on_key_menu(
         &mut self,
         key: KeyEvent,
@@ -61,10 +55,6 @@ impl App {
         self.editor.replace_before(menu.start, &with);
     }
 
-    /// The slash or `@` menu for the prompt as typed. While the agent works the slash menu
-    /// offers only the commands that run then plus every skill (its prompt queues for the
-    /// agent's next step), typed at the start of the prompt, and /effort's choices; files are
-    /// offered as ever.
     pub(in crate::tui) fn suggestions(&mut self) -> Option<Suggestions> {
         if self.picker.is_some() || self.asking.is_some() || self.editor.browsing() {
             return None;
@@ -124,8 +114,6 @@ impl App {
         )
     }
 
-    /// Starts the menu's selection over when the text changes: on the first item, or on the
-    /// current model or effort when it offers those.
     pub(in crate::tui) fn sync_menu(&mut self) {
         if self.editor.text() == self.menu_text {
             return;
@@ -145,8 +133,6 @@ impl App {
             .unwrap_or(0);
     }
 
-    /// Reads the workspace's paths when the cursor is in an `@` word and forgets them when it
-    /// isn't, so the list is as fresh as the `@` and costs nothing between them.
     pub(in crate::tui) fn sync_files(&mut self) {
         let before = self.editor.before_cursor();
         let word = before.rsplit(char::is_whitespace).next().unwrap_or(before);

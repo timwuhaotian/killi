@@ -25,9 +25,6 @@ impl Agent {
         outcome
     }
 
-    /// Runs the `SessionEnd` hooks once, when the session's work is done. Sessions that never
-    /// started (no turn ran, so no `SessionStart`) run none: there is nothing to close out, and
-    /// neither does a peer task, which runs inside a session that goes on.
     pub async fn session_end(&self, reason: &str) {
         if self.session_started && !self.settings.peer_task {
             self.hook("SessionEnd", None, json!({"reason": reason}))
@@ -42,10 +39,6 @@ impl Agent {
         });
     }
 
-    /// Runs a call's PostToolUse hooks over its raw result, then makes the result what history
-    /// stores: the tool's text neutralized, and what the hooks say after it as killi's own
-    /// reminder, which stays real. The note's own text is neutralized like the tool's, so a tag
-    /// it quotes stays text.
     pub(in crate::agent) async fn post_hook(
         &self,
         name: &str,
@@ -59,8 +52,6 @@ impl Agent {
         }
     }
 
-    /// What a call's PostToolUse hooks say about its raw result, as the reminder to append once
-    /// the result is neutralized, with the note neutralized as well.
     pub(in crate::agent) async fn hook_note(
         &self,
         name: &str,

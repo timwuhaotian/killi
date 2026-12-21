@@ -2,7 +2,6 @@ use super::*;
 use crate::config::NewModel;
 use anyhow::bail;
 
-/// The models the plan offers, in the server's order.
 pub(super) async fn plan_models(http: &reqwest::Client, token: &str) -> Result<Vec<NewModel>> {
     let response = http
         .get(format!("{RESOURCE}/models"))
@@ -20,9 +19,6 @@ pub(super) async fn plan_models(http: &reqwest::Client, token: &str) -> Result<V
     Ok(models_from(&serde_json::from_slice(&body)?))
 }
 
-/// Reads the plan's catalog: `models` entries with `slug` and `visibility`, and when given,
-/// `context_window`, `supported_reasoning_levels`, `default_reasoning_level` and
-/// `input_modalities`. A plain OpenAI list (`data` with `id`s) is read too.
 pub(super) fn models_from(catalog: &Value) -> Vec<NewModel> {
     let listed = catalog["models"]
         .as_array()

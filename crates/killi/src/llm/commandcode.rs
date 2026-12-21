@@ -1,9 +1,3 @@
-//! Command Code: the subscription behind the commandcode CLI's own gateway. Requests go
-//! to `{base}/alpha/generate` in the CLI's wire format and come back as NDJSON — one JSON
-//! object per line, not SSE — with `text-delta`, `reasoning-delta`, `tool-input-*`/`tool-call`
-//! and `finish` events. History is kept in OpenAI chat format and converted the same way on
-//! every request, so the bytes sent for earlier messages never change.
-
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,8 +12,6 @@ use super::{
 };
 use crate::config::{ResolvedModel, Thinking};
 
-/// The CLI version the gateway sees. killi speaks the CLI's protocol, so it says the CLI's
-/// version the way the CLI does; the login flow says it on its requests too.
 pub(crate) const CLI_VERSION: &str = "1.88.5";
 
 pub(super) fn prepare(
@@ -30,7 +22,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared> {
     let (system, history) = system_text(messages);
     let mut wire = Vec::new();
-    // Every tool call's wire name by its id, so the tool results below name it the same way.
+
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     for message in history {
         match message["role"].as_str() {
@@ -174,7 +166,6 @@ pub(super) fn prepare(
         headers: vec![
             ("authorization".into(), format!("Bearer {}", model.api_key)),
             ("content-type".into(), "application/json".into()),
-            // The CLI's own headers, which the gateway expects on its own API.
             ("user-agent".into(), "cli".into()),
             ("x-command-code-version".into(), CLI_VERSION.into()),
             ("x-cli-environment".into(), "production".into()),
@@ -186,8 +177,6 @@ pub(super) fn prepare(
     })
 }
 
-/// An image part in the gateway's shape. Remote images have no bytes to send, so they arrive
-/// as their URL in text instead.
 fn image_block(url: &str) -> Value {
     match url
         .strip_prefix("data:")
@@ -198,7 +187,6 @@ fn image_block(url: &str) -> Value {
     }
 }
 
-/// The replayable text of one structured reasoning item: scalar fields first, then summaries.
 fn detail_text(item: &Value) -> String {
     let mut parts = Vec::new();
     for key in ["text", "thinking"] {
@@ -214,8 +202,6 @@ fn detail_text(item: &Value) -> String {
     parts.join("\n")
 }
 
-/// The thread and session id: the cache key hashed into a UUID, so a session's requests share
-/// the gateway's thread the way the CLI's do.
 fn thread_id(cache_key: &str) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, cache_key.as_bytes());
     let mut bytes = [0u8; 16];
@@ -248,7 +234,6 @@ fn working_dir() -> String {
         .unwrap_or_else(|_| ".".to_string())
 }
 
-/// Today as `YYYY-MM-DD`, from days since the epoch (Howard Hinnant's civil date).
 fn today() -> String {
     let days = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -270,7 +255,6 @@ fn today() -> String {
     )
 }
 
-/// The OS name the gateway knows: what the CLI sends on each platform.
 fn environment() -> &'static str {
     match std::env::consts::OS {
         "macos" => "darwin",
@@ -279,7 +263,6 @@ fn environment() -> &'static str {
     }
 }
 
-/// Error markers that end the subscription's allowance: retrying can't heal them.
 const TERMINAL_MARKERS: [&str; 3] = [
     "premium_credits_exhausted",
     "model_not_in_plan",
@@ -288,9 +271,8 @@ const TERMINAL_MARKERS: [&str; 3] = [
 
 #[derive(Default)]
 pub(super) struct Parser {
-    /// Each tool call's id to the reply slot it was first given.
     calls: BTreeMap<String, usize>,
-    /// The provider's `tool_names` inverted: the name the API sends back to the session's.
+
     names: BTreeMap<String, String>,
     terminal: bool,
 }
@@ -303,7 +285,6 @@ impl Parser {
         }
     }
 
-    /// The slot of the call `id` names, opened under the session's name when new.
     fn slot(&mut self, reply: &mut Reply, id: &str, wire: &str) -> Option<usize> {
         if let Some(slot) = self.calls.get(id) {
             return Some(*slot);
@@ -337,9 +318,7 @@ impl StreamParser for Parser {
                 reply.text.push_str(text);
                 on_delta(Delta::Text(text));
             }
-            // Named by the history field `prepare` replays reasoning from, so what the
-            // gateway streamed is stored under it; an opened block that stays empty still
-            // records which channel carried no reasoning.
+
             Some("reasoning-start") => {
                 reply.reasoning_key.get_or_insert("reasoning_content");
             }
@@ -363,8 +342,6 @@ impl StreamParser for Parser {
                 }
             }
             Some("tool-call") => {
-                // The call carries its whole input: the deltas streamed it already, so only
-                // what they haven't covered is appended, and a call with no deltas lands whole.
                 let id = event["toolCallId"].as_str().unwrap_or_default();
                 let wire = event["toolName"].as_str().unwrap_or_default();
                 let Some(slot) = self.slot(reply, id, wire) else {
@@ -426,7 +403,6 @@ impl StreamParser for Parser {
     }
 }
 
-/// A finish reason in OpenAI's values; anything else passes through for `validate_reply`.
 fn map_finish(reason: &str) -> &str {
     if reason.contains("tool") {
         "tool_calls"
@@ -441,8 +417,7 @@ fn map_finish(reason: &str) -> &str {
 
 fn parse_usage(usage: &Value) -> super::Usage {
     let num = |value: Option<&Value>| value.and_then(Value::as_u64).unwrap_or(0);
-    // The cache count under either name the event gives it; one that carries neither reports
-    // no count at all.
+
     let cached = [
         usage.pointer("/inputTokenDetails/cacheReadTokens"),
         usage.get("cachedInputTokens"),
@@ -460,8 +435,6 @@ fn parse_usage(usage: &Value) -> super::Usage {
     }
 }
 
-/// An `error` event's failure: the allowance markers end the request, anything else is
-/// read like any stream's error, by its status and its code together.
 fn stream_error(event: &Value) -> Failure {
     let message = event["message"]
         .as_str()

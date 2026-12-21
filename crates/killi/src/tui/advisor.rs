@@ -1,15 +1,8 @@
-//! `/advisor`: the stronger model every session's model can ask through its `advisor` tool,
-//! saved in the config as `advisor_model`, and the advice drawn under the call.
-
 use super::*;
 
-/// Rows of advice drawn under an `advisor` call; Ctrl+O shows the rest.
 const ADVICE_ROWS: usize = 40;
 
 impl App {
-    /// Applies `/advisor <alias>` or `/advisor off`: checked before it is saved, so the config
-    /// never names an advisor it can't run, then in force here when this session has the tool
-    /// and in every session started after it.
     pub(super) fn advisor_pick(&mut self, agent: &mut Agent, session: &mut Setup, alias: &str) {
         let path = crate::config::killi_home().join("config.toml");
         if alias.is_empty() || matches!(alias, "none" | "off" | "clear") {
@@ -51,8 +44,6 @@ impl App {
         }
     }
 
-    /// Draws an `advisor` call's advice under its line: its Markdown styled as the model's
-    /// replies are, behind a bar that sets it apart from them, never as a diff.
     pub(super) fn advice_rows(&mut self, advice: &str) {
         let lines: Vec<&str> = advice.lines().collect();
         let shown = lines.len().min(ADVICE_ROWS);

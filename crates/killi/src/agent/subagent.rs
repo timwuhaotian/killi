@@ -13,8 +13,6 @@ use dispatch::neutralize_in_place;
 
 pub(super) const MAX_SWARM_AGENTS_PER_TURN: usize = crate::swarm::MAX_ITEMS;
 
-/// What an item that never started is told: the provider limited one of the group's members,
-/// and every one after it would fail the same way.
 fn not_run_note(hit: usize, kind: ErrorKind) -> String {
     let limit = match kind {
         ErrorKind::Quota => "has spent its quota",
@@ -28,24 +26,18 @@ fn not_run_note(hit: usize, kind: ErrorKind) -> String {
 
 pub(super) const CHILD_REMINDER: &str = "<system-reminder>You are a subagent and cannot start other subagents. Do not call agent or agent_swarm, even if earlier instructions or a mode such as swarm or orchestrate ask you to delegate. Do the assigned work yourself, without waiting on anything in the background, and report any blockers to your parent.</system-reminder>";
 
-/// Plan mode as a child hears it: the limits of `plan::ON`, but its plan goes in its final
-/// message, since `exit_plan_mode` is the main session's tool (`child_tools`).
 pub(super) const CHILD_PLAN_ON: &str = "<system-reminder>Plan mode is on. Research and plan only: write and edit are blocked, and bash runs only read-only commands. When your plan is ready, write it in your final message instead of calling exit_plan_mode.</system-reminder>";
 
 fn child_prompt(prompt: &str) -> String {
     format!("{}\n\n{CHILD_REMINDER}", subagent_prompt(prompt))
 }
 
-/// The task prompt with its reporting convention: the parent tells a real result from a
-/// stuck subagent by the final line, without parsing free text in code. A task another session
-/// sent reports the same way.
 pub(crate) fn subagent_prompt(prompt: &str) -> String {
     format!(
         "{prompt}\n\nEnd your final message with one line: `Status: ready` when the work is done, `blocked` (say what you need), `failed` (say what failed), or `waiting` (say what you wait on)."
     )
 }
 
-/// A subagent's log file name in the session folder.
 fn log_name(agent: &Agent) -> String {
     agent
         .session

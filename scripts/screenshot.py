@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 """Draws a screenshot of a real model's run by running killi in a pseudo-terminal. (The
 README's own shots come from `frames.py`'s scripted provider instead; see the
 refresh-metrics skill.)
@@ -31,7 +32,7 @@ COLS, ROWS = 118, 160
 FONT_SIZE, ROW_HEIGHT = 13, 20
 CELL = 7.8
 PAD, BAR = 16, 36
-# The dark theme's tokens.
+
 BG, FG, MUTED = "#0b0f14", "#e8eef2", "#8e9cab"
 ANSI = {
     "black": "#0b0f14", "red": "#ff6f7d", "green": "#4fd1a0", "brown": "#f2c14e", "yellow": "#f2c14e",
@@ -71,7 +72,7 @@ def run(args):
                 break
             if not data:
                 break
-            # pyte has no dim; killi only uses blink's code for nothing, so dim rides on it.
+
             stream.feed(data.replace(b"\x1b[2m", b"\x1b[5m"))
             got = True
         return got
@@ -113,8 +114,8 @@ def cells(screen):
         rows.append([(c.data, c.fg, c.bg, c.bold, c.blink) for c in (line[x] for x in range(screen.columns))])
     while rows and all(ch in (" ", "") and bg == "default" for ch, _, bg, _, _ in rows[-1]):
         rows.pop()
-    # The prompt is pinned to the bottom of the tall screen, leaving a long empty stretch
-    # between the conversation and it; collapse any run of blank rows to one.
+
+
     blank = lambda row: all(ch in (" ", "") and bg == "default" for ch, _, bg, _, _ in row)
     return [row for i, row in enumerate(rows) if not blank(row) or i == 0 or not blank(rows[i - 1])]
 
@@ -154,7 +155,7 @@ def svg(rows, title):
         x = 0
         while x < COLS:
             ch, fg, bg, bold, dim = row[x]
-            if ch == "":  # the second cell of a wide character
+            if ch == "":
                 x += 1
                 continue
             run = [ch]
@@ -174,7 +175,7 @@ def svg(rows, title):
             if dim:
                 fill = MUTED if fg == "default" else dimmed(fill)
             if set(txt) == {"█"}:
-                # A full block as a rect: as text, fonts leave hairlines between cells.
+
                 out.append(f'<rect x="{PAD + start * CELL:.1f}" y="{top}" width="{(end - start) * CELL:.1f}" height="{ROW_HEIGHT}" fill="{fill}"/>')
                 continue
             weight = ' font-weight="700"' if bold else ""

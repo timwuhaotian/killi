@@ -1,10 +1,3 @@
-//! `bash`, plus the background tasks it can leave running: a command that outlives its
-//! timeout keeps going in the background instead of being killed, and so does what a finished
-//! command left running in its process group, such as `nohup server &`. A `Process` kills its
-//! group when dropped, so an interrupted turn or a closed session leaves nothing behind.
-//! A call that waits stops waiting when the user sends a message, so a long wait never keeps
-//! the model from reading it.
-
 mod pipeline;
 mod process;
 mod running;
@@ -27,29 +20,25 @@ pub use tasks::Tasks;
 
 const DEFAULT_TIMEOUT: u64 = 60;
 const MAX_TIMEOUT: u64 = 300;
-/// A command that starts with a `sleep` this many seconds long is refused: it waits the whole
-/// time however soon the job it waits for ends.
+
 const MAX_SLEEP: f64 = 30.0;
-/// How often a waiting call asks whether the user has sent a message.
+
 const WAKE_POLL: Duration = Duration::from_millis(100);
-/// Output beyond this is dropped from memory, oldest first; the model only ever sees the tail.
+
 const MAX_CAPTURE: usize = 16 * 1024 * 1024;
-/// The beginning is also kept, within the display budget, so a failed command retains its root cause.
+
 const HEAD_CAPTURE: usize = MAX_BYTES;
-/// What a finished task keeps of output the model hasn't read; what it has read is let go.
+
 const FINISHED_KEEP: usize = 1024 * 1024;
-/// How long to read what a command wrote before it exited, once its shell is gone but a job it
-/// started still holds the pipe.
+
 const DRAIN: Duration = Duration::from_millis(20);
-/// What a command that printed nothing returns.
+
 const NO_OUTPUT: &str = "(no output)";
-/// The same for a foreground command that exited 0, so an empty result isn't mistaken for a failure to run.
+
 const NO_OUTPUT_OK: &str = "(no output, exit code 0)";
 
-/// Whether the user has typed a message the model hasn't read yet, which ends a wait.
 pub type Wake<'a> = &'a dyn Fn() -> bool;
 
-/// Resolves once `wake` says so; checked after each poll, so a call that ends sooner wins.
 async fn until(wake: Wake<'_>) {
     loop {
         tokio::time::sleep(WAKE_POLL).await;
@@ -64,7 +53,6 @@ pub(crate) fn registered(pgid: u32) -> bool {
     groups().contains_key(&pgid)
 }
 
-/// The seconds of a `sleep N` that opens `command`.
 fn leading_sleep(command: &str) -> Option<f64> {
     let rest = command.trim_start().strip_prefix("sleep")?;
     if !rest.starts_with(char::is_whitespace) {
@@ -78,8 +66,6 @@ fn leading_sleep(command: &str) -> Option<f64> {
     number.parse().ok()
 }
 
-/// Where a command runs: the working directory, or `cwd` when given (absolute, `~/…`, or
-/// relative to the working directory), which must exist.
 fn run_dir(ctx: &Context, cwd: Option<&str>) -> Result<PathBuf, String> {
     let Some(cwd) = cwd.filter(|c| !c.is_empty()) else {
         return Ok(ctx.cwd.clone());
@@ -183,8 +169,6 @@ pub async fn bash(ctx: &Context, args: &Value, wake: Wake<'_>) -> Output {
     output
 }
 
-/// The output after `from`, cut to its last 2000 lines within 50KB and with a long line cut
-/// (`tail`), or to both ends of a failed command (`failed_tail`), and the new read offset.
 fn take_output(ctx: &Context, process: &Process, from: usize, failed: bool) -> (String, usize) {
     let captured = process.output.lock().expect("output lock");
     let start = from
@@ -299,19 +283,14 @@ fn first_line(text: &str) -> &str {
     crate::llm::truncate(text.lines().next().unwrap_or_default(), 80)
 }
 
-/// A line longer than this many chars is cut, as `read` cuts it: one huge line (a bundled
-/// file, a data URL) would otherwise take the whole display budget.
 const MAX_LINE_CHARS: usize = 2000;
 
-/// Where `line` goes past MAX_LINE_CHARS chars: the offset of the first char not kept.
 fn over_by(line: &str) -> Option<usize> {
     (line.len() > MAX_LINE_CHARS)
         .then(|| line.char_indices().nth(MAX_LINE_CHARS).map(|(at, _)| at))
         .flatten()
 }
 
-/// `line` as a result keeps it: whole, or its first MAX_LINE_CHARS chars and a marker saying
-/// how long the line is, as `read` cuts a long line.
 fn cut_start(line: &str) -> Cow<'_, str> {
     match over_by(line) {
         Some(end) => Cow::Owned(format!(
@@ -323,14 +302,12 @@ fn cut_start(line: &str) -> Cow<'_, str> {
     }
 }
 
-/// The same of a line's end, for the tail of a failed command: the middle of a long line is
-/// what goes, between the head's start of it and the tail's end of it.
 fn cut_end(line: &str) -> Cow<'_, str> {
     if over_by(line).is_none() {
         return Cow::Borrowed(line);
     }
     let chars = line.chars().count();
-    // The first of the last MAX_LINE_CHARS chars; a long line always has them.
+
     let start = line
         .char_indices()
         .nth(chars - MAX_LINE_CHARS)
@@ -341,10 +318,6 @@ fn cut_end(line: &str) -> Cow<'_, str> {
     ))
 }
 
-/// Keeps the last 2000 lines within 50KB, a line longer than MAX_LINE_CHARS chars cut, saving
-/// the output to a file when anything was cut: the full text when the capture kept all of it,
-/// else only what was retained. Lines are walked from the end, so a huge output of short
-/// lines costs no more than a small one.
 fn tail(ctx: &Context, output: &str, dropped: usize) -> String {
     let output = output.trim_end_matches('\n');
     if output.is_empty() {
@@ -392,10 +365,6 @@ fn tail(ctx: &Context, output: &str, dropped: usize) -> String {
     )
 }
 
-/// Keeps both ends of a failed command within the same display budget as `tail`, a line
-/// longer than MAX_LINE_CHARS chars cut: from its start in the head, from its end in the tail.
-/// What fits once cut is shown once, a single line from both ends. `missing` counts only
-/// retained-output bytes that were dropped between head and tail.
 fn failed_tail(ctx: &Context, output: &str, missing: usize) -> String {
     let output = output.trim_end_matches('\n');
     if output.is_empty() {
@@ -436,7 +405,8 @@ fn failed_tail(ctx: &Context, output: &str, missing: usize) -> String {
     for line in output.split('\n') {
         let kept = cut_start(line);
         let next = kept.len() + usize::from(!head.is_empty());
-        if head.len() == line_budget / 2 || (!head.is_empty() && head_bytes + next > body_budget / 2)
+        if head.len() == line_budget / 2
+            || (!head.is_empty() && head_bytes + next > body_budget / 2)
         {
             break;
         }
@@ -447,7 +417,6 @@ fn failed_tail(ctx: &Context, output: &str, missing: usize) -> String {
     let mut tail: Vec<Cow<'_, str>> = Vec::new();
     let (mut tail_bytes, mut end) = (0, output.len());
     if head.len() < total {
-        // The tail stops where the head begins, so no line is shown twice.
         for line in output.rsplit('\n') {
             let kept = cut_end(line);
             let next = kept.len() + usize::from(!tail.is_empty());

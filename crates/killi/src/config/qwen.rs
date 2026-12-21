@@ -1,15 +1,10 @@
-//! Qwen on the token-plan endpoint: Alibaba's Qwen models over an OpenAI-compatible API.
-
 use super::*;
 use anyhow::Result;
 
-/// Where Qwen's models answer.
 pub const BASE_URL: &str = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1";
 
-/// What `/provider qwen` writes, said before the key is asked.
 pub const ABOUT: &str = "Writes a `qwen` provider on the OpenAI API at https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1 with the key, or repairs the one the config has. The key is Qwen's API key; a wrong one shows as HTTP 401 on the first request.";
 
-/// The configured provider that is Qwen: the one on the token-plan endpoint.
 pub fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -17,14 +12,10 @@ pub fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with("https://token-plan.maas.qianwenaiapi.com"))
 }
 
-/// `/provider qwen`: writes the provider and its models with `api_key`. A Qwen
-/// provider the config has already is repaired: it gets the preset's API and URL.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
 
-/// The provider and models the preset writes: the OpenAI API on Qwen's URL and the
-/// Qwen models.
 fn additions(api_key: &str) -> Additions {
     let mut provider = toml::Table::new();
     provider.insert("type".into(), "openai".into());
@@ -64,7 +55,6 @@ fn qwen(id: &'static str, display: &'static str, effort: &'static str) -> NewMod
 mod tests {
     use super::*;
 
-    /// The preset, rendered into an empty config the way `add_models` writes it.
     fn written() -> String {
         let (out, _, _, added) = models::with_models("", &additions("sk-qwen")).unwrap();
         assert_eq!(added, ["qwen/qwen3.8-max", "qwen/qwen3.8-flash"]);

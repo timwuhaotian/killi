@@ -1,8 +1,3 @@
-//! Whether an interactive session was quit or cut off. The TUI notes `open` in a log when it
-//! takes the session up and `exit` when the user leaves it, so a log whose last note is `open`
-//! lost its process another way: a closed terminal or tab, an agent manager or the computer
-//! restarting, a kill or a crash. A bare `killi` continues such a session.
-
 use super::*;
 
 use std::io::{BufRead, BufReader};
@@ -11,21 +6,15 @@ const OPEN: &[u8] = br#"{"type":"open""#;
 const EXIT: &[u8] = br#"{"type":"exit""#;
 
 impl Session {
-    /// Notes that an interactive session has this log open. Best effort: a log that can't take
-    /// the note is only not continued by itself.
     pub fn mark_open(&mut self) {
         let _ = self.record(&serde_json::json!({"type": "open"}));
     }
 
-    /// Notes that the user left this session.
     pub fn mark_exit(&mut self) {
         let _ = self.record(&serde_json::json!({"type": "exit"}));
     }
 }
 
-/// Whether the log's last `open` or `exit` note is `open`. Each note is a whole line of its
-/// own, so a message quoting one never starts a line with it. A log from before these notes
-/// has neither and reads as quit.
 pub(super) fn cut_off(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
@@ -44,9 +33,6 @@ pub(super) fn cut_off(path: &Path) -> bool {
     open
 }
 
-/// The log `-r` names: a path, or else the id of one of this folder's sessions (the log's file
-/// name, which hooks get as `session_id`), so a tool that keeps that id can resume it with
-/// `killi --resume <id>`.
 pub fn named(cwd: &Path, arg: &Path) -> PathBuf {
     named_in(&project_dir(cwd), arg)
 }
@@ -63,9 +49,6 @@ fn named_in(dir: &Path, arg: &Path) -> PathBuf {
     }
 }
 
-/// The session a bare `killi` continues: this folder's newest log with a typed prompt that no
-/// running session holds, when it was cut off rather than quit. A newer session the user quit,
-/// or one from `-p`, means the cut-off one is not what they came back to.
 pub fn cut_off_latest(cwd: &Path) -> Option<PathBuf> {
     cut_off_latest_in(&project_dir(cwd))
 }
@@ -93,7 +76,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A log with a typed prompt, then `notes` (`open`/`exit`/`signal`), last changed at `secs`.
     fn log(dir: &Path, name: &str, notes: &[&str], secs: u64) -> PathBuf {
         let path = dir.join(format!("{name}.jsonl"));
         let mut text = String::new();
@@ -124,7 +106,7 @@ mod tests {
         assert!(cut_off(&log(&dir, "b", &["open", "signal"], 1)));
         assert!(cut_off(&log(&dir, "c", &["open", "exit", "open"], 1)));
         assert!(!cut_off(&log(&dir, "d", &["open", "exit"], 1)));
-        // From before the notes, or from `-p`: quit, whatever ended it.
+
         assert!(!cut_off(&log(&dir, "e", &[], 1)));
         assert!(!cut_off(&log(&dir, "f", &["signal"], 1)));
     }
@@ -135,7 +117,7 @@ mod tests {
         let path = log(&dir, "1796000000-42", &[], 1);
         assert_eq!(named_in(&dir, Path::new("1796000000-42")), path);
         assert_eq!(named_in(&dir, &path), path);
-        // An id with no log here, and a path, stay as given, so the error names them.
+
         assert_eq!(named_in(&dir, Path::new("nope")), PathBuf::from("nope"));
         assert_eq!(named_in(&dir, Path::new("a/b")), PathBuf::from("a/b"));
     }
@@ -168,17 +150,14 @@ mod tests {
         let newest = log(&dir, "2", &["open", "signal"], 2_000);
         assert_eq!(cut_off_latest_in(&dir), Some(newest.clone()));
 
-        // A running session holds the newest: the one before it is next.
         let held = Session::open(&newest).unwrap();
         assert_eq!(cut_off_latest_in(&dir), Some(older));
         drop(held);
         crate::test_temp::await_unlocked(&newest);
 
-        // A log with no prompt yet is passed over.
         fs::write(dir.join("3.jsonl"), "{\"type\":\"open\"}\n").unwrap();
         assert_eq!(cut_off_latest_in(&dir), Some(newest));
 
-        // A newer session the user quit means none is continued.
         log(&dir, "4", &["open", "exit"], 4_000_000_000);
         assert_eq!(cut_off_latest_in(&dir), None);
     }

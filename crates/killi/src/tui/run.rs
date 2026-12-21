@@ -9,7 +9,6 @@ pub(super) use drive::{flush_recap, prompt_turn, wait_undo, wake_turn};
 pub(super) use provider::provider_switch_notice;
 pub(super) use provider::{provider_add, provider_custom, provider_custom_add};
 
-/// The next request from another session; never, for a session that takes none.
 pub(super) async fn next_incoming(
     peers: &mut Option<mpsc::UnboundedReceiver<live::Incoming>>,
 ) -> Option<live::Incoming> {
@@ -19,14 +18,10 @@ pub(super) async fn next_incoming(
     }
 }
 
-/// Who a question or message came from, in two words.
 pub(super) fn peer_label(from: Option<u32>) -> String {
     from.map_or_else(|| "a shell".to_string(), |pid| format!("session {pid}"))
 }
 
-/// The other live sessions in `tree` that worked since `since` (ms since the epoch), or still
-/// do, on a turn of their own or on a task another session sent them: an undo back to then
-/// would undo their changes too.
 fn worked_since(tree: &Path, since: Option<u64>) -> Vec<live::Entry> {
     let Some(since) = since else {
         return Vec::new();
@@ -38,7 +33,6 @@ fn worked_since(tree: &Path, since: Option<u64>) -> Vec<live::Entry> {
         .collect()
 }
 
-/// Runs one future that drives the agent, showing its events and handling keys meanwhile.
 pub(super) async fn run_turn<F>(
     app: &mut App,
     keys: &mut EventStream,
@@ -52,7 +46,7 @@ where
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut edge = tokio::time::interval(Duration::from_millis(50));
     edge.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // A /btw question asked meanwhile; the turn waits for its answer before it ends.
+
     let mut aside: Option<PendingAside> = None;
     let mut done = None;
     let ended = loop {
@@ -68,7 +62,7 @@ where
         tokio::select! {
             biased;
             Some(event) = rx.recv() => app.on_agent(event),
-            // Before the keys: an Esc that lands as the work ends doesn't undo its result.
+
             result = &mut future, if done.is_none() => done = Some(result),
             Some(Ok(event)) = keys.next() => {
                 if app.on_key_busy(event).await {
@@ -93,7 +87,6 @@ where
             break Ended::Done(result);
         }
         if app.queued.len() > app.controls.steer.borrow().len() {
-            // The agent took queued messages between steps: what it did before that comes first.
             show_events(app, rx);
             app.show_sent();
         }
@@ -105,17 +98,12 @@ where
     Ok(ended)
 }
 
-/// Shows the agent's events already sent: the end of a turn's, or the notes a resume leaves
-/// before any turn runs.
 pub(super) fn show_events(app: &mut App, rx: &mut mpsc::UnboundedReceiver<Event>) {
     while let Ok(event) = rx.try_recv() {
         app.on_agent(event);
     }
 }
 
-/// Runs a command's work — /btw, /recap, /compact, /schedule, /provider — as a busy spell
-/// with the keys live. No agent turn takes what is typed meanwhile, so it goes back into the
-/// prompt afterwards; Esc drops it and cancels the command.
 pub(super) async fn command_turn<F>(
     app: &mut App,
     keys: &mut EventStream,
@@ -171,7 +159,7 @@ pub(super) async fn handle_command(
                 std::future::ready(Ok((String::new(), Stop::Completed))),
             )
             .await?;
-            // The spell waits only for the answer: a question still out was cut off by Esc.
+
             let ended = if app.aside.is_some() {
                 Ended::Interrupted
             } else {
@@ -249,7 +237,7 @@ pub(super) async fn handle_command(
                 images,
             )
             .await;
-            // A /swarm off typed mid-turn stays off: only an untouched mode goes back.
+
             if app.controls.swarm.get() {
                 app.controls.swarm.set(was_on);
             }
@@ -272,9 +260,7 @@ pub(super) async fn handle_command(
                 ));
                 return Ok(true);
             }
-            // Said once: the next /undo goes ahead.
-            // Other sessions, and the tasks this one ran for them: both change the tree
-            // outside this session's turns.
+
             let who: Vec<String> = if app.undo_warned {
                 Vec::new()
             } else {
@@ -294,8 +280,7 @@ pub(super) async fn handle_command(
                 ));
                 return Ok(true);
             }
-            // The undo's git runs on a blocking thread: the live area shows it working, Esc
-            // gives up on it, and the snapshot stays to try again.
+
             let undone = match snapshots.start_undo() {
                 Ok(work) => {
                     let cancel = work.canceler();
@@ -512,9 +497,6 @@ pub(super) async fn handle_command(
     Ok(true)
 }
 
-/// `/memory` lists what is saved, `/memory add <fact>` and `/remember <fact>` save one, and
-/// `/memory forget N` removes one. The model hears a save or removal at its next prompt, since
-/// the system prompt was built before it.
 fn memory_command(app: &mut App, agent: &mut Agent, command: &str, arg: &str) {
     let arg = arg.trim();
     let (action, text) = match (command, arg) {
@@ -557,8 +539,6 @@ fn memory_command(app: &mut App, agent: &mut Agent, command: &str, arg: &str) {
     }
 }
 
-/// `/goal [<text>|done|clear]`: shows the session goal, sets one the model hears on its
-/// next step, or ends it. The session can't end while a goal stands.
 fn goal_command(app: &mut App, agent: &mut Agent, arg: &str) {
     let arg = arg.trim();
     if arg.is_empty() {

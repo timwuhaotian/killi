@@ -1,8 +1,6 @@
 use super::*;
 
 impl Agent {
-    /// What plan mode refuses before anything runs: writes, commands that aren't read-only,
-    /// and MCP tool calls. Listing a server's tools stays allowed. `None` runs as usual.
     pub(super) fn plan_block(&self, call: &ToolCall, args: &Value) -> Option<tools::Output> {
         let route = self.route(&call.name);
         if route == tools::route::Route::Mcp {
@@ -44,12 +42,6 @@ impl Agent {
         None
     }
 
-    /// What another session working in this tree refuses before anything runs: `bash`
-    /// calls that move the tree (`checkout`, `switch`, `restore`, `reset`, `clean`, and
-    /// `stash` other than `list`/`show`). Only the tool list's `bash` is checked, and the
-    /// registry is read only when the command names such a verb. A linked worktree is a
-    /// tree of its own, so it is not blocked; `[agent] peers = false` leaves `here` unset
-    /// and turns this off. `None` runs as usual.
     pub(super) fn peer_block(&self, call: &ToolCall, args: &Value) -> Option<tools::Output> {
         if self.route(&call.name) != tools::route::Route::Bash {
             return None;
@@ -84,8 +76,6 @@ impl Agent {
     }
 }
 
-/// A literal directory from a command, against the directory the call runs in: `~/…`
-/// from home, an absolute path as is, anything else relative to the call's directory.
 fn resolve_target(target: &str, base: &Path) -> PathBuf {
     match target.strip_prefix("~/") {
         Some(rest) => crate::config::home().join(rest),

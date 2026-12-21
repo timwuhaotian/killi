@@ -1,13 +1,7 @@
-//! What a resumed session rebuilds from its log beyond the messages themselves.
-
 use super::*;
 
-/// How `todo_write`'s result starts when it set the list.
 const TODOS_UPDATED: &str = "Task list updated:";
 
-/// The folder the resumed session ran in, from its log's `session` entry: resuming from
-/// another folder keeps running here, so the mismatch is worth a notice. Old logs
-/// carry no `cwd` and stay silent.
 pub(super) fn logged_cwd(log: &Path) -> Option<PathBuf> {
     let bytes = std::fs::read(log).ok()?;
     for chunk in bytes.split(|b| *b == b'\n') {
@@ -25,9 +19,6 @@ pub(super) fn logged_cwd(log: &Path) -> Option<PathBuf> {
 }
 
 impl Agent {
-    /// Takes up the task list the log left, and shows it: the terminal's panel would
-    /// otherwise stay empty until the model next writes the list. The last `todo_write` still
-    /// in `messages` decides; without one, `kept` is the list the last compaction recorded.
     pub(super) fn restore_todos(&mut self, messages: &[Value], kept: Option<&Value>) {
         self.todos = todos_from(messages)
             .or_else(|| kept.and_then(|todos| serde_json::from_value(todos.clone()).ok()))
@@ -38,9 +29,6 @@ impl Agent {
     }
 }
 
-/// The task list the last successful `todo_write` in `messages` left, so a resumed session
-/// keeps checking its open items. A call the tool refused, or one with no result, set nothing;
-/// None when no call in `messages` set the list.
 fn todos_from(messages: &[Value]) -> Option<Vec<Todo>> {
     let updated = |id: &str| {
         messages.iter().any(|message| {

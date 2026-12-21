@@ -1,5 +1,3 @@
-//! OpenAI Responses, stateless: `store: false`, with encrypted reasoning replayed each turn.
-
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
@@ -42,7 +40,7 @@ pub(super) fn prepare(
         })
         .collect();
     body.insert("prompt_cache_key".into(), cache_key.into());
-    // A ChatGPT plan turns `max_output_tokens` away.
+
     if let Some(max) = model
         .max_output
         .filter(|_| model.plan != Some(Plan::ChatGpt))
@@ -71,7 +69,7 @@ pub(super) fn prepare(
         body.insert("include".into(), json!(["reasoning.encrypted_content"]));
     }
     let mut headers = vec![("content-type".into(), "application/json".into())];
-    // A plan's token is added as each attempt is sent, since it is refreshed as it expires.
+
     if model.plan.is_none() {
         headers.push(("authorization".into(), format!("Bearer {}", model.api_key)));
     }
@@ -100,9 +98,7 @@ fn convert_input(
                 let calls = message["tool_calls"]
                     .as_array()
                     .filter(|calls| !calls.is_empty());
-                // A reply with no text and no calls is dropped rather than replayed as a bare
-                // reasoning item: the API rejects reasoning without its required following
-                // item right before the next user message.
+
                 if text.is_some() || calls.is_some() {
                     for item in message["reasoning_items"].as_array().into_iter().flatten() {
                         if item["type"] == "reasoning"
@@ -112,7 +108,7 @@ fn convert_input(
                             let mut item = item.clone();
                             if let Some(object) = item.as_object_mut() {
                                 object.remove("killi_origin");
-                                // ChatGPT returns this output-only field but rejects it in input.
+
                                 object.remove("status");
                             }
                             input.push(item);
@@ -160,9 +156,6 @@ fn convert_input(
     input
 }
 
-/// The error a failed event carries. A provider puts it beside the type, under `error`,
-/// or under `response.error`; the code that says what went wrong sits inside it, and a
-/// code read from the wrong place is an empty one — which reads as "try again".
 fn failed_error(event: &Value) -> Value {
     let error = &event["error"];
     if error.is_object() {
@@ -175,8 +168,6 @@ fn failed_error(event: &Value) -> Value {
     event.clone()
 }
 
-/// A reasoning item can only be replayed under `store: false` when it carries its encrypted
-/// content; summary text alone is kept for gateways that accept it.
 fn replayable_reasoning(item: &Value) -> bool {
     item.get("encrypted_content").is_some()
         || item["summary"].as_array().is_some_and(|summary| {
@@ -188,11 +179,10 @@ fn replayable_reasoning(item: &Value) -> bool {
 
 #[derive(Default)]
 pub(super) struct Parser {
-    /// Output index of each function call, to route argument deltas.
     calls: HashMap<u64, usize>,
-    /// The provider's `tool_names` inverted: the name the API sends back to the session's name.
+
     names: BTreeMap<String, String>,
-    /// The model whose caller owns encrypted reasoning emitted by this stream.
+
     origin: String,
     terminal: bool,
 }

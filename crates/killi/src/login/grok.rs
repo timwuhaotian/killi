@@ -1,10 +1,3 @@
-//! Sign in with Grok: xAI lets SuperGrok and X Premium subscribers use their plan in the
-//! third-party coding agents it names (x.ai/news/grok-opencode). killi isn't one of them; like
-//! them, `killi login grok` runs OAuth's device flow (RFC 8628) with the Grok CLI's public
-//! client, so it works over SSH too, and xAI may turn a plan away (HTTP 403) that it doesn't
-//! open to such use. Sessions send Responses requests to xAI's API with the saved token and
-//! refresh it before it expires.
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -21,25 +14,24 @@ use crate::config::{Additions, killi_home};
 const DEVICE_URL: &str = "https://auth.x.ai/oauth2/device/code";
 const TOKEN_URL: &str = "https://auth.x.ai/oauth2/token";
 const REVOKE_URL: &str = "https://auth.x.ai/oauth2/revoke";
-/// The Grok CLI's public client, which xAI's sign-in accepts from the agents it supports.
+
 const CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 const SCOPES: &str = "openid profile email offline_access grok-cli:access api:access";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-/// Where subscribers see their plan and its limits.
+
 const PLAN_URL: &str = "https://grok.com/settings";
-/// An access token is refreshed once it has less than this many seconds left.
+
 const REFRESH_EARLY: u64 = 120;
-/// How long a token is taken to last when neither the response nor the token says.
+
 const ASSUMED_LIFETIME: u64 = 15 * 60;
 const NOT_SIGNED_IN: &str = "killi isn't signed in to Grok: run `killi login grok`";
 
-/// What `killi login grok` keeps in `~/.killi/grok.json` (owner-only).
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Credentials {
     access_token: String,
     refresh_token: String,
-    /// Unix seconds when the access token expires.
+
     expires_at: u64,
 }
 
@@ -62,8 +54,6 @@ impl Credentials {
         !self.access_token.is_empty() && !self.refresh_token.is_empty()
     }
 
-    /// Takes the tokens from a token-endpoint response received at `now`. Refresh tokens
-    /// rotate, but one a response leaves out stays as it was.
     fn take_tokens(&mut self, response: &Value, now: u64) -> Result<()> {
         let access = response["access_token"]
             .as_str()
@@ -73,8 +63,7 @@ impl Credentials {
         if let Some(refresh) = response["refresh_token"].as_str().filter(|t| !t.is_empty()) {
             self.refresh_token = refresh.to_string();
         }
-        // xAI doesn't always send `expires_in`, nor always truly: the earlier of it and the
-        // token's own `exp` wins.
+
         let said = response["expires_in"]
             .as_u64()
             .filter(|seconds| *seconds > 0);
@@ -96,7 +85,6 @@ impl Credentials {
     }
 }
 
-/// The `exp` claim of a JWT access token, when it is one.
 fn jwt_expiry(token: &str) -> Option<u64> {
     let payload = token.split('.').nth(1)?;
     let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
@@ -113,7 +101,6 @@ fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// Whether `killi login grok` has left credentials to use.
 pub fn signed_in() -> bool {
     Credentials::load(&credentials_path())
         .ok()
@@ -121,8 +108,6 @@ pub fn signed_in() -> bool {
         .is_some_and(|credentials| credentials.signed_in())
 }
 
-/// The access token to send: the saved one while it has time left, else a refreshed one.
-/// `rejected` is a token the API just turned away, refreshed even though it hasn't expired.
 pub async fn access_token(
     http: &reqwest::Client,
     rejected: Option<&str>,
@@ -143,7 +128,7 @@ async fn access_token_at(
     if usable(&credentials) {
         return Ok(credentials.access_token);
     }
-    // A refresh token works once: one killi refreshes at a time, and the others take its result.
+
     let _lock = Lock::acquire(path, "Grok")
         .await
         .map_err(|error| TokenError::Transient(error.to_string()))?;
@@ -169,9 +154,6 @@ fn signed_in_at(path: &Path) -> Result<Credentials, TokenError> {
     }
 }
 
-/// Trades the refresh token for new tokens. A refresh token xAI turns away is cleared from
-/// the file, so killi asks for a new sign-in instead of trying it again; a 403 is the plan
-/// not allowing API use, which signing in again doesn't change, so the tokens stay.
 async fn refresh(
     http: &reqwest::Client,
     token_url: &str,
@@ -212,7 +194,7 @@ async fn refresh(
             "xAI turned the Grok plan away (HTTP {status} {code}): the subscription may not include use outside Grok's apps; check it at {PLAN_URL}, or add an API key with /provider grok"
         )));
     }
-    // Only a refresh token xAI calls dead is cleared; another refusal may pass.
+
     if status == StatusCode::UNAUTHORIZED || matches!(code, "invalid_grant" | "invalid_token") {
         credentials.sign_out();
         let _ = credentials.save(path);
@@ -225,7 +207,6 @@ async fn refresh(
     )))
 }
 
-/// What to add to the server's message when a request on the plan fails.
 pub fn advice(message: &str) -> String {
     if message.starts_with("HTTP 429") {
         format!(" Your plan's limits: {PLAN_URL}")
@@ -240,13 +221,11 @@ pub fn advice(message: &str) -> String {
     }
 }
 
-/// The device flow's endpoints, so tests can stand in for xAI's.
 struct Endpoints<'a> {
     device: &'a str,
     token: &'a str,
 }
 
-/// What the device endpoint hands out: the code to poll with and what the user confirms.
 #[derive(Debug, Deserialize)]
 struct Device {
     device_code: String,
@@ -260,8 +239,6 @@ struct Device {
     interval: Option<u64>,
 }
 
-/// `killi login grok`: confirms a code in the browser, keeps the credentials and adds the
-/// Grok models to the config.
 pub async fn login() -> Result<()> {
     let http = super::http_client()?;
     let endpoints = Endpoints {
@@ -292,7 +269,7 @@ pub async fn login() -> Result<()> {
     };
     eprintln!("Signed in to Grok. Requests in killi count toward your plan's limits: {PLAN_URL}");
     let models = crate::config::grok_models();
-    // xAI's list leaves out some models the plan takes, so it only says what else there is.
+
     if let Ok(listed) =
         crate::config::custom_served("openai", crate::config::GROK_BASE_URL, &access).await
     {
@@ -344,8 +321,6 @@ async fn request_device(http: &reqwest::Client, endpoints: &Endpoints<'_>) -> Re
     serde_json::from_slice(&body).context("xAI's sign-in sent no device code")
 }
 
-/// Polls the token endpoint until the user confirms the code, says no, or the code expires.
-/// `second` is how long one second of the server's interval lasts (shorter in tests).
 async fn poll(
     http: &reqwest::Client,
     endpoints: &Endpoints<'_>,
@@ -392,7 +367,6 @@ async fn poll(
     }
 }
 
-/// `killi logout grok`: revokes the refresh token with xAI and clears the saved tokens.
 pub async fn logout() -> Result<()> {
     let path = credentials_path();
     let mut credentials = Credentials::load(&path)?.unwrap_or_default();

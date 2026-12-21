@@ -1,20 +1,11 @@
-//! The terminal's side of background subagents: it polls their work while it waits for keys
-//! and while a turn runs, shows one live row for each, prints a line when one ends, and starts
-//! a turn by itself when a report arrives while the session sits idle.
-
 use super::*;
 use crate::agent::{BgFuture, BgState, BgTask, MAX_BACKGROUND};
 use picker::PickerChoice;
 
-/// Turns started by background reports between two prompts the user typed. A report that
-/// lands after that waits for the next prompt, so subagents that keep dispatching more work
-/// can't keep the session running on its own.
 pub(super) const MAX_WAKES: usize = 10;
 
-/// Background tasks shown in the live area; the rest are counted.
 const SHOWN: usize = 4;
 
-/// The next piece of background work to poll; never, for a session that takes none.
 pub(super) async fn next_work(
     rx: &mut Option<mpsc::UnboundedReceiver<BgFuture>>,
 ) -> Option<BgFuture> {
@@ -25,26 +16,20 @@ pub(super) async fn next_work(
 }
 
 impl App {
-    /// Background tasks not ended yet.
     pub(super) fn background_working(&self) -> usize {
         self.controls.background.borrow().working()
     }
 
-    /// Whether the idle loop should wake each second: to move the live rows' clocks, and to
-    /// start a turn once a report waits and the prompt is free.
     pub(super) fn background_ticking(&self) -> bool {
         let registry = self.controls.background.borrow();
         registry.working() > 0 || (registry.undelivered() > 0 && self.wakes_allowed())
     }
 
-    /// Starts polling a piece of background work.
     pub(super) fn on_background_work(&mut self, work: BgFuture) {
         self.bg_running.push(work);
         self.live_tasks();
     }
 
-    /// A background task ended: one line in the conversation, and this session's file says
-    /// how many still work.
     pub(super) fn on_background_done(&mut self, id: u32) {
         self.live_tasks();
         let line = {
@@ -66,7 +51,7 @@ impl App {
                 ),
             }
         };
-        // Mid-paragraph, it waits with the answered asides for the paragraph to end.
+
         if self.busy.is_some() && self.last_kind == Kind::Text && !self.held_blank {
             self.held_asides.push(Line::Fit(line));
         } else {
@@ -88,13 +73,10 @@ impl App {
         }
     }
 
-    /// Whether a report may start a turn by itself: fewer than `MAX_WAKES` such turns ran
-    /// since the user's last message, and they didn't interrupt the last turn.
     fn wakes_allowed(&self) -> bool {
         self.wakes < MAX_WAKES && !self.wake_held
     }
 
-    /// A turn to start by itself: a report waits, the prompt is free, and wakes are allowed.
     pub(super) fn take_wake(&mut self) -> Option<Input> {
         let waiting = self.controls.background.borrow().undelivered() > 0;
         if !(waiting && self.wakes_allowed() && self.schedule_ready()) {
@@ -104,7 +86,6 @@ impl App {
         Some(Input::Wake)
     }
 
-    /// The live rows: one per background task still working, oldest first.
     pub(super) fn background_rows(&self, width: usize) -> Vec<String> {
         let registry = self.controls.background.borrow();
         let working: Vec<(&u32, &BgTask)> = registry
@@ -152,12 +133,10 @@ impl App {
         rows
     }
 
-    /// Leaves the background work of a conversation the session moves away from: nothing
-    /// polls it anymore, and the conversation's log keeps it open so resuming it continues.
     pub(super) fn pause_background(&mut self) {
         let working = self.background_working();
         self.bg_running = FuturesUnordered::new();
-        // Work handed over but not polled yet belongs to the same conversation.
+
         if let Some(rx) = &mut self.bg_rx {
             while rx.try_recv().is_ok() {}
         }
@@ -174,7 +153,6 @@ impl App {
         }
     }
 
-    /// Takes up the background work a resumed session left open, and says so.
     pub(super) fn resume_background(&mut self, agent: &mut Agent) {
         let resumed = agent.resume_background();
         if resumed > 0 {
@@ -186,7 +164,6 @@ impl App {
         }
     }
 
-    /// Ids of background tasks that worked in the tree since `since`, for /undo's warning.
     pub(super) fn background_since(&self, since: Option<u64>) -> Vec<String> {
         let Some(since) = since else {
             return Vec::new();
@@ -200,7 +177,6 @@ impl App {
             .collect()
     }
 
-    /// The question asked before leaving while background subagents work.
     pub(super) fn open_quit_picker(&mut self) {
         let working = self.background_working();
         let options = vec![

@@ -1,12 +1,7 @@
-//! OSC 8 hyperlinks, and the length an escape sequence takes.
-
 use super::link_open;
 
-/// Closes an OSC 8 hyperlink.
 pub const LINK_CLOSE: &str = "\x1b]8;;\x1b\\";
 
-/// Whether `url` may become a hyperlink: a web address without controls or spaces, so the
-/// terminal never acts on anything but a plain link killi itself printed.
 fn safe_link(url: &str) -> bool {
     (url.starts_with("http://") || url.starts_with("https://"))
         && !url
@@ -14,7 +9,6 @@ fn safe_link(url: &str) -> bool {
             .any(|b| b <= 0x20 || b == 0x7f || b == 0x1b || b == 0x07)
 }
 
-/// `styled` as a clickable link to `url`; unchanged when `url` isn't a safe web address.
 pub fn hyperlink(url: &str, styled: &str) -> String {
     if safe_link(url) {
         format!("{}{styled}{LINK_CLOSE}", link_open(url))
@@ -23,20 +17,14 @@ pub fn hyperlink(url: &str, styled: &str) -> String {
     }
 }
 
-/// Whether `seq` opens an OSC 8 hyperlink.
 pub(crate) fn is_link_open(seq: &str) -> bool {
     seq.starts_with("\x1b]8;;") && seq != LINK_CLOSE
 }
 
-/// Whether `seq` closes one.
 pub(crate) fn is_link_close(seq: &str) -> bool {
     seq == LINK_CLOSE
 }
 
-/// The bytes the escape sequence at the start of `text` takes: CSI through its final byte,
-/// an OSC string through BEL or ST, anything else the escape and the character after it.
-/// A sequence the text ends in the middle of runs to the text's end, so it still takes no
-/// columns. Assumes `text` starts with ESC.
 pub(crate) fn escape_len(text: &str) -> usize {
     debug_assert!(text.starts_with('\x1b'));
     let after = &text[1..];

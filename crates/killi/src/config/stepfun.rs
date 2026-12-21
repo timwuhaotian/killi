@@ -1,15 +1,10 @@
-//! StepFun's models on the Chat Completions API.
-
 use super::*;
 use anyhow::Result;
 
-/// Where StepFun's models answer.
 pub const BASE_URL: &str = "https://api.stepfun.ai/step_plan/v1";
 
-/// What `/provider stepfun` writes, said before the key is asked.
 pub const ABOUT: &str = "Writes a `stepfun` provider on the Chat Completions API at https://api.stepfun.ai/step_plan/v1 with the key, or repairs the one the config has; a wrong one shows as HTTP 401 on the first request.";
 
-/// The configured provider that is StepFun: the one on StepFun's API.
 pub fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -17,14 +12,10 @@ pub fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with("https://api.stepfun.ai"))
 }
 
-/// `/provider stepfun`: writes the provider and its models with `api_key`. A StepFun
-/// provider the config has already is repaired: it gets the preset's API and URL.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
 
-/// The provider and models the preset writes: the Chat Completions API on StepFun's URL
-/// and the StepFun models.
 fn additions(api_key: &str) -> Additions {
     let mut provider = toml::Table::new();
     provider.insert("type".into(), "openai".into());
@@ -62,7 +53,6 @@ fn step(id: &'static str, display: &'static str) -> NewModel {
 mod tests {
     use super::*;
 
-    /// The preset, rendered into an empty config the way `add_models` writes it.
     fn written() -> String {
         let (out, _, _, added) = models::with_models("", &additions("sk-stepfun")).unwrap();
         assert_eq!(added, ["stepfun/step-5-preview"]);

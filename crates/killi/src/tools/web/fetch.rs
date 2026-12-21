@@ -44,7 +44,7 @@ pub async fn fetch_url(ctx: &Context, args: &Value) -> Output {
             .split(['?', '#'])
             .next()
             .is_some_and(|u| u.to_ascii_lowercase().ends_with(".pdf"));
-    // A body that can't be shown is not downloaded at all.
+
     if status.is_success() && !kind.is_empty() && !is_text(&kind) && !is_pdf {
         return Output::error(format!(
             "{url} is `{kind}`, not text. PDFs aside, fetch_url only shows text, including HTML."
@@ -82,8 +82,7 @@ pub async fn fetch_url(ctx: &Context, args: &Value) -> Output {
         {
             return shown(ctx, &article);
         }
-        // Little or nothing in the static HTML: the page probably builds itself with
-        // JavaScript, so let a real browser run it, if there is one.
+
         return match render(&final_url).await {
             Ok(dom) => page(ctx, dom, &final_url, false).await,
             Err(_) => Output::error(format!(
@@ -97,8 +96,6 @@ pub async fn fetch_url(ctx: &Context, args: &Value) -> Output {
     Output::error(format!("{url} is `{kind}`, not text."))
 }
 
-/// Why a request failed, with the whole cause chain and what to do about it: a name that
-/// does not resolve means the address itself is invented, so guessing spellings is wasted.
 pub(super) fn fetch_error(error: &reqwest::Error) -> String {
     let detail = crate::llm::error_chain(error);
     let hint = if error.is_timeout() {
@@ -119,11 +116,8 @@ pub(super) fn fetch_error(error: &reqwest::Error) -> String {
     format!("{detail}.{hint}")
 }
 
-/// How long `pdftotext` may take over a PDF before the read gives up and kills it.
 const PDF_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Extracts a downloaded PDF's text with `pdftotext` (poppler) when it is installed.
-/// The run has its own session and a timeout, and is tracked so quitting ends it too.
 async fn pdf_text(ctx: &Context, bytes: &[u8], url: &str) -> Output {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -176,7 +170,6 @@ async fn pdf_text(ctx: &Context, bytes: &[u8], url: &str) -> Output {
     }
 }
 
-/// Whether a content type is one `fetch_url` can show.
 fn is_text(kind: &str) -> bool {
     kind.contains("html")
         || kind.starts_with("text/")
@@ -184,7 +177,6 @@ fn is_text(kind: &str) -> bool {
         || kind.contains("xml")
 }
 
-/// The response body up to `MAX_DOWNLOAD` bytes; the rest is never read.
 async fn capped_body(mut response: reqwest::Response) -> reqwest::Result<Vec<u8>> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
@@ -197,7 +189,6 @@ async fn capped_body(mut response: reqwest::Response) -> reqwest::Result<Vec<u8>
     Ok(body)
 }
 
-/// A GitHub `blob` page URL becomes its raw file URL.
 pub(super) fn raw_github(url: &str) -> String {
     let Some(rest) = url.strip_prefix("https://github.com/") else {
         return url.to_string();
@@ -211,7 +202,6 @@ pub(super) fn raw_github(url: &str) -> String {
     }
 }
 
-/// A page's DOM as the model should see it: the raw HTML, or its main text.
 async fn page(ctx: &Context, dom: String, url: &str, raw: bool) -> Output {
     if raw {
         return shown(ctx, &dom);
@@ -222,8 +212,6 @@ async fn page(ctx: &Context, dom: String, url: &str, raw: bool) -> Output {
     }
 }
 
-/// The text within the display budget; longer text is cut and spilled to a file, like other
-/// tools' truncated output, so the model pages through it with `read`.
 pub(super) fn shown(ctx: &Context, text: &str) -> Output {
     let shown = truncate(text, MAX_BYTES);
     let more = text.len() - shown.len();

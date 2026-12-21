@@ -1,6 +1,3 @@
-//! Styled terminal text: display width, wrapping, and a line-at-a-time Markdown styler that
-//! works while text is still streaming in.
-
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
@@ -9,25 +6,19 @@ pub const BOLD: &str = "\x1b[1m";
 pub const ITALIC: &str = "\x1b[3m";
 pub const UNDERLINE: &str = "\x1b[4m";
 pub const STRIKE: &str = "\x1b[9m";
-/// Reverse video on and off, around selected text.
+
 pub const REVERSE: &str = "\x1b[7m";
 pub const NOT_REVERSE: &str = "\x1b[27m";
 
-/// Opens an OSC 8 hyperlink to `url`: the label that follows is clickable in terminals
-/// that take hyperlinks (Terminal, iTerm2, Ghostty, WezTerm, VS Code), plain underlined
-/// text where they don't.
 pub fn link_open(url: &str) -> String {
     format!("\x1b]8;;{url}\x1b\\")
 }
 
-/// Whether `NO_COLOR` asks for no colors.
 pub fn no_color() -> bool {
     static NO_COLOR: OnceLock<bool> = OnceLock::new();
     *NO_COLOR.get_or_init(|| std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()))
 }
 
-/// `line` as it goes to the terminal: without its colors when `NO_COLOR` is set, keeping
-/// bold, dim and the other text styles.
 pub fn plain(line: &str) -> Cow<'_, str> {
     if no_color() {
         strip_colors(line)
@@ -64,7 +55,6 @@ fn strip_colors(line: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// The SGR parameters left once every foreground and background color is dropped.
 fn without_colors(params: &str) -> String {
     if params.is_empty() {
         return "0".into();

@@ -1,9 +1,6 @@
-//! How the editor draws its text: rows that fit the width, commands lit, the cursor placed.
-
 use super::*;
 
 impl Editor {
-    /// Byte ranges of the words `/name` where `known` accepts `name`.
     fn marked(&self, known: &dyn Fn(&str) -> bool) -> Vec<(usize, usize)> {
         let mut ranges = Vec::new();
         let mut start = None;
@@ -22,15 +19,6 @@ impl Editor {
         ranges
     }
 
-    /// The text as rows no wider than `width` after `prompt`, and the cursor's row and column.
-    /// Rows break after a space where they can, so words stay whole. Words `/name` that `known`
-    /// accepts are drawn in lagoon, like other commands, and the selection in reverse video.
-    /// A tab stays in the text but is laid
-    /// out as the spaces to the next 4-column stop, counted from its line's first column, so
-    /// the row widths and the cursor agree with what the screen shows.
-    ///
-    /// `ghost`, one line, is drawn faint after the text and wraps with it, the cursor staying
-    /// where the text ends: what Tab would add.
     pub fn render(
         &self,
         prompt: &str,
@@ -81,14 +69,12 @@ impl Editor {
             for (r, span) in bounds.windows(2).enumerate() {
                 let mut row = String::new();
                 let mut row_width = 0;
-                // Whether the characters drawn last were lit, were selected and were ghost.
+
                 let mut style = (false, false, false);
                 let mut placed = usize::MAX;
                 for &(i, c, w) in &chars[span[0]..span[1]] {
-                    // A space that would pass the edge is not drawn: the row ends there.
                     let hanging = c == ' ' && row_width + w > room;
-                    // The spaces a tab laid out to share its byte offset place the cursor once,
-                    // at the tab's first column, as the cursor on the tab itself.
+
                     if offset + i == self.cursor && placed != i {
                         placed = i;
                         cursor = if hanging {
@@ -132,8 +118,6 @@ impl Editor {
                 }
                 if span[1] == chars.len() && offset + line.len() == self.cursor {
                     cursor = if row_width >= room && offset + line.len() < text.len() {
-                        // Another line follows, so the next row is its start: the cursor
-                        // stays on this row's last column, as a terminal parks it.
                         (rows.len(), prompt_width + room - 1)
                     } else if row_width >= room {
                         (rows.len() + 1, prompt_width)

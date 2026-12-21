@@ -1,7 +1,5 @@
 use super::super::*;
 
-/// Rows for a list of (name, note) choices, `visible` at a time around `selected`, the names
-/// in a column at most `column` wide and the notes dimmed beside them.
 pub(in crate::tui) fn choice_rows(
     options: &[(&str, &str)],
     selected: usize,
@@ -42,10 +40,6 @@ pub(in crate::tui) fn choice_rows(
         .collect()
 }
 
-/// Rows for an `ask_user_question` call: one wrapped block per option, so a long option
-/// takes the rows it needs instead of being cut with an ellipsis. The selected block sits
-/// on the select stripe to the window's edge; continuation rows hang under the option's
-/// text. `visible` options show at a time around `selected`, like `choice_rows`.
 pub(in crate::tui) fn ask_rows(
     names: &[String],
     selected: usize,
@@ -82,12 +76,11 @@ pub(in crate::tui) fn ask_rows(
         .collect()
 }
 
-/// What the user typed as their message block: tinted rows the width of the window.
 pub(in crate::tui) fn prompt_rows(prompt: &str, width: usize) -> Vec<String> {
     let prompt = text::sanitize(prompt);
     let mut rows = Vec::new();
     let mut first = true;
-    // The band is what sets the message apart; with no colors the words are bold instead.
+
     let weight = if text::no_color() { BOLD } else { "" };
     for line in prompt.lines() {
         for row in text::wrap_words(line, width.saturating_sub(3), 0) {
@@ -103,9 +96,6 @@ pub(in crate::tui) fn prompt_rows(prompt: &str, width: usize) -> Vec<String> {
     rows
 }
 
-/// A question the model asks, as rows: the `?` mark on its first line, each of its lines
-/// wrapped under the mark, so a multi-line question reads as its lines and not as one row
-/// the line breaks run over.
 pub(in crate::tui) fn question_rows(text: &str, width: usize) -> Vec<String> {
     text::sanitize(text)
         .lines()
@@ -121,8 +111,6 @@ pub(in crate::tui) fn question_rows(text: &str, width: usize) -> Vec<String> {
         .collect()
 }
 
-/// A /btw question and its answer as one block: the question, the answer hung off the output
-/// gutter like a tool's output, and `note` last, so it reads as set aside from the conversation.
 pub(in crate::tui) fn aside_rows(
     tag: &str,
     question: &str,

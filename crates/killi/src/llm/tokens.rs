@@ -1,18 +1,9 @@
-//! Input-size estimates that keep the output cap below the model's context window.
-
 use super::*;
 
-/// Tokens reserved per inline image: its base64 is about a hundred times what it bills.
 pub(crate) const IMAGE_TOKEN_RESERVE: u64 = 2_048;
 
-/// What an image part becomes when the model can't see images or the provider rejected
-/// them: plain text, so the turn goes on. The same words everywhere keep the conversion
-/// deterministic per model, which keeps the cached prefix hitting.
 pub(crate) const IMAGE_OMITTED: &str = "[image omitted: this model can't see images]";
 
-/// Estimated serialized input size, with inline image data replaced by a fixed per-image
-/// reserve instead of treating base64 as text. This only caps output; compaction has its own
-/// estimate in `agent.rs`, which reserves the same per image.
 fn estimated_value_bytes(value: &Value) -> u64 {
     match value {
         Value::Null => 4,
@@ -42,7 +33,6 @@ fn estimated_value_bytes(value: &Value) -> u64 {
     }
 }
 
-/// A conservative four-bytes-per-token estimate, including JSON framing and tool schemas.
 pub(super) fn estimated_input_tokens(messages: &[Value], tools: &[Value]) -> u64 {
     let bytes = messages.iter().chain(tools).fold(0u64, |total, value| {
         total.saturating_add(estimated_value_bytes(value))

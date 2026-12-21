@@ -1,7 +1,6 @@
 use super::*;
 
 impl Agent {
-    /// Notes something for later, or crosses an item off, in the project's `later.md`.
     pub(super) fn later(&mut self, args: &Value) -> tools::Output {
         if let Some(number) = crate::later::done_arg(args) {
             return match crate::later::done(&self.ctx.cwd, number) {
@@ -139,13 +138,9 @@ impl Agent {
     }
 }
 
-/// Ends a reply that dismissed its question but carries corrections to earlier answers the
-/// user made while it waited.
 const NOT_ANSWERED: &str = "(this question was not answered)";
 
 impl Question {
-    /// Ends the question unanswered, as Esc does. Corrections to earlier answers made while it
-    /// waited still reach the model, and the reply still reads as a dismissal.
     pub fn dismiss(self, corrections: &[String]) {
         let reply = if corrections.is_empty() {
             String::new()
@@ -156,17 +151,14 @@ impl Question {
     }
 }
 
-/// What the user did with a question.
 #[derive(Debug, PartialEq)]
 enum Reply {
     Answered(String),
-    /// Dismissed, with the corrections to earlier answers sent beside it, if any.
+
     Dismissed(Option<String>),
 }
 
 impl Reply {
-    /// Reads the text a question's reply carried: empty, or ending in `NOT_ANSWERED`, is a
-    /// dismissal.
     fn of(text: String) -> Self {
         if text.trim().is_empty() {
             return Reply::Dismissed(None);
@@ -180,7 +172,6 @@ impl Reply {
     }
 }
 
-/// A dismissal's answer to the model, with the corrections that came with it.
 fn with_notes(answer: &str, notes: Option<String>) -> String {
     match notes {
         Some(notes) => format!("{answer}\n{notes}"),
@@ -188,17 +179,10 @@ fn with_notes(answer: &str, notes: Option<String>) -> String {
     }
 }
 
-/// What `exit_plan_mode` answers when the user dismisses the plan (Esc, or an empty reply):
-/// they mean "stop", so the model ends its turn and waits rather than asking again.
 const PLAN_DISMISSED: &str = "The user dismissed the plan without approving it. Stop now: end your turn with one short line saying the plan awaits their feedback, and don't call exit_plan_mode again until they reply.";
 
-/// The answer to `exit_plan_mode` called again before the user said anything since a
-/// dismissal; the plan isn't shown, so a model that misses the first answer can't loop on it.
 const PLAN_DISMISSED_AGAIN: &str = "The user already dismissed the plan and hasn't replied since; it wasn't shown again. Stop now: end your turn with one short line saying the plan awaits their feedback, and don't call exit_plan_mode again until they reply.";
 
-/// Whether the last plan was dismissed and the user hasn't spoken since: going back from the
-/// end, a dismissal's result comes before any message the user wrote. Reminders, replies and
-/// other tool results don't count as the user's reply.
 fn plan_dismissed(messages: &[Value]) -> bool {
     for message in messages.iter().rev() {
         let content = &message["content"];
@@ -224,9 +208,6 @@ fn plan_dismissed(messages: &[Value]) -> bool {
     false
 }
 
-/// The question and choices of an `ask_user_question` call. Malformed arguments are an error
-/// for the model to fix, as asking the user a blank question or one with its choices dropped
-/// leaves them nothing to answer.
 pub(super) fn question_args(args: &Value) -> Result<(String, Vec<String>), String> {
     const SHAPE: &str = "ask_user_question takes `question`, a string, and `options`, an array of 2 to 4 strings. Nothing was shown to the user; call it again.";
     let text = args["question"].as_str().map(str::trim).unwrap_or_default();
@@ -237,7 +218,7 @@ pub(super) fn question_args(args: &Value) -> Result<(String, Vec<String>), Strin
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    // An extra array layer around the choices ([["a", "b"]]) loses nothing flattened.
+
     let items: Vec<&Value> = raw
         .iter()
         .flat_map(|item| match item.as_array() {
@@ -254,12 +235,6 @@ pub(super) fn question_args(args: &Value) -> Result<(String, Vec<String>), Strin
     Ok((text.to_string(), options))
 }
 
-/// An option as the user sees it: a string, the `label` of an object with its `description`
-/// after it, or the same two as XML elements inside a string, whatever their names. The
-/// object shape is the one other agents' question tools take. `option` stands in for `label`
-/// (the key some models reach for), and a lone `description` is the option's whole text; an
-/// object with its own `question` is a nested question, not a choice, and stays an error so
-/// nothing is silently dropped.
 fn option_text(option: &Value) -> Option<String> {
     if let Some(text) = option.as_str() {
         return match tagged_option(text) {
@@ -282,7 +257,6 @@ fn option_text(option: &Value) -> Option<String> {
     )
 }
 
-/// A label with its description after it, as one line of text.
 fn choice(label: Option<String>, description: Option<String>) -> Option<String> {
     match (label, description) {
         (Some(label), Some(description)) => Some(format!("{label} — {description}")),
@@ -291,14 +265,9 @@ fn choice(label: Option<String>, description: Option<String>) -> Option<String> 
     }
 }
 
-/// The `label` and `description` elements of a choice written as XML, whatever names the model
-/// gives them: `<desc>17G</desc><value>All of it</value>`. Only when those elements are the
-/// whole string: anything else, a stray `<` or an element of another name included, is the
-/// choice's own text.
 fn tagged_option(text: &str) -> Option<(Option<String>, Option<String>)> {
-    /// Element names that hold a choice's label.
     const LABELS: [&str; 6] = ["option", "label", "text", "value", "title", "name"];
-    /// Element names that hold a choice's description.
+
     const DESCRIPTIONS: [&str; 5] = ["description", "desc", "detail", "details", "summary"];
     let mut rest = text.trim();
     let (mut label, mut description) = (None, None);
@@ -348,7 +317,6 @@ mod tests {
             .to_string()
     }
 
-    /// A user who answers every plan with `reply`, counting the plans shown.
     fn planning_agent(name: &str, reply: &'static str) -> (Agent, Rc<Cell<usize>>) {
         let shown = Rc::new(Cell::new(0));
         let count = shown.clone();

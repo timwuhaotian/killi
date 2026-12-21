@@ -20,8 +20,6 @@ fn drag(row: u16, column: u16) -> MouseEvent {
     mouse(MouseEventKind::Drag(MouseButton::Left), row, column)
 }
 
-/// A fullscreen app whose conversation is `rows` rows, `view` of them on screen, following
-/// the newest.
 fn app_with_rows(rows: usize, view: usize) -> App {
     let mut app = test_app();
     app.fullscreen = true;
@@ -30,8 +28,6 @@ fn app_with_rows(rows: usize, view: usize) -> App {
     app
 }
 
-/// `app_with_rows(30, 10)` with `text` in the prompt, laid out 10 columns wide after its
-/// `❯ ` and drawn on screen rows 12 to 14.
 fn app_with_prompt(text: &str) -> App {
     let mut app = app_with_rows(30, 10);
     app.editor.insert(text);
@@ -48,7 +44,6 @@ fn app_with_prompt(text: &str) -> App {
 
 #[test]
 fn a_drag_in_the_prompt_selects_its_text_and_release_copies_it() {
-    // Rows "fix the ", "slug_test " and "now".
     let mut app = app_with_prompt("fix the slug_test now");
     app.on_mouse(press(12, 6));
     app.on_mouse(drag(13, 6));
@@ -79,7 +74,7 @@ fn layout_prompt(app: &mut App) -> Vec<String> {
         .todo_rows
         .and_then(|(first, last)| Some((first.saturating_sub(cut), last.checked_sub(cut)?)))
         .map(|(first, last)| (above + first, above + last));
-    // The screen's rows, so a row number indexes straight into them.
+
     let mut screen = vec![String::new(); above];
     screen.extend(rows.into_iter().skip(cut));
     screen

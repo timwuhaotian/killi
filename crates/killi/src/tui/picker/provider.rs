@@ -1,18 +1,13 @@
-//! The /provider flow: the preset picked, its questions, and the key it takes.
-
 use super::super::*;
 
-/// A /provider flow between its questions: the preset being added. A preset needs only its
-/// key; `custom` also collects its protocol, endpoint and name before the key.
 pub(in crate::tui) struct ProviderFlow {
     pub(in crate::tui) preset: String,
-    /// /provider custom's answers so far: the protocol, then the endpoint, then its name.
+
     pub(in crate::tui) protocol: Option<String>,
     pub(in crate::tui) endpoint: Option<String>,
     pub(in crate::tui) name: Option<String>,
 }
 
-/// A /provider custom flow's answers: the provider's name, protocol, endpoint and key.
 pub(in crate::tui) struct CustomFlow {
     pub(in crate::tui) name: String,
     pub(in crate::tui) protocol: String,
@@ -20,7 +15,6 @@ pub(in crate::tui) struct CustomFlow {
     pub(in crate::tui) key: String,
 }
 
-/// A /provider preset's question for its key; empty when killi knows no such preset.
 fn provider_question(preset: &str) -> &'static str {
     match preset {
         "muse-code" => "Muse Code API key:",
@@ -41,7 +35,6 @@ fn provider_question(preset: &str) -> &'static str {
     }
 }
 
-/// A /provider preset's explanation, and the question its key answers.
 fn provider_setup(preset: &str) -> (&'static str, &'static str) {
     let note = match preset {
         "opencode-go" => {
@@ -67,7 +60,6 @@ fn provider_setup(preset: &str) -> (&'static str, &'static str) {
 }
 
 impl App {
-    /// The /provider list: the presets killi knows how to add, marked when already in.
     pub(in crate::tui) fn open_provider_picker(&mut self, config: &crate::config::Config) {
         let mark = |on: bool| if on { " · signed in" } else { "" };
         let has = |ours: fn(&crate::config::Provider) -> bool| {
@@ -105,9 +97,6 @@ impl App {
         self.picker = Some(Picker::new("Provider to add".into(), options, 0));
     }
 
-    /// `/provider <name>`: the preset's one question — its API key, pasted unseen. What the
-    /// preset writes is said first, so the key's owner knows where it goes. `custom` asks
-    /// its protocol, endpoint and key, then reads the models the endpoint lists.
     pub(in crate::tui) fn provider_pick(&mut self, preset: &str) {
         if provider_question(preset).is_empty() {
             return self.error(
@@ -130,12 +119,10 @@ impl App {
         }
     }
 
-    /// The custom flow's first question: which protocol the endpoint speaks.
     fn custom_protocol_question(&mut self) {
         self.search_question("API protocol:", vec!["openai".into(), "anthropic".into()]);
     }
 
-    /// The preset's key: it goes to the config as the next input applies it.
     pub(in crate::tui) fn provider_answer(&mut self, flow: ProviderFlow, answer: &str) {
         if flow.preset == "custom" {
             return self.custom_answer(flow, answer);
@@ -151,9 +138,6 @@ impl App {
         self.next_input = Some(Input::Provider(flow.preset, answer.to_string()));
     }
 
-    /// `/provider custom` between its questions: the protocol, the endpoint's URL, a name
-    /// for the provider (prefilled from the URL), then the key, pasted unseen. Each answer
-    /// is echoed; the key's list call runs as the next input applies it.
     pub(in crate::tui) fn custom_answer(&mut self, mut flow: ProviderFlow, answer: &str) {
         let answer = answer.trim();
         if flow.protocol.is_none() {
@@ -184,8 +168,7 @@ impl App {
                 self.provider = Some(flow);
                 return self.search_ask(question, Some(answer), false);
             }
-            // Anthropic's paths start at /v1, which killi adds itself; a base ending in it
-            // would double up.
+
             let url = answer.trim_end_matches('/');
             let url = if protocol == "anthropic" {
                 url.strip_suffix("/v1").unwrap_or(url)
@@ -230,7 +213,6 @@ impl App {
         }));
     }
 
-    /// Closes the custom models list without writing: Esc or Ctrl+C on its picker.
     pub(in crate::tui::picker) fn custom_cancelled(&mut self) {
         if self.custom.take().is_some() {
             self.notice("/provider custom cancelled; nothing was changed.");

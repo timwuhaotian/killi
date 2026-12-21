@@ -3,10 +3,6 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-/// Copies custom providers, the configured model and MCP servers from Codex CLI's config
-/// (`~/.codex/config.toml`). Each `[model_providers.<id>]` with an endpoint and an `env_key`
-/// becomes a provider reading that variable; Codex's own account in `auth.json` is its
-/// login and is never imported, so a model on it falls back to the first custom provider.
 pub fn import_codex(force: bool) -> Result<()> {
     import_codex_from(&home().join(".codex/config.toml"), &killi_home(), force)
 }
@@ -131,8 +127,6 @@ pub(crate) fn import_codex_from(config_path: &Path, dst_dir: &Path, force: bool)
     Ok(())
 }
 
-/// Codex's `wire_api` as killi's provider type: `responses` speaks the Responses API,
-/// anything else (usually `chat`) the chat one.
 fn codex_protocol(wire: Option<&str>) -> &'static str {
     match wire {
         Some("responses") => "openai_responses",
@@ -140,9 +134,6 @@ fn codex_protocol(wire: Option<&str>) -> &'static str {
     }
 }
 
-/// Writes Codex's `[mcp_servers.*]` in killi's shape: stdio servers keep their command,
-/// args and environment, remote ones their URL, headers and bearer variable. Headers that
-/// name an environment variable are read now; unset ones are left out and reported.
 fn copy_codex_mcp(config: &toml::Table, dst_dir: &Path, force: bool) -> Result<()> {
     let Some(toml::Value::Table(all)) = config.get("mcp_servers") else {
         return Ok(());
@@ -208,7 +199,6 @@ fn copy_codex_mcp(config: &toml::Table, dst_dir: &Path, force: bool) -> Result<(
                 .get("bearer_token_env_var")
                 .and_then(toml::Value::as_str)
             {
-                // killi's MCP file is camelCase, like Claude Code's.
                 entry.insert("bearerTokenEnvVar".into(), var.into());
             }
         }

@@ -76,7 +76,7 @@ fn discovery_reads_only_the_head_of_each_skill_file() {
     fs::create_dir_all(&dir).unwrap();
     let mut bytes = b"---\nname: big\ndescription: Read from the head only\n---\n".to_vec();
     bytes.extend("body ".repeat(2000).bytes());
-    // Invalid UTF-8 past the head: reading the whole file would fail to parse it.
+
     bytes.extend([0xff; 64]);
     fs::write(dir.join("SKILL.md"), &bytes).unwrap();
     assert!(bytes.len() > HEAD);
@@ -119,7 +119,7 @@ fn sub_commands_are_skills_that_load_parent_and_playbook() {
     ] {
         fs::write(design.join("reference").join(file), body).unwrap();
     }
-    // A standalone skill of a sub-command's name wins over the playbook.
+
     let distill = root.join(".agents/skills/distill");
     fs::create_dir_all(&distill).unwrap();
     fs::write(
@@ -195,7 +195,7 @@ fn one_prompt_can_invoke_several_skills() {
         .unwrap();
     }
     let skills = Skills::discover(&root, &["/nonexistent".to_string()]);
-    // A newline between the calls, as typed after the first request.
+
     let prompt = skills.invocation("ios-shots", "one\n/pdf two").unwrap();
     assert!(
         prompt.starts_with("Use the ios-shots skill for this."),
@@ -210,14 +210,14 @@ fn one_prompt_can_invoke_several_skills() {
         "{prompt}"
     );
     assert_eq!(typed(&prompt).as_deref(), Some("/ios-shots one\n/pdf two"));
-    // Right after an autocompleted name, with only the filled-in space between them.
+
     let prompt = skills.invocation("ios-shots", "/pdf merge").unwrap();
     assert!(
         prompt.contains("Follow the skill.\n\nUse the pdf skill for this."),
         "{prompt}"
     );
     assert_eq!(typed(&prompt).as_deref(), Some("/ios-shots\n/pdf merge"));
-    // A slash word that isn't a whole skill name stays request text.
+
     let prompt = skills.invocation("pdf", "see src/pdf and /zzz").unwrap();
     assert!(prompt.ends_with("see src/pdf and /zzz"), "{prompt}");
     assert_eq!(typed(&prompt).as_deref(), Some("/pdf see src/pdf and /zzz"));
@@ -264,8 +264,6 @@ fn update_config_is_built_in_and_a_folder_skill_of_that_name_wins() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// Adding a config key means describing it in the built-in skill, so it keeps up with
-/// the code: every key the config, hook and MCP server structs read must appear in it.
 #[test]
 fn update_config_names_every_config_key() {
     let words: HashSet<&str> = UPDATE_CONFIG
@@ -303,7 +301,6 @@ fn update_config_names_every_config_key() {
     );
 }
 
-/// The keys the `Deserialize` structs in `source` read, named as serde reads them.
 fn keys_read_by(source: &str) -> Vec<String> {
     let source = source
         .split("#[cfg(test)]\nmod tests")

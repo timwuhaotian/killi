@@ -12,8 +12,7 @@ pub(super) use image::read_image;
 pub use image::{image_type, image_url_async};
 
 const MAX_LINE_CHARS: usize = 2000;
-/// Larger text files are not read whole: the file, its decoded copy and its lines would take
-/// several times its size in memory. `bash` can read part of one (`sed -n`, `tail`).
+
 pub(super) const MAX_READ: u64 = 10 * 1024 * 1024;
 
 pub async fn read(ctx: &Context, args: &Value) -> Output {
@@ -108,8 +107,6 @@ pub async fn read(ctx: &Context, args: &Value) -> Output {
     Output::ok(out).brief(brief)
 }
 
-/// The first and last line a text `read` returned, from the brief it wrote above; None for
-/// anything else (an error, an image, an empty file).
 pub fn read_span(brief: &str) -> Option<(usize, usize)> {
     if brief == "1 line" {
         return Some((1, 1));
@@ -148,8 +145,6 @@ pub fn write(ctx: &Context, args: &Value) -> Output {
     ))
 }
 
-/// A text file as read and edit see it: BOM removed, and CRLF shown as LF when every line
-/// ends in CRLF, so both tools work on the same view and writes restore the original form.
 pub struct TextFile {
     pub text: String,
     bom: bool,

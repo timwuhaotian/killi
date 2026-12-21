@@ -1,8 +1,3 @@
-//! The user's memory: facts and preferences that hold in every project, in
-//! `~/.killi/memory.md`. One entry per line; the whole list is sent in every session's system
-//! prompt, so it stays small, and an add or edit past a limit is refused until something is
-//! forgotten.
-
 use std::fs;
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -13,35 +8,26 @@ use serde_json::Value;
 
 use crate::config::killi_home;
 
-/// The most entries a memory holds: every session sends it with its first request.
 pub const MAX_ITEMS: usize = 20;
-/// The most bytes a memory holds, for the same reason.
+
 pub const MAX_BYTES: usize = 4096;
-/// The longest one entry may be, so a memory stays a fact rather than a document. A Chinese
-/// fact of a few dozen characters fits comfortably.
+
 pub const MAX_CHARS: usize = 240;
-/// The mark on an entry the model saved on its own, from how the user corrected or steered
-/// it: the user tells it from what they asked to keep, and the oldest gives way first.
+
 pub const LEARNED: &str = "(learned) ";
-/// The most learned entries a memory keeps; a new one past it drops the oldest, so what the
-/// model notices never crowds out what the user asked to keep.
+
 pub const MAX_LEARNED: usize = 8;
-/// Files with this header may contain learned entries. In older files the mark is user text,
-/// so reading strips it rather than making those entries eligible for eviction.
+
 const FORMAT: &str = "<!-- killi-memory: 2 -->\n";
 
-/// Where the memory lives: one file for the user, shared by every project.
 pub fn path() -> PathBuf {
     killi_home().join("memory.md")
 }
 
-/// The saved entries, oldest first.
 pub fn list() -> Vec<String> {
     list_in(&path())
 }
 
-/// What a session's prompt carries: the entries that fit the limits, and how many the file
-/// holds, so a longer hand-edited file can be reported instead of sent whole.
 pub struct Loaded {
     pub items: Vec<String>,
     pub total: usize,
@@ -51,31 +37,26 @@ pub fn for_prompt() -> Loaded {
     for_prompt_in(&path())
 }
 
-/// Saves `fact` with its whitespace made one space per run.
 pub fn add(fact: &str) -> Result<Saved> {
     add_in(&path(), fact)
 }
 
-/// Removes entry `number` (counted from 1) and gives its text back with what is left.
 pub fn forget(number: usize) -> Result<(String, usize)> {
     forget_in(&path(), number)
 }
 
-/// Where an added fact sits, or that the same fact was already saved.
 #[derive(Debug, PartialEq)]
 pub enum Saved {
     Added(usize),
     Already(usize),
 }
 
-/// What an edit did, and the text it touched, so the result can show the change.
 #[derive(Debug, PartialEq)]
 pub enum Edited {
     Replaced { at: usize, old: String, new: String },
     Removed { at: usize, old: String },
 }
 
-/// The system prompt's memory section, empty when nothing is saved.
 pub fn section(items: &[String]) -> String {
     if items.is_empty() {
         return String::new();
@@ -86,7 +67,6 @@ pub fn section(items: &[String]) -> String {
     )
 }
 
-/// The entries numbered as `/memory forget N` and the `memory` tool count them, from 1.
 pub fn numbered(items: &[String]) -> String {
     items
         .iter()
@@ -96,17 +76,14 @@ pub fn numbered(items: &[String]) -> String {
         .join("\n")
 }
 
-/// Whether a call changes the memory rather than reading it; plan mode and subagents use it.
 pub fn writes(args: &Value) -> bool {
     args["add"].is_string() || args["old"].is_string()
 }
 
-/// Whether a call saves a note the model noticed on its own rather than one the user asked for.
 pub fn learns(args: &Value) -> bool {
     args["add"].is_string() && args["learned"].as_bool() == Some(true)
 }
 
-/// The `memory` tool: `add` saves, `old`/`new` replaces or removes, neither lists.
 pub fn run(args: &Value) -> crate::tools::Output {
     run_in(&path(), args)
 }
@@ -248,7 +225,6 @@ fn add_in(file: &Path, fact: &str) -> Result<Saved> {
     with_lock(file, |file| {
         let mut items = list_in(file);
         if let Some(at) = items.iter().position(|item| same(item, &fact)) {
-            // The user asking to keep what the model learned makes it theirs.
             if is_learned(&items[at]) {
                 items[at] = fact;
                 save(file, &items)?;
@@ -264,9 +240,6 @@ fn add_in(file: &Path, fact: &str) -> Result<Saved> {
     })
 }
 
-/// Saves `fact` as learned: marked, and kept to `MAX_LEARNED` by dropping the oldest learned
-/// entries first. The user's own entries are never dropped for it; when they fill the memory
-/// the save fails as a plain one would. Gives back the older learned entries it dropped.
 fn learn_in(file: &Path, fact: &str) -> Result<(Saved, Vec<String>)> {
     let fact = normalize(bare(&normalize(fact)));
     if fact.is_empty() {
@@ -301,12 +274,10 @@ fn learn_in(file: &Path, fact: &str) -> Result<(Saved, Vec<String>)> {
     })
 }
 
-/// Whether the model saved this entry on its own.
 fn is_learned(item: &str) -> bool {
     item.starts_with(LEARNED)
 }
 
-/// An entry's text without the learned mark.
 fn bare(mut item: &str) -> &str {
     while let Some(rest) = item.strip_prefix(LEARNED) {
         item = rest;
@@ -314,7 +285,6 @@ fn bare(mut item: &str) -> &str {
     item
 }
 
-/// Whether two entries say the same thing, learned or not.
 fn same(a: &str, b: &str) -> bool {
     bare(a).eq_ignore_ascii_case(bare(b))
 }
@@ -352,7 +322,7 @@ fn edit_in(file: &Path, old: &str, new: &str) -> Result<Edited> {
             );
         };
         let stored = items[at].clone();
-        // A learned note the model rewords stays learned; the user's own stays theirs.
+
         let new = match is_learned(&stored) {
             true if !new.is_empty() => format!("{LEARNED}{}", bare(&new)),
             _ => bare(&new).to_string(),
@@ -383,7 +353,6 @@ fn edit_in(file: &Path, old: &str, new: &str) -> Result<Edited> {
     })
 }
 
-/// One entry's bytes in the file: `- `, its text and the newline.
 fn entry_bytes(item: &str) -> usize {
     item.len() + 3
 }
@@ -416,8 +385,6 @@ fn check_room(items: &[String], bytes: usize) -> Result<()> {
     Ok(())
 }
 
-/// Runs `change` with the memory's lock held, so two sessions changing it don't lose each
-/// other's entry: the lock file never moves, while the memory file is replaced on every save.
 fn with_lock<T>(file: &Path, change: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     let lock = file.with_extension("lock");
     if let Some(dir) = lock.parent() {

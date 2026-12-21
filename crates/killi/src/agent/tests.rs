@@ -17,12 +17,10 @@ fn call(arguments: &str) -> ToolCall {
     }
 }
 
-/// A client that talks to a test stub instead of a provider.
 fn test_client() -> Client {
     test_client_at("test", "")
 }
 
-/// A client that talks to the stub at `base_url`, named `alias`.
 pub(super) fn test_client_at(alias: &str, base_url: &str) -> Client {
     let model = crate::config::ResolvedModel {
         alias: alias.into(),
@@ -45,8 +43,6 @@ pub(super) fn test_client_at(alias: &str, base_url: &str) -> Client {
     Client::new(model).unwrap()
 }
 
-/// Serves `replies` as SSE responses on 127.0.0.1 and returns the base URL to point a
-/// test client at.
 pub(super) async fn stub_replies(replies: Vec<String>) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -83,8 +79,6 @@ pub(super) async fn stub_replies(replies: Vec<String>) -> String {
     url
 }
 
-/// Serves `replies` as raw HTTP responses on 127.0.0.1, reading each request whole before
-/// answering, and keeps the request bodies; for a request whose content matters.
 pub(super) async fn recording_stub(
     replies: Vec<String>,
 ) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
@@ -125,16 +119,12 @@ pub(super) async fn recording_stub(
     (url, bodies)
 }
 
-/// A 200 that streams `sse_body` as an event stream.
 pub(super) fn ok(sse_body: &str) -> String {
     format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{sse_body}"
     )
 }
 
-/// Serves `replies` as raw HTTP responses on 127.0.0.1 and returns the base URL to point
-/// a test client at. Each reply is written whole and the connection closed, so a client may
-/// send several requests and see them answered in order.
 async fn serve_raw(replies: Vec<String>) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -170,17 +160,12 @@ async fn serve_raw(replies: Vec<String>) -> String {
     url
 }
 
-/// One SSE reply with `text` and a choice-level `finish_reason`.
 pub(super) fn sse(text: &str, finish_reason: &str) -> String {
     format!(
         "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}},\"finish_reason\":\"{finish_reason}\"}}]}}\n\ndata: [DONE]\n\n"
     )
 }
 
-/// An agent that has never asked a model anything: enough to run a reply's tool calls.
-/// Its scratch folder goes when the agent does, so `cargo test` leaves nothing behind.
-/// It watches a memory file in that folder rather than `$HOME`'s, which another test may be
-/// pointing at a folder of its own and changing while this one runs.
 pub(super) fn idle_agent(name: &str, controls: Controls, sink: Sink) -> Agent {
     let tmp = crate::test_temp::TempDir::new(&format!("killi-{name}"));
     let log = tmp.join("session.jsonl");
@@ -201,8 +186,6 @@ pub(super) fn idle_agent(name: &str, controls: Controls, sink: Sink) -> Agent {
     agent
 }
 
-/// An agent whose prompt went to a provider that never answered: the prompt can still be
-/// taken back, as Esc before the first token does.
 pub(crate) async fn unanswered_agent(name: &str, prompt: &str) -> Agent {
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
@@ -218,8 +201,6 @@ pub(crate) async fn unanswered_agent(name: &str, prompt: &str) -> Agent {
     agent
 }
 
-/// A stub that answers every request with a 429 carrying `body` and no wait, so `complete`
-/// burns its whole retry budget on it at once.
 async fn rate_limited_stub(attempts: usize, body: &str) -> String {
     let limited = format!(
         "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\nretry-after: 0\r\nconnection: close\r\n\r\n{{\"error\":{{\"message\":\"{body}\"}}}}"
@@ -227,12 +208,10 @@ async fn rate_limited_stub(attempts: usize, body: &str) -> String {
     serve_raw(vec![limited; attempts]).await
 }
 
-/// A stub that answers one request with a finished SSE reply.
 async fn answering_stub(text: &str) -> String {
     answering_stub_times(text, 1).await
 }
 
-/// A stub that answers `times` requests with a finished SSE reply.
 async fn answering_stub_times(text: &str, times: usize) -> String {
     let good = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",

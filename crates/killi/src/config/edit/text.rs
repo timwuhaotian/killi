@@ -1,10 +1,5 @@
 use std::ops::Range;
 
-/// The `[name]` table headers of a TOML text in file order, each with the range of lines
-/// (`str::lines` indices) the table covers: from its own header line to the next header's,
-/// or the end of the text. A header may carry spaces, quotes and a trailing comment
-/// (`[ providers.x ]  # note`), and lines inside multi-line strings — the `[prompt]` block's
-/// `system`, for one — are never headers.
 pub(super) fn table_spans(text: &str) -> Vec<(String, Range<usize>)> {
     let mut spans = Vec::new();
     let mut open: Option<&'static str> = None;
@@ -27,9 +22,6 @@ pub(super) fn table_spans(text: &str) -> Vec<(String, Range<usize>)> {
     spans
 }
 
-/// The name a table header line carries, or `None` when the line is not one: it must open
-/// with `[` (a `[[x]]` array's inner name reads the same) and close at the first `]` outside
-/// quoted key parts, with nothing after it but spaces and a comment.
 fn header_name(line: &str) -> Option<String> {
     let trimmed = line.trim_start();
     let bytes = trimmed.as_bytes();
@@ -63,9 +55,6 @@ fn header_name(line: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// The multi-line string delimiter (`'''` or `"""`) a line leaves open, if any: comments
-/// and single-line strings are stepped over, and a string that closes on the same line
-/// opens nothing.
 fn open_multi(line: &str) -> Option<&'static str> {
     let bytes = line.as_bytes();
     let mut single = None;
@@ -100,8 +89,6 @@ fn open_multi(line: &str) -> Option<&'static str> {
     None
 }
 
-/// The table a line belongs to, among `table_spans`' result: the last header at or above
-/// the line, or `None` before the first header.
 pub(super) fn table_of(spans: &[(String, Range<usize>)], line: usize) -> Option<&str> {
     spans
         .iter()
@@ -110,8 +97,6 @@ pub(super) fn table_of(spans: &[(String, Range<usize>)], line: usize) -> Option<
         .map(|(name, _)| name.as_str())
 }
 
-/// The first part of the key a `key = value` line sets, unquoted: `tool_names` for
-/// `tool_names.bash = "run_command"`. `None` for blank lines, comments and headers.
 pub(super) fn line_key(line: &str) -> Option<&str> {
     let line = line.trim_start();
     if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
@@ -122,8 +107,6 @@ pub(super) fn line_key(line: &str) -> Option<&str> {
     Some(first.trim_matches(|c| c == '"' || c == '\''))
 }
 
-/// Whether a TOML line sets `key`, and not a longer key that starts with it: `swarm = true`
-/// counts for `swarm`, `swarm_parallel = 8` does not.
 pub(super) fn sets_key(line: &str, key: &str) -> bool {
     line.strip_prefix(key).is_some_and(|rest| {
         rest.is_empty()

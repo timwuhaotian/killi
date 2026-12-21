@@ -1,15 +1,10 @@
-//! Unisound's MaaS API: OpenAI-compatible models on `maas-api.unisound.com`.
-
 use super::*;
 use anyhow::Result;
 
-/// Where Unisound's models answer.
 pub const BASE_URL: &str = "https://maas-api.unisound.com/v1";
 
-/// What `/provider unisound` writes, said before the key is asked.
 pub const ABOUT: &str = "Writes a `unisound` provider on the OpenAI API at https://maas-api.unisound.com/v1 with the key, or repairs the one the config has; a wrong one shows as HTTP 401 on the first request.";
 
-/// The configured provider that is Unisound: the one on Unisound's API.
 pub fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -17,13 +12,10 @@ pub fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with("https://maas-api.unisound.com"))
 }
 
-/// `/provider unisound`: writes the provider and its models with `api_key`. A Unisound
-/// provider the config has already is repaired: it gets the preset's API and URL.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
 
-/// The provider and models the preset writes: the OpenAI API on Unisound's URL and the U2 model.
 fn additions(api_key: &str) -> Additions {
     let mut provider = toml::Table::new();
     provider.insert("type".into(), "openai".into());
@@ -57,7 +49,6 @@ fn u2(id: &'static str, display: &'static str) -> NewModel {
 mod tests {
     use super::*;
 
-    /// The preset, rendered into an empty config the way `add_models` writes it.
     fn written() -> String {
         let (out, _, _, added) = models::with_models("", &additions("sk-test")).unwrap();
         assert_eq!(added, ["unisound/u2-flash"]);

@@ -69,7 +69,7 @@ fn an_ambiguous_match_names_the_lines_it_was_found_on() {
         "{}",
         err(&many)
     );
-    // A match found only after normalizing (a trailing space) is located in the original.
+
     let loose = run(
         "a\nx  \nb\nx\n",
         json!({"edits": [{"old_string": "x \n", "new_string": "y"}, {"old_string": "a", "new_string": "c"}]}),
@@ -100,8 +100,6 @@ fn a_missing_match_points_at_the_closest_line() {
 
 #[test]
 fn a_missing_match_names_the_line_that_contains_it() {
-    // The first line of the old string was taken from the middle of one long line: no
-    // line is close in edit distance, but one contains it.
     let text = "fn main() {\n    render(<div className=\"h-full bg-primary transition-all\">\n}\n";
     let err = run(
         text,
@@ -267,8 +265,7 @@ fn a_miss_on_a_huge_file_returns_fast() {
         err.contains("closest line is line 200001"),
         "a line with the same shape is still found: {err}"
     );
-    // Generous, so the bound holds under a busy test run; a full Levenshtein scan over
-    // 200k lines takes far longer than this in a debug build.
+
     assert!(
         started.elapsed() < std::time::Duration::from_secs(10),
         "took {:?}",

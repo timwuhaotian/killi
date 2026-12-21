@@ -1,36 +1,26 @@
-//! The live area: the rows under the conversation, and where the cursor goes in them.
-
 use super::super::*;
 
 impl App {
-    /// The live area's rows and where the cursor goes in them, padded above with blank rows so
-    /// it ends on the bottom row of a screen the conversation doesn't fill yet.
     pub(in crate::tui) fn live(&mut self) -> (Vec<String>, usize, usize) {
         let width = self.width;
         let mut rows: Vec<String> = Vec::new();
-        // Rows that go first when the live area runs past the window: the task list, then
-        // the queue, then the streaming preview, the /btw block and the peer rows. The
-        // running calls, the spinner and the retry countdown never go.
+
         let mut shrink_tasks: Vec<usize> = Vec::new();
         let mut todo_rows = None;
         let mut shrink_queue: Vec<usize> = Vec::new();
         let mut shrink_head: Vec<usize> = Vec::new();
-        // A blank row, unless the row above is blank already: it keeps the parts of the live
-        // area, and the live area and the conversation, from touching.
+
         let space = |rows: &mut Vec<String>| {
             if rows.last().map_or(!self.last_blank, |row| !row.is_empty()) {
                 rows.push(String::new());
             }
         };
         if let Some((prompt, _)) = &self.held_prompt {
-            // As `commit_prompt` prints it, so nothing moves when it is printed.
             space(&mut rows);
             rows.extend(prompt_rows(prompt, width));
             rows.push(String::new());
         }
         if !self.partial.is_empty() {
-            // Preview touches the scrollback without this: `draw` prints pending rows
-            // then the live rows with no gap of its own.
             space(&mut rows);
             let cached = match &self.preview_cache {
                 Some((tail, cached_width, cached_gen, preview))
@@ -67,7 +57,7 @@ impl App {
         }
         if let Some(started) = self.busy {
             let frame = QUARTER[self.spinner % QUARTER.len()];
-            // Work in flight continues the tool rows above it, but prose gets a blank row first.
+
             if !rows.is_empty() || matches!(self.last_kind, Kind::Text | Kind::Note) {
                 space(&mut rows);
             }
@@ -78,8 +68,6 @@ impl App {
             };
             for running in self.running.iter().filter(|r| !waiting_on_you(r)).take(5) {
                 if let Some(swarm) = self.swarm.as_ref().filter(|s| s.id == running.id) {
-                    // A panel, not one more tool row: the lines its finished subagents left
-                    // above look like its own rows.
                     space(&mut rows);
                     rows.extend(swarm.rows(width, self.spinner, (self.height / 3).clamp(6, 14)));
                     continue;
@@ -103,9 +91,7 @@ impl App {
                     width.saturating_sub(14),
                 );
                 shrink_head.push(rows.len());
-                // The question is the human's own and waits on the model, so the row wears
-                // the human's mark and reads as the head of the block it becomes: the
-                // question in bold, not a tool call's summary.
+
                 rows.push(fit(
                     &format!(
                         "{BOLD}{FIN}❯{RESET} {BOLD}{FIN}btw{RESET} {BOLD}{question}{RESET}{DIM} · {}{RESET}",
@@ -118,8 +104,6 @@ impl App {
             rows.extend(self.peer_rows(frame, width));
             shrink_head.extend(peers..rows.len());
             if self.asking.is_none() {
-                // The action word never touches the tool rows or the conversation; the
-                // elapsed time and the interrupt hint sit on their own row under it.
                 space(&mut rows);
                 let retry = self.retry.map(|(attempt, until)| {
                     (attempt, until.saturating_duration_since(Instant::now()))
@@ -219,9 +203,6 @@ impl App {
             shrink_tasks.extend((tasks..rows.len()).rev());
         }
         if self.picker.is_some() && self.theme_before_preview.is_some() {
-            // The /theme specimen stands where the conversation's newest rows would, above
-            // the prompt, in the colors being previewed; a short window takes its rows from
-            // the bottom, so its header and swatches are the last of it to go.
             let specimen = rows.len();
             space(&mut rows);
             rows.extend(self.theme_specimen_rows(width));
@@ -252,7 +233,7 @@ impl App {
         } else {
             format!("{FIN}❯{RESET} ")
         };
-        // An empty prompt shows the suggestion as its placeholder instead.
+
         let ghost = self
             .ghost()
             .filter(|_| !self.editor.is_empty())
@@ -261,8 +242,6 @@ impl App {
         if let Some(hint) = self.placeholder() {
             input[0] = fit(&format!("{FIN}❯{RESET} {hint}"), width);
         } else if self.completing() {
-            // A paused draft carries the island a cell after the cursor, where the
-            // continuation will show; with no room left on that row it goes without.
             let island = self.completing_island();
             if cursor_col + 1 + text::width(&island) <= width {
                 input[cursor_row].push(' ');
@@ -364,8 +343,6 @@ impl App {
             rows.push(hint_row(&hints, width));
         }
         if let Some(asking) = &self.asking {
-            // While an answered question is revisited, its text and given answer stand
-            // above its options; the waiting question's text is in the scrollback already.
             let past = self
                 .ask_view
                 .and_then(|view| self.ask_past.get(view))
@@ -484,9 +461,7 @@ impl App {
                 });
                 rows.remove(i);
             }
-            // Shrinking takes todo rows from the bottom, the `more` row first; put it back
-            // in place of the last surviving task, so the hidden count and the row a
-            // double-click lands on stay the ones on screen.
+
             if todo_dropped {
                 match todo_rows {
                     Some((first, last)) if first < last => {
@@ -513,7 +488,7 @@ impl App {
                 }
             }
             cursor.0 -= gone;
-            // Every row that shrinks away is above the prompt.
+
             input_rows.top -= gone;
             excess = rows.len().saturating_sub(self.height - 1);
         }
@@ -526,8 +501,7 @@ impl App {
             cursor.0 -= cut;
             input_rows.top -= cut;
         }
-        // Inline, the area is padded down to the bottom row. Fullscreen, the view above fills
-        // that room, unless killi's K turns in it while a fresh session waits.
+
         let pad = match (self.fullscreen, self.idle_mark.is_some()) {
             (false, _) => padding(
                 self.height,

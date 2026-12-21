@@ -1,8 +1,5 @@
 use super::super::*;
 
-/// One line of code with comments, strings, numbers and keywords colored; a rich language
-/// (see `Lang::rich`) also gets its types, calls, lifetimes and attributes colored. State
-/// never crosses a line, so a block comment or string spanning lines colors each on its own.
 pub fn highlight(lang: Lang, line: &str) -> String {
     if lang == Lang::Diff {
         let color = match line.chars().next() {

@@ -1,26 +1,17 @@
-//! The /image flow: with an `[image]` table it asks what to draw and starts the call;
-//! without one it first walks the setup — a service, its model, its key, a size — writes
-//! the table, and then goes on with the picture the user asked for.
-
 use super::super::*;
 use super::image_options;
 
-/// One setup answer still to come, in the order they are asked.
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::tui) enum ImageStep {
-    /// The service list is open, or about to be answered by name.
     Pick,
     BaseUrl,
     Model,
     Key,
     Size,
-    /// Set up already: only the prompt is missing.
+
     Prompt,
 }
 
-/// The /image flow under way: the answers given so far, the `[image]` it started from for
-/// prefilling, and the prompt waiting for the setup to finish (`/image a cat` typed before
-/// any setup draws the cat once the answers are in).
 pub(in crate::tui) struct ImageFlow {
     pub(in crate::tui) step: ImageStep,
     pub(in crate::tui) base_url: Option<String>,
@@ -31,10 +22,7 @@ pub(in crate::tui) struct ImageFlow {
 }
 
 impl ImageFlow {
-    pub(in crate::tui) fn new(
-        current: crate::config::ImageConfig,
-        prompt: Option<String>,
-    ) -> Self {
+    pub(in crate::tui) fn new(current: crate::config::ImageConfig, prompt: Option<String>) -> Self {
         Self {
             step: ImageStep::Pick,
             base_url: None,
@@ -46,8 +34,6 @@ impl ImageFlow {
     }
 }
 
-/// The services the setup offers: a name, its base URL and a model to prefill, all edited
-/// as the answers come in. "custom" asks for its URL instead.
 pub(in crate::tui) const IMAGE_PRESETS: &[(&str, &str, &str)] = &[
     ("openai", "https://api.openai.com/v1", "gpt-image-1"),
     ("xai", "https://api.x.ai/v1", "grok-2-image"),
@@ -60,13 +46,7 @@ pub(in crate::tui) const IMAGE_PRESETS: &[(&str, &str, &str)] = &[
 ];
 
 impl App {
-    /// /image with no `[image]` table (or `/image config`): pick a service, then answer for
-    /// its model, key and size. The finished setup goes to the config as `Input::Image`.
-    pub(in crate::tui) fn open_image_picker(
-        &mut self,
-        config: &Config,
-        prompt: Option<String>,
-    ) {
+    pub(in crate::tui) fn open_image_picker(&mut self, config: &Config, prompt: Option<String>) {
         let selected = IMAGE_PRESETS
             .iter()
             .position(|(_, base, _)| {
@@ -81,8 +61,6 @@ impl App {
         ));
     }
 
-    /// A service picked from that list: presets fill the base URL and prefill a model;
-    /// "custom" asks for the URL first.
     pub(in crate::tui) fn image_pick(&mut self, preset: &str) {
         let Some(mut flow) = self.image.take() else {
             return;
@@ -121,7 +99,6 @@ impl App {
         self.image_ask("Image model:", Some(&prefill), false);
     }
 
-    /// /image all set up but with nothing to draw yet: ask for the prompt.
     pub(in crate::tui) fn image_prompt(&mut self, current: crate::config::ImageConfig) {
         let mut flow = ImageFlow::new(current, None);
         flow.step = ImageStep::Prompt;
@@ -129,7 +106,6 @@ impl App {
         self.image_ask("What should it draw?", None, false);
     }
 
-    /// One question of the flow, as /web-search-config asks them.
     fn image_ask(&mut self, text: &str, prefill: Option<&str>, secret: bool) {
         self.search_question(text, Vec::new());
         if secret {
@@ -140,8 +116,6 @@ impl App {
         }
     }
 
-    /// One answer of the flow, checked as it comes in; the size is the last, and hands the
-    /// setup (and the prompt waiting on it) to `Input::Image`.
     pub(in crate::tui) fn image_answer(&mut self, answer: &str, secret: bool) {
         let Some(mut flow) = self.image.take() else {
             return;
@@ -174,8 +148,6 @@ impl App {
             }
             ImageStep::Model => {
                 if answer.is_empty() {
-                    // The bare Enter that picks no option lands here with the prefill gone:
-                    // ask again rather than save a setup that can't draw.
                     self.error("Name the image model, such as gpt-image-1.");
                     self.image = Some(flow);
                     return self.image_ask("Image model:", None, false);
@@ -192,14 +164,15 @@ impl App {
             }
             ImageStep::Key => {
                 flow.step = ImageStep::Size;
-                // Only OpenAI's API takes a `size`; another service may refuse the field,
-                // so only its preset (or a size already configured) is prefilled.
-                let size = flow.current.size.clone().unwrap_or_else(|| {
-                    match flow.base_url.as_deref() {
-                        Some("https://api.openai.com/v1") => "1024x1024".into(),
-                        _ => String::new(),
-                    }
-                });
+
+                let size =
+                    flow.current
+                        .size
+                        .clone()
+                        .unwrap_or_else(|| match flow.base_url.as_deref() {
+                            Some("https://api.openai.com/v1") => "1024x1024".into(),
+                            _ => String::new(),
+                        });
                 flow.key = (!answer.is_empty()).then(|| answer.to_string());
                 self.image = Some(flow);
                 self.image_ask(
@@ -239,13 +212,7 @@ impl App {
         }
     }
 
-    /// Starts a generation beside the session; its answer lands in the input loop, which
-    /// reports the saved path. One at a time.
-    pub(in crate::tui) fn start_image(
-        &mut self,
-        settings: crate::image::Settings,
-        prompt: String,
-    ) {
+    pub(in crate::tui) fn start_image(&mut self, settings: crate::image::Settings, prompt: String) {
         if self.image_gen.is_some() {
             self.notice("An image is already being generated; /image again once it lands.");
             return;
@@ -264,7 +231,6 @@ impl App {
     }
 }
 
-/// Whether `size` reads as two numbers joined by an x, the shape every images API takes.
 fn valid_size(size: &str) -> bool {
     let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     match size.split_once(['x', 'X']) {

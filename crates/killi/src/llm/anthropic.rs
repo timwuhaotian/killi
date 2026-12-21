@@ -1,5 +1,3 @@
-//! Anthropic Messages, also spoken by MiniMax and other Anthropic-compatible providers.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
@@ -47,8 +45,7 @@ pub(super) fn prepare(
         .into(),
     );
     let budget = claude.is_some_and(|v| v.budget_thinking());
-    // A model that cannot turn thinking off refuses `disabled`; leaving the field out lets its
-    // default (adaptive) stand instead of failing the whole request.
+
     if !matches!(model.thinking, Thinking::Off) || claude.is_none_or(ClaudeVersion::can_disable) {
         for (key, value) in thinking_params(&model.thinking, budget, max_tokens) {
             body.insert(key, value);
@@ -72,8 +69,6 @@ pub(super) fn prepare(
     })
 }
 
-/// Removes only the block named by a signature rejection, from the retry body alone, and
-/// returns the signature it carried, so later requests leave that block out too.
 pub(super) fn omit_rejected_thinking(body: &mut Vec<u8>, error: &str) -> Option<String> {
     fn retry_body(body: &[u8], error: &str) -> Option<(Vec<u8>, Option<String>)> {
         let (path, _) = error.split_once(": Invalid `signature` in `thinking` block")?;
@@ -99,7 +94,6 @@ pub(super) fn omit_rejected_thinking(body: &mut Vec<u8>, error: &str) -> Option<
     signature
 }
 
-/// Recognizes Claude model names, whose thinking rules differ from compatible providers'.
 #[derive(Debug, Clone, Copy)]
 struct ClaudeVersion {
     family: Family,
@@ -143,13 +137,10 @@ impl ClaudeVersion {
         })
     }
 
-    /// Older Claude models take a token budget; newer ones decide adaptively.
     fn budget_thinking(self) -> bool {
         self.major < 4 || (self.major == 4 && self.minor <= 5 && self.family != Family::Other)
     }
 
-    /// Whether Anthropic's table lets the model take `thinking: {"type": "disabled"}`:
-    /// Fable/Mythos and Opus/Sonnet from 5.5 on keep thinking on and answer a 400.
     fn can_disable(self) -> bool {
         match self.family {
             Family::Fable | Family::Mythos => false,
@@ -169,10 +160,6 @@ impl ClaudeVersion {
     }
 }
 
-/// Whether a compaction of `model`'s history must drop the signed thinking blocks it keeps
-/// with its tail: only a Claude whose thinking is adaptive lets its history go back without
-/// them. A budget-mode Claude, and an Anthropic-compatible provider like Kimi, rejects the
-/// request when the reasoning the history was built with is missing.
 pub(crate) fn drops_signed_thinking(model: &str) -> bool {
     ClaudeVersion::parse(model).is_some_and(|version| !version.budget_thinking())
 }
@@ -192,8 +179,6 @@ fn max_tokens(
     cap_output(model, messages, tools, max)
 }
 
-/// Kimi Code's encoding: budget tokens for older Claude models, adaptive thinking plus an
-/// effort for everything else, including Anthropic-compatible providers.
 fn thinking_params(thinking: &Thinking, budget: bool, max_tokens: u64) -> Vec<(String, Value)> {
     let effort = match thinking {
         Thinking::Off => return vec![("thinking".into(), json!({"type": "disabled"}))],
@@ -201,8 +186,6 @@ fn thinking_params(thinking: &Thinking, budget: bool, max_tokens: u64) -> Vec<(S
         Thinking::Effort(effort) => Some(effort.as_str()),
     };
     if budget {
-        // Anthropic's minimum explicit budget is 1024; below that, disable thinking rather than
-        // consume the entire response or emit an invalid budget.
         if max_tokens <= 1_024 {
             return vec![("thinking".into(), json!({"type": "disabled"}))];
         }
@@ -251,8 +234,6 @@ fn convert_tools(tools: &[Value], tool_names: &BTreeMap<String, String>) -> Valu
     converted.into()
 }
 
-/// Converts OpenAI-format history: tool results become user `tool_result` blocks, consecutive
-/// user turns merge (tool results first), and the last block carries a cache breakpoint.
 fn convert_messages(
     history: &[Value],
     claude: bool,
@@ -379,8 +360,7 @@ fn assistant_blocks(
         .iter()
         .map(|item| without_block_order(item))
         .collect();
-    // A chat reply can carry structured details Anthropic does not use beside its scalar
-    // reasoning. Only an emitted thinking block suppresses the scalar fallback.
+
     if blocks.is_empty()
         && !claude
         && let Some(text) = super::REASONING_KEYS
@@ -410,10 +390,6 @@ fn replayable_thought(item: &Value, claude: bool, dropped: &HashSet<String>) -> 
     }
 }
 
-/// Rebuilds a message's blocks in the order the stream delivered them, for one whose parser
-/// wrote that order down (`Parser::record_block_order`): the API binds each thinking block's
-/// signature to the blocks that preceded it, so hoisting them all to the front changes or
-/// loses the turn it signed.
 fn ordered_blocks(
     items: Option<&Vec<Value>>,
     thoughts: &[&Value],
@@ -478,8 +454,6 @@ fn ordered_blocks(
     Some(blocks)
 }
 
-/// A stored reasoning item without the block-order fields this adapter's parser added: they
-/// are killi's own, and the API takes thinking blocks verbatim.
 fn without_block_order(item: &Value) -> Value {
     let mut item = item.clone();
     if let Some(object) = item.as_object_mut() {
@@ -499,8 +473,6 @@ fn tool_use_block(call: &Value, tool_names: &BTreeMap<String, String>) -> Value 
     })
 }
 
-/// Appends `text` to the string in `field` in place, starting one if there is none yet. Building
-/// a new string per delta copies all the thinking so far each time.
 fn append(field: &mut Value, text: &str) {
     match field {
         Value::String(current) => current.push_str(text),
@@ -508,19 +480,16 @@ fn append(field: &mut Value, text: &str) {
     }
 }
 
-/// Routes streamed deltas to the content block they belong to.
 #[derive(Default)]
 pub(super) struct Parser {
     blocks: HashMap<u64, Block>,
     input: InputUsage,
     message_stop: bool,
-    /// The provider's `tool_names` inverted: the name the API sends back to the session's.
+
     names: BTreeMap<String, String>,
-    /// The reply's blocks in wire order, `"thinking"`, `"text"` or `"tool_use"`, unknown
-    /// blocks left out. Written onto the first thinking item at `finish`, where
-    /// `assistant_blocks` reads it back to replay the blocks where the API signed them.
+
     order: Vec<&'static str>,
-    /// Characters each text block contributed to the reply's text, in block order.
+
     texts: Vec<usize>,
 }
 
@@ -532,10 +501,6 @@ impl Parser {
         }
     }
 
-    /// Writes the streamed block order onto the reply's first thinking item, where the replay
-    /// reads it: the API binds each thinking block's signature to the blocks before it, so
-    /// hoisting them all to the front changes the turn it signed. A message the plain order
-    /// would replay as delivered carries no fields for it.
     fn record_block_order(&self, reply: &mut Reply) {
         if self.order.len() < 2 || !self.order.contains(&"thinking") {
             return;
@@ -571,15 +536,12 @@ impl Parser {
     }
 }
 
-/// Input token counts. Anthropic reports them in `message_start`; MiniMax sends placeholders
-/// there and the real counts in `message_delta`, so later values replace earlier ones.
 #[derive(Default)]
 struct InputUsage {
     fresh: u64,
     written: u64,
     read: u64,
-    /// Whether any usage block named `cache_read_input_tokens`: a server that leaves it out
-    /// reports no cache count at all.
+
     read_reported: bool,
 }
 

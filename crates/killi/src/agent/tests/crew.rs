@@ -1,12 +1,8 @@
-//! Swarms: how many subagents one call runs at once.
-
 use super::*;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// A stub that answers every request with a finished SSE reply, records how many requests
-/// were in flight at once, and holds each one for `hold` so overlap is visible.
 async fn concurrent_stub(hold: Duration) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -1,6 +1,5 @@
 use super::*;
 
-/// A tiny MCP server in bash: answers initialize, tools/list and tools/call.
 const SERVER: &str = r#"while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
@@ -10,8 +9,6 @@ const SERVER: &str = r#"while IFS= read -r line; do
   esac
 done"#;
 
-/// A server whose one tool needs an argument: for what a model is told when it can't
-/// say what the tool takes.
 const NEEDS: &str = r#"while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
@@ -21,7 +18,6 @@ const NEEDS: &str = r#"while IFS= read -r line; do
   esac
 done"#;
 
-/// A server that rejects every call as invalid params, whatever arguments it was sent.
 const STRICT: &str = r#"while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
@@ -173,8 +169,6 @@ fn arguments_accept_an_object_or_a_string_holding_one() {
     );
 }
 
-/// Servers for the argument shape: `n` runs a tool that needs one, `s` rejects every
-/// call as invalid params, and `t` runs a tool that needs none.
 fn needs() -> Mcp {
     Mcp {
         servers: BTreeMap::from([
@@ -234,7 +228,7 @@ async fn a_call_without_arguments_names_what_the_tool_takes() {
         "{}",
         malformed.text
     );
-    // A well-formed call still runs, and a tool that takes nothing needs no arguments.
+
     assert_eq!(
         mcp.run(
             &json!({"server": "n", "tool": "greet", "arguments": {"name": "kil"}}),
@@ -346,7 +340,6 @@ async fn gateway_lists_then_calls() {
     assert!(mcp.run(&json!({"server": "nope"}), false).await.is_error);
 }
 
-/// A server that answers initialize and then nothing: every later request hangs.
 const HANGING: &str = r#"while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
@@ -605,7 +598,6 @@ fn bash_server(name: &str, script: &str, timeout_ms: u64, cwd: &Path) -> Mcp {
     }
 }
 
-/// Answers initialize, then stops reading its input.
 const DEAF: &str = r#"IFS= read -r line
 id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
 printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
@@ -732,7 +724,6 @@ done"#;
     }
 }
 
-/// A broker that answers every launch line with `answer`.
 fn fake_broker(socket: &Path, answer: &'static str) {
     crate::broker::ensure_socket_dir(socket, "broker socket").unwrap();
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
@@ -822,8 +813,6 @@ async fn an_eager_server_that_never_starts_is_reported_in_time() {
     assert!(problems[0].contains("didn't start"), "{problems:?}");
 }
 
-/// An HTTP MCP server that hands out a new session at each initialize and answers 404 to any
-/// other session; `current` set to `None` stands for the server restarting.
 struct SessionServer {
     url: String,
     current: Arc<Mutex<Option<String>>>,

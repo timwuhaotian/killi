@@ -1,19 +1,12 @@
-//! What a compaction must carry or reset beyond the summary: the state killi holds for the
-//! model, and the guards that assumed the old messages were still in view.
-
 use std::sync::Arc;
 
 use super::super::compact::{EMPTY_SUMMARY, SUMMARY_NOT_RUN, summary_follow_up};
 use super::*;
 
-/// An agent with a system prompt and one request, talking to a stub that answers `times`
-/// summary requests.
 async fn compactable(name: &str, times: usize) -> Agent {
     compactable_as(name, "test", times).await
 }
 
-/// An agent with a system prompt and one request, talking to a stub that answers `times`
-/// summary requests, as `model`, the name it goes by on the wire.
 async fn compactable_as(name: &str, model: &str, times: usize) -> Agent {
     let url = answering_stub_times("summary", times).await;
     let mut client = test_client_at("primary", &url);
@@ -217,7 +210,6 @@ fn resume_says_which_killi_version_started_the_session() {
     );
     drop(agent);
 
-    // A log this build wrote reads as its own, and one too old to carry a version is silent.
     let quiet = Rc::new(RefCell::new(Vec::new()));
     let seen = quiet.clone();
     let sink: Sink = Rc::new(move |event| {
@@ -285,7 +277,7 @@ async fn a_resumed_compacted_session_keeps_its_floor_and_does_not_compact_again(
         resumed.compact_floor, floor,
         "the floor survives the resume"
     );
-    // What the first resumed request bills for the replayed history, as `account` sets it.
+
     resumed.stats.context = floor;
     resumed.accounted_messages = resumed.messages.len();
     assert!(
@@ -306,7 +298,7 @@ fn a_list_set_after_the_compaction_wins_over_the_one_it_recorded() {
         ]}),
         json!({"type": "message", "message": {"role": "assistant", "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "todo_write", "arguments": later.to_string()}}]}}),
         json!({"type": "message", "message": {"role": "tool", "tool_call_id": "t1", "content": "Task list updated: 1 open, 0 done."}}),
-        // A rewrite that isn't a compaction records no list and must not bring the old one back.
+
         json!({"type": "compaction", "cause": {"retracted": 9}, "messages": [
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "summary"},
@@ -334,7 +326,6 @@ fn a_list_set_after_the_compaction_wins_over_the_one_it_recorded() {
     assert_eq!(todos, ["ship it"]);
 }
 
-/// A project folder with `web/AGENTS.md` in it, and an agent working there.
 fn agent_with_nested_instructions(name: &str) -> (Agent, PathBuf) {
     let agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
     let root = agent.ctx.cwd.clone();
@@ -485,7 +476,6 @@ async fn a_turn_that_outgrows_the_window_twice_compacts_twice() {
     assert!(summary.contains("summary two"), "{summary}");
 }
 
-/// Appends one step to `agent`'s history: a reply that calls `read`, and the call's result.
 fn push_step(agent: &mut Agent, id: &str, result: &str) {
     agent
         .push(json!({"role": "assistant", "content": "", "tool_calls": [{"id": id, "type": "function", "function": {"name": "read", "arguments": format!("{{\"path\":\"{id}\"}}")}}]}))
@@ -638,7 +628,7 @@ async fn a_request_typed_inside_the_kept_steps_is_listed_once() {
     );
     assert_eq!(agent.messages[3]["content"], "now test it");
     assert_eq!(agent.user_prompts(), ["build it", "now test it"]);
-    // The next compaction moves it into the list, still once.
+
     push_step(&mut agent, "big", &"y".repeat(60_000));
     push_step(&mut agent, "last", "ok");
     agent.compact(None).await.unwrap();
@@ -698,8 +688,6 @@ async fn a_small_conversation_keeps_at_most_a_quarter_of_itself() {
     );
 }
 
-/// One SSE reply whose single delta is `delta`, ending with `finish`, that bills `prompt`
-/// input tokens.
 fn reply_with(delta: Value, finish: &str, prompt: u64) -> String {
     format!(
         "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
@@ -708,7 +696,6 @@ fn reply_with(delta: Value, finish: &str, prompt: u64) -> String {
     )
 }
 
-/// A reply that calls `bash` as `id`, after reasoning, with the provider's data on the call.
 fn bash_reply(id: &str, prompt: u64) -> String {
     reply_with(
         json!({"reasoning_content": "look first", "tool_calls": [{
@@ -724,7 +711,6 @@ fn text_reply(text: &str, prompt: u64) -> String {
     reply_with(json!({"content": text}), "stop", prompt)
 }
 
-/// The agent's log entries of `kind`.
 fn logged(agent: &Agent, kind: &str) -> Vec<Value> {
     std::fs::read_to_string(&agent.session.log_path)
         .unwrap()
@@ -734,8 +720,6 @@ fn logged(agent: &Agent, kind: &str) -> Vec<Value> {
         .collect()
 }
 
-/// An agent with a system prompt and one request, on a stub that answers its requests with
-/// `replies` in turn and keeps their bodies.
 async fn agent_on(name: &str, replies: Vec<String>) -> (Agent, Arc<Mutex<Vec<String>>>) {
     let (url, bodies) = recording_stub(replies).await;
     let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
@@ -753,7 +737,10 @@ async fn agent_on(name: &str, replies: Vec<String>) -> (Agent, Arc<Mutex<Vec<Str
 async fn a_summary_answered_with_a_tool_call_is_asked_again_after_the_calls_result() {
     let (mut agent, bodies) = agent_on(
         "compact-reask-call",
-        vec![ok(&bash_reply("s1", 100)), ok(&text_reply("Goal: ship it", 108))],
+        vec![
+            ok(&bash_reply("s1", 100)),
+            ok(&text_reply("Goal: ship it", 108)),
+        ],
     )
     .await;
     agent.compact(None).await.unwrap();
@@ -771,7 +758,10 @@ async fn a_summary_answered_with_a_tool_call_is_asked_again_after_the_calls_resu
     assert_eq!(again.len(), first.len() + 2, "{again:?}");
     let reply = &again[first.len()];
     assert_eq!(reply["role"], "assistant");
-    assert_eq!(reply["reasoning_content"], "look first", "reasoning as it came");
+    assert_eq!(
+        reply["reasoning_content"], "look first",
+        "reasoning as it came"
+    );
     assert_eq!(reply["tool_calls"][0]["id"], "s1");
     assert_eq!(
         again[first.len() + 1],
@@ -780,8 +770,16 @@ async fn a_summary_answered_with_a_tool_call_is_asked_again_after_the_calls_resu
     );
     assert_eq!(agent.stats.requests, 2);
     assert_eq!(agent.stats.usage.prompt, 208, "both replies are accounted");
-    assert!(logged(&agent, "warn").is_empty(), "{:?}", logged(&agent, "warn"));
-    assert_eq!(logged(&agent, "usage").len(), 2, "2 summary requests logged");
+    assert!(
+        logged(&agent, "warn").is_empty(),
+        "{:?}",
+        logged(&agent, "warn")
+    );
+    assert_eq!(
+        logged(&agent, "usage").len(),
+        2,
+        "2 summary requests logged"
+    );
     let summary = agent.messages[1]["content"].as_str().unwrap();
     assert!(summary.contains("Goal: ship it"), "{summary}");
     assert!(
@@ -822,7 +820,11 @@ fn the_follow_up_carries_the_reply_as_the_history_would_store_it() {
         ..Default::default()
     };
     let again = summary_follow_up(&request, &reply);
-    assert_eq!(&again[..request.len()], &request[..], "the same request first");
+    assert_eq!(
+        &again[..request.len()],
+        &request[..],
+        "the same request first"
+    );
     assert_eq!(again.len(), request.len() + 3);
     let stored = &again[request.len()];
     assert_eq!(stored["role"], "assistant");
@@ -834,10 +836,19 @@ fn the_follow_up_carries_the_reply_as_the_history_would_store_it() {
         ]),
         "items verbatim, in order"
     );
-    assert!(stored.get("content").is_none(), "no text came, so none is stored");
+    assert!(
+        stored.get("content").is_none(),
+        "no text came, so none is stored"
+    );
     let calls = stored["tool_calls"].as_array().unwrap();
-    assert_eq!(calls[0]["id"], "call_1", "an ID the provider left empty is filled in");
-    assert_eq!(calls[0]["extra_content"], json!({"google": {"thought_signature": "s"}}));
+    assert_eq!(
+        calls[0]["id"], "call_1",
+        "an ID the provider left empty is filled in"
+    );
+    assert_eq!(
+        calls[0]["extra_content"],
+        json!({"google": {"thought_signature": "s"}})
+    );
     assert_eq!(calls[0]["function"]["arguments"], "{\"command\":\"ls\"}");
     assert!(calls[1].get("extra_content").is_none());
     assert_eq!(
@@ -860,7 +871,11 @@ async fn a_summary_answered_with_tool_calls_twice_is_dropped_and_says_it_was_ask
     let before = agent.messages.to_vec();
     let error = agent.compact(None).await.unwrap_err();
     assert!(format!("{error:#}").contains("asked twice"), "{error:#}");
-    assert_eq!(bodies.lock().unwrap().len(), 2, "asked once more, no further");
+    assert_eq!(
+        bodies.lock().unwrap().len(),
+        2,
+        "asked once more, no further"
+    );
     let warns = logged(&agent, "warn");
     assert_eq!(warns.len(), 1, "{warns:?}");
     let message = warns[0]["message"].as_str().unwrap();
@@ -874,14 +889,16 @@ async fn a_summary_answered_with_tool_calls_twice_is_dropped_and_says_it_was_ask
         before,
         "the conversation is left as it was"
     );
-    assert!(logged(&agent, "compaction").is_empty(), "no rewrite was logged");
+    assert!(
+        logged(&agent, "compaction").is_empty(),
+        "no rewrite was logged"
+    );
     assert_eq!(logged(&agent, "usage").len(), 2);
     assert_eq!(agent.stats.requests, 2);
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn an_empty_or_reasoning_only_summary_is_asked_again_with_a_reminder() {
-    // An output-limit cut is the empty reply the client keeps; any other is retried there.
     let empty = reply_with(json!({"content": ""}), "length", 100);
     let reasoned = reply_with(json!({"reasoning_content": "only thinking"}), "length", 100);
     for (name, first) in [
@@ -913,7 +930,8 @@ async fn an_empty_or_reasoning_only_summary_is_asked_again_with_a_reminder() {
             &json!({"role": "user", "content": EMPTY_SUMMARY})
         );
         assert!(
-            EMPTY_SUMMARY.starts_with("<system-reminder>") && EMPTY_SUMMARY.ends_with("</system-reminder>"),
+            EMPTY_SUMMARY.starts_with("<system-reminder>")
+                && EMPTY_SUMMARY.ends_with("</system-reminder>"),
             "in killi's reminder form"
         );
         assert!(logged(&agent, "warn").is_empty(), "{name}");

@@ -1,21 +1,13 @@
-//! Embers round the working line's word: a few motes rising through the braille dots of a
-//! strip of cells on each side of the word, swaying as they go, in and out of sight once a
-//! trip, each in its own time. Pure arithmetic on the frame, like the rest of the banner, so
-//! the same frame is always the same picture; the timing follows the motes round tap's
-//! wordmark (`tap-shell/src/wordmark.rs`).
-
 use std::f32::consts::{PI, TAU};
 
 use super::{color, gradient, truecolor};
 
-/// Columns of embers on each side of the word.
 pub const FIELD: usize = 4;
-/// Embers on each side.
+
 const COUNT: usize = 6;
-/// Each dot's bit in a braille character, by its (column, row) in the cell.
+
 const BRAILLE: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
 
-/// The same few numbers for the same ember every time.
 fn noise(n: u32, salt: u32) -> f32 {
     let mut h = n.wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
     h ^= h >> 16;
@@ -26,8 +18,6 @@ fn noise(n: u32, salt: u32) -> f32 {
     h as f32 / 4_294_967_296.0
 }
 
-/// One ember, in cells across the strip and braille rows down it (-0.5 to 3.5), and how
-/// bright it is (0 to 1).
 struct Ember {
     x: f32,
     y: f32,
@@ -35,9 +25,6 @@ struct Ember {
     glow: f32,
 }
 
-/// Ember `index` of the `side` (0 left of the word, 1 right) at `frame` tenths of a second:
-/// rising through the strip's four rows over a trip of two to four seconds, swaying sideways,
-/// fading in and out over the trip.
 fn ember(index: usize, side: usize, frame: usize) -> Ember {
     let seed = (index + side * COUNT) as u32;
     let (pace, start, across, glow) = (
@@ -51,13 +38,11 @@ fn ember(index: usize, side: usize, frame: usize) -> Ember {
     Ember {
         x: (across * FIELD as f32 + sway).clamp(0.0, FIELD as f32 - 0.01),
         y: 3.5 - 4.0 * trip,
-        lit: (PI * trip).sin().powf(1.5) * (0.45 + 0.55 * glow),
+        lit: (PI * trip).sin().powf(1.5) * (0.32 + 0.38 * glow),
         glow,
     }
 }
 
-/// The strip of `FIELD` cells on `side` of the word at `frame`: braille dots where the embers
-/// are, each cell in the gradient at its brightest ember's light, and spaces elsewhere.
 pub fn field(frame: usize, side: usize) -> String {
     let mut cells = vec![(0u32, 0.0f32, 0.0f32); FIELD];
     for index in 0..COUNT {
@@ -91,7 +76,6 @@ pub fn field(frame: usize, side: usize) -> String {
 mod tests {
     use super::*;
 
-    /// The strip with its escapes off.
     fn plain(styled: &str) -> String {
         let mut out = String::new();
         let mut chars = styled.chars();

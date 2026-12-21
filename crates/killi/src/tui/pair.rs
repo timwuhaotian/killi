@@ -1,8 +1,5 @@
 use super::*;
 
-/// `/pair ...` while the agent is idle (while one drives, `run_local` stops it or says where
-/// it stands): bare starts the setup, `mentor|executor` reconfigures a role, `stop` ends
-/// the pair, `resume` drives on, and empty or `status` says where it stands.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn pair_command(
     app: &mut App,
@@ -64,7 +61,6 @@ pub(super) async fn pair_command(
     Ok(())
 }
 
-/// Where the pair stands, or that none does.
 fn pair_status(app: &mut App, agent: &Agent) {
     match agent.pair_status() {
         Some(status) => {
@@ -77,9 +73,6 @@ fn pair_status(app: &mut App, agent: &Agent) {
     }
 }
 
-/// Starts the model pickers: both roles for a new pair, one role for
-/// `/pair mentor|executor`. Each pick opens the next picker; the last one waits for the
-/// task, or saves the role when only reconfiguring.
 fn pair_setup_start(app: &mut App, config: &Config, config_only: Option<Role>) {
     let role = config_only.unwrap_or(Role::Mentor);
     let remembered = app.pair_cfg.clone();
@@ -103,7 +96,6 @@ fn pair_setup_start(app: &mut App, config: &Config, config_only: Option<Role>) {
     app.open_pair_model_picker(config, role, &model);
 }
 
-/// The remembered model, or the session's own for a first pair.
 fn pair_default_model(remembered: &str, current: &str) -> String {
     if remembered.is_empty() {
         current.to_string()
@@ -112,8 +104,6 @@ fn pair_default_model(remembered: &str, current: &str) -> String {
     }
 }
 
-/// The remembered effort when the model still offers it, else the session's own, else the
-/// middle of what the model offers.
 fn pair_default_effort(config: &Config, alias: &str, remembered: &str, current: &str) -> String {
     let efforts = config.efforts(alias);
     for effort in [remembered, current] {
@@ -124,8 +114,6 @@ fn pair_default_effort(config: &Config, alias: &str, remembered: &str, current: 
     efforts.get(efforts.len() / 2).cloned().unwrap_or_default()
 }
 
-/// A /pair setup's pick: stores it and opens the next picker, or finishes the setup.
-/// A pick for another step is stale — the setup moved on — and is dropped.
 pub(super) fn pair_pick(app: &mut App, config: &Config, role: Role, pick: &str, effort: bool) {
     enum Next {
         Effort(Role, String, String),
@@ -223,7 +211,6 @@ pub(super) fn pair_pick(app: &mut App, config: &Config, role: Role, pick: &str, 
     }
 }
 
-/// Starts the pair the setup readied on the typed task.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn pair_kickoff(
     app: &mut App,
@@ -277,9 +264,6 @@ pub(super) async fn pair_kickoff(
     .await
 }
 
-/// Drives the pair: `run_turn` carries each stretch, Esc pauses it, a typed message hands a
-/// replan to the mentor and drives on, and /pair stop ends it. `shown` holds the kickoff or
-/// the interjection a resume answers; `snapshot` takes the /undo tree once, at kickoff.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn pair_turn(
     app: &mut App,
@@ -306,7 +290,6 @@ pub(super) async fn pair_turn(
     app.live_turn(Some(&live));
     let before = agent.pair_split();
     if snapshot && let Some(work) = snapshots.start_take() {
-        // Sequential, before either role runs: the tree predates every change the pair makes.
         let tree = tokio::task::spawn_blocking(move || work.run())
             .await
             .map_err(|e| anyhow::anyhow!("the snapshot task ended: {e}"))
@@ -369,8 +352,7 @@ pub(super) async fn pair_turn(
         }
         app.pair_ctl = None;
     }
-    // Nothing queues for the session's own agent while a pair drives: typed messages and
-    // skills interject to the mentor instead, so the queue and the steer box stay empty.
+
     if let (Some(before), Some(after)) = (before, after) {
         let total = |counts: &[RoleCounts; 2]| {
             (

@@ -1,8 +1,3 @@
-//! Images for the model: the media type an extension claims, a check of the bytes against it,
-//! and a large image shrunk to a JPEG by `sips`, ImageMagick or ffmpeg before it is sent. A
-//! shrinker runs in a session of its own under a deadline, so a hung converter is killed with
-//! everything it started instead of freezing the session.
-
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::DirBuilderExt;
@@ -14,7 +9,6 @@ use base64::Engine;
 
 use crate::tools::{Context, Output, OwnSession, Tracked, track};
 
-/// The media type of an image file the model can be shown, by its extension.
 pub fn image_type(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -25,31 +19,24 @@ pub fn image_type(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// Large images are shrunk to at most 1568 pixels on the long side.
 const SHRINK_ABOVE: u64 = 500 * 1024;
-/// Above this size an image that could not be shrunk is not sent whole: base64 would make it
-/// larger still, and no model needs it at that size. `bash` can shrink it first.
+
 const UNSHRUNK_LIMIT: u64 = 4 * 1024 * 1024;
-/// How long a shrinker may take before it is killed.
+
 const SHRINK_TIMEOUT: Duration = Duration::from_secs(20);
-/// How often the blocking path checks whether its shrinker has exited.
+
 const SHRINK_POLL: Duration = Duration::from_millis(10);
 
-/// ImageMagick arguments to shrink into an 80-quality JPEG at most 1568px on the long side.
 #[cfg(any(test, not(target_os = "macos")))]
 fn imagemagick_args() -> [&'static str; 4] {
     ["-resize", "1568x1568>", "-quality", "80"]
 }
 
-/// An ffmpeg filter that shrinks the long side to at most 1568px, keeping the aspect ratio.
-/// The quotes keep the commas inside `min()` from splitting the filter chain.
 #[cfg(any(test, not(target_os = "macos")))]
 fn ffmpeg_filter() -> &'static str {
     "scale='min(1568,iw)':'min(1568,ih)':force_original_aspect_ratio=decrease"
 }
 
-/// ImageMagick (`tool` is `convert` or `magick`) on the first frame only, so an animated GIF
-/// gives one JPEG instead of one file per frame.
 #[cfg(any(test, not(target_os = "macos")))]
 fn imagemagick(tool: &str, full: &Path, out: &Path) -> Command {
     let mut input = full.as_os_str().to_owned();
@@ -59,7 +46,6 @@ fn imagemagick(tool: &str, full: &Path, out: &Path) -> Command {
     command
 }
 
-/// ffmpeg on the first frame only: an image file holds one frame.
 #[cfg(any(test, not(target_os = "macos")))]
 fn ffmpeg(full: &Path, out: &Path) -> Command {
     let mut command = Command::new("ffmpeg");
@@ -71,7 +57,6 @@ fn ffmpeg(full: &Path, out: &Path) -> Command {
     command
 }
 
-/// The commands that can shrink `full` into `out` as a JPEG, in the order to try them.
 #[cfg(target_os = "macos")]
 fn shrinkers(full: &Path, out: &Path) -> Vec<Command> {
     let mut sips = Command::new("/usr/bin/sips");
@@ -91,7 +76,6 @@ fn shrinkers(full: &Path, out: &Path) -> Vec<Command> {
     vec![sips]
 }
 
-/// The commands that can shrink `full` into `out` as a JPEG, in the order to try them.
 #[cfg(not(target_os = "macos"))]
 fn shrinkers(full: &Path, out: &Path) -> Vec<Command> {
     vec![
@@ -101,18 +85,15 @@ fn shrinkers(full: &Path, out: &Path) -> Vec<Command> {
     ]
 }
 
-/// How one shrinker run ended.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ran {
     Done,
-    /// It could not start, or exited with a failure; the next shrinker may still work.
+
     Failed,
-    /// It ran past its deadline and was killed; no other shrinker is tried.
+
     TimedOut,
 }
 
-/// `command` with no terminal and nothing to read, in a session of its own so `killpg`
-/// reaches whatever it starts.
 fn quiet(command: &mut Command) -> &mut Command {
     command
         .stdin(Stdio::null())
@@ -126,8 +107,6 @@ fn kill_group(pid: u32) {
     unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
 }
 
-/// Runs `command`, blocking the thread for at most `limit`. A child that can't be waited for
-/// is not killed: it may have been reaped already, and its pid handed to someone else.
 fn run_blocking(mut command: Command, limit: Duration) -> Ran {
     let Ok(mut child) = quiet(&mut command).spawn() else {
         return Ran::Failed;
@@ -148,8 +127,6 @@ fn run_blocking(mut command: Command, limit: Duration) -> Ran {
     }
 }
 
-/// A running shrinker. Dropping it before the shrinker is reaped, at the deadline or when the
-/// call is interrupted, kills its whole group.
 struct Shrinking {
     child: tokio::process::Child,
     _tracked: Option<Tracked>,
@@ -163,7 +140,6 @@ impl Drop for Shrinking {
     }
 }
 
-/// Runs `command` without blocking the runtime, for at most `limit`.
 async fn run_async(mut command: Command, limit: Duration) -> Ran {
     quiet(&mut command);
     let mut command = tokio::process::Command::from(command);
@@ -181,9 +157,6 @@ async fn run_async(mut command: Command, limit: Duration) -> Ran {
     }
 }
 
-/// A private folder for one shrink's output, removed with whatever a shrinker left in it.
-/// Its name is new to this call and it is created only if nothing holds that name, so no one
-/// else can plant or read the file a shrinker writes there.
 struct ShrinkDir(PathBuf);
 
 impl ShrinkDir {
@@ -216,7 +189,6 @@ impl Drop for ShrinkDir {
     }
 }
 
-/// `read` of an image, and a screenshot: the image attached for the model, or why it can't be.
 pub(in crate::tools) async fn read_image(
     ctx: &Context,
     path: &str,
@@ -242,7 +214,6 @@ pub(in crate::tools) async fn read_image(
     }
 }
 
-/// What the first bytes of a file say it is, when it claims to be `media_type`.
 fn detected_kind(head: &[u8]) -> Option<&'static str> {
     if head.starts_with(b"\x89PNG") {
         return Some("PNG");
@@ -259,8 +230,6 @@ fn detected_kind(head: &[u8]) -> Option<&'static str> {
     None
 }
 
-/// Refuses a file whose magic bytes don't match the media type its extension claimed. A Git
-/// LFS pointer says so explicitly, so the user pulls the real file instead of sending text.
 fn check_magic(name: &str, full: &Path, media_type: &str) -> Result<(), String> {
     let mut head = [0u8; 256];
     let n = fs::File::open(full)
@@ -298,7 +267,6 @@ fn check_magic(name: &str, full: &Path, media_type: &str) -> Result<(), String> 
     }
 }
 
-/// The size of an image whose bytes match `media_type`.
 fn checked_size(name: &str, full: &Path, media_type: &str) -> Result<u64, String> {
     check_magic(name, full, media_type)?;
     Ok(fs::metadata(full)
@@ -320,9 +288,6 @@ fn data_url(bytes: &[u8], media_type: &str) -> (String, usize) {
     )
 }
 
-/// The data URL for a large image once its shrinkers have run: the JPEG they made, or else the
-/// image as it is where that can be sent — below `UNSHRUNK_LIMIT`, and not on macOS, where a
-/// failed shrink (`sips` is always there) is reported instead.
 fn after_shrink(
     name: &str,
     full: &Path,
@@ -355,10 +320,6 @@ fn after_shrink(
     Ok(data_url(&read_whole(name, full)?, media_type))
 }
 
-/// An image file as a data URL for the model, and how many bytes it holds; a large one is
-/// shrunk to a JPEG when a shrinker is around. `name` is how errors refer to it. This blocks
-/// the thread while a shrinker runs, at most `SHRINK_TIMEOUT` per shrinker; everything that
-/// runs on the runtime uses `image_url_async` instead.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn image_url(name: &str, full: &Path, media_type: &str) -> Result<(String, usize), String> {
     let size = checked_size(name, full, media_type)?;
@@ -378,8 +339,6 @@ pub fn image_url(name: &str, full: &Path, media_type: &str) -> Result<(String, u
     after_shrink(name, full, media_type, size, ran, dir)
 }
 
-/// `image_url` without blocking the runtime: an interrupted call kills its shrinker. The tools
-/// and the TUI await it, so a hung shrinker doesn't freeze the screen.
 pub async fn image_url_async(
     name: &str,
     full: &Path,

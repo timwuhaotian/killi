@@ -1,19 +1,10 @@
 use super::*;
 
-/// Height from which the specimen shows the block-letter logo with its side lines, as the
-/// banner itself does; below it the wordmark stands in, so the sample rows keep their room.
 const LOGO_ROWS: usize = 34;
-/// Height from which every sample row shows; below it the working row goes, which the
-/// picker's own selection band already stands in for.
+
 const FULL_ROWS: usize = 28;
 
 impl App {
-    /// What the theme being previewed paints, while the /theme list is open: the header as
-    /// the banner draws it, a swatch for every color's job, then one of each element the
-    /// colors sit on — your message's band, finished and failed calls, a diff, prose and
-    /// code, a warning and the task marks — each built by the builders the conversation
-    /// itself uses, so the sample is the thing it samples. Drawn fresh on every frame in
-    /// the previewed theme, like the rest of the live area.
     pub(super) fn theme_specimen_rows(&self, width: usize) -> Vec<String> {
         let name = text::skin_name();
         let version = env!("CARGO_PKG_VERSION");
@@ -83,7 +74,6 @@ impl App {
             width,
         ));
         if self.height >= FULL_ROWS {
-            // A settled frame, not the live spinner's: the word shows whole, as it settles.
             rows.extend(
                 working_rows(40, Duration::from_secs(3), "working", "", "1.2k out", width)
                     .into_iter()

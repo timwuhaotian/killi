@@ -1,5 +1,3 @@
-//! The pickers: the lists killi offers and the flows behind them.
-
 use super::*;
 
 mod core;
@@ -14,9 +12,6 @@ pub(super) use image::ImageFlow;
 pub(super) use provider::{CustomFlow, ProviderFlow};
 pub(super) use search::SearchFlow;
 
-/// A session's row in the resume list: how it began and, once it has moved on, where it
-/// was left, so sessions of one folder that began alike (five tabs, one task shape) still
-/// read differently.
 pub(super) fn session_prompts(first: &str, last: &str) -> String {
     let (first, last) = (one_line(first), one_line(last));
     if first == last {
@@ -25,8 +20,6 @@ pub(super) fn session_prompts(first: &str, last: &str) -> String {
     format!("{} → {}", cut(&first, 32), cut(&last, 36))
 }
 
-/// The start of `text` that fits `max` columns, so Chinese gets as much of the row as
-/// English does; cutting by bytes would leave it a third.
 fn cut(text: &str, max: usize) -> &str {
     let mut wide = 0;
     for (at, c) in text.char_indices() {
@@ -42,8 +35,6 @@ fn one_line(prompt: &str) -> String {
     prompt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The /web-search-config list: each service behind `web_search`, what it needs, and a mark
-/// on the one in use.
 pub(super) fn search_options(
     current: &crate::config::SearchConfig,
 ) -> Vec<(String, String, PickerChoice)> {
@@ -64,8 +55,6 @@ pub(super) fn search_options(
     ]
 }
 
-/// The /image setup list: each service preset behind `/image`, what it calls, and a mark on
-/// the one in use.
 pub(super) fn image_options(
     current: &crate::config::ImageConfig,
 ) -> Vec<(String, String, PickerChoice)> {
@@ -98,7 +87,6 @@ pub(super) fn image_options(
         .collect()
 }
 
-/// What `/swarm ` offers: its two modes and a few subagent counts, each chosen into the prompt.
 pub(super) fn swarm_choices() -> Vec<Item> {
     let default = crate::config::DEFAULT_SWARM_PARALLEL;
     let mut counts = vec![4, 8, 16, 32];
@@ -126,7 +114,6 @@ pub(super) fn swarm_choices() -> Vec<Item> {
     items
 }
 
-/// The counts `/prune` offers to keep, from fewest to most, each removing something.
 pub(super) fn prune_choices(others: usize) -> Vec<usize> {
     [5, 10, 20, 50, 100, 200]
         .into_iter()

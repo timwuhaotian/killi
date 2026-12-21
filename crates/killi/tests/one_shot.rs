@@ -1,7 +1,3 @@
-//! What `killi -p` writes, run as the built binary against local providers: stdout carries
-//! only the reply that finished, and a reader that stops early (`killi -p … | head -1`) ends
-//! the run quietly, with the code a process killed by SIGPIPE has, never with a panic.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::process::ExitStatusExt;
@@ -10,7 +6,6 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// A scratch folder, removed when dropped.
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -28,14 +23,10 @@ impl Drop for Scratch {
     }
 }
 
-/// An OpenAI-compatible provider that streams `events` as its answer to every request;
-/// returns its base URL.
 fn provider(events: Vec<serde_json::Value>) -> String {
     serve(events, None)
 }
 
-/// `provider`, but the answer never ends: the connection stays open after `events`, and
-/// `sent` hears when they were written.
 fn serve(events: Vec<serde_json::Value>, sent: Option<mpsc::Sender<TcpStream>>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -75,12 +66,10 @@ fn serve(events: Vec<serde_json::Value>, sent: Option<mpsc::Sender<TcpStream>>) 
     url
 }
 
-/// A streamed piece of the reply.
 fn text(content: &str) -> serde_json::Value {
     serde_json::json!({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": null}]})
 }
 
-/// A reply streamed in full: `content`, its end, its usage.
 fn answer(content: &str) -> Vec<serde_json::Value> {
     vec![
         text(content),
@@ -90,7 +79,6 @@ fn answer(content: &str) -> Vec<serde_json::Value> {
     ]
 }
 
-/// `lines` lines of text: more than a pipe holds.
 fn long_answer(lines: usize) -> Vec<serde_json::Value> {
     answer(
         &(0..lines)
@@ -99,7 +87,6 @@ fn long_answer(lines: usize) -> Vec<serde_json::Value> {
     )
 }
 
-/// A reply cut by an error the provider won't retry: `content` streamed first.
 fn cut(content: &str) -> Vec<serde_json::Value> {
     vec![
         text(content),
@@ -107,8 +94,6 @@ fn cut(content: &str) -> Vec<serde_json::Value> {
     ]
 }
 
-/// `killi -p` under a scratch HOME whose model is `url`'s, with `backup`'s as its backup,
-/// its stdout and stderr piped.
 fn one_shot(home: &Path, url: &str, backup: Option<&str>) -> Child {
     let config = home.join(".killi");
     std::fs::create_dir_all(&config).unwrap();
@@ -192,7 +177,6 @@ fn closed_stdout_and_stderr_end_the_run_without_a_panic() {
     assert_eq!(status.code(), Some(141), "{status:?}");
 }
 
-/// Runs `child` to its end: its exit, stdout and stderr.
 fn finished(child: Child) -> (ExitStatus, String, String) {
     let output = child.wait_with_output().unwrap();
     (
@@ -206,7 +190,7 @@ fn finished(child: Child) -> (ExitStatus, String, String) {
 fn a_backup_after_a_cut_reply_prints_only_the_backup_reply() {
     let scratch = Scratch::new("discard-backup");
     let primary = provider(cut("The primary began to"));
-    // Long, so the turn isn't sent back for ending before a tool ran.
+
     let whole = format!("The backup's whole answer. {}", "All of it. ".repeat(20));
     let backup = provider(answer(&whole));
     let child = one_shot(&scratch.0, &primary, Some(&backup));
@@ -234,8 +218,6 @@ fn a_cut_reply_with_no_backup_prints_nothing_on_stdout() {
     );
 }
 
-/// Starts a run whose reply never ends, sends it `signal` once part of the reply arrived, and
-/// returns its exit, stdout and stderr, and its session log's records.
 fn signaled(
     name: &str,
     signal: libc::c_int,
@@ -245,7 +227,7 @@ fn signaled(
     let primary = serve(vec![text("Half of an answer")], Some(sent));
     let child = one_shot(&scratch.0, &primary, None);
     let _open = written.recv_timeout(Duration::from_secs(30)).unwrap();
-    // The text is on the wire; give killi a moment to read it.
+
     std::thread::sleep(Duration::from_millis(300));
     // SAFETY: signals a child this test started and still owns.
     unsafe { libc::kill(child.id() as libc::pid_t, signal) };

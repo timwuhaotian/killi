@@ -1,6 +1,5 @@
 use super::super::*;
 
-/// `code`, **bold**, *italic*, ~~struck~~ and [links](url) inside a line.
 pub(in crate::tui::text) fn inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let mut rest = text;
@@ -68,7 +67,6 @@ pub(in crate::tui::text) fn inline(text: &str) -> String {
     out
 }
 
-/// Inline code: text on a chip where 24-bit color can draw one softly, else in lagoon.
 pub(in crate::tui::text) fn code(span: &str) -> String {
     if truecolor() {
         format!("{CHIP}{span}{RESET}")
@@ -77,7 +75,6 @@ pub(in crate::tui::text) fn code(span: &str) -> String {
     }
 }
 
-/// The label, the address and the bytes used by a `[label](url)` at the start of `text`.
 fn link(text: &str) -> Option<(&str, &str, usize)> {
     let close = text.find("](")?;
     let label = &text[1..close];

@@ -1,6 +1,3 @@
-/// A language whose code blocks get colors. Rust and the JavaScript family (TypeScript
-/// included) get the full treatment — types and calls colored too — in code blocks and
-/// in an edit's diff; the rest keep the keyword, string and number colors in blocks.
 #[derive(Default, Clone, Copy, PartialEq)]
 pub enum Lang {
     #[default]
@@ -16,7 +13,6 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// The language of the file at `path`, by its extension.
     pub fn of_path(path: &str) -> Lang {
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
         match name.rsplit_once('.') {
@@ -25,7 +21,6 @@ impl Lang {
         }
     }
 
-    /// Whether the language gets types and calls colored, and its diff lines highlighted.
     pub fn rich(self) -> bool {
         matches!(self, Lang::Rust | Lang::Js)
     }
@@ -191,7 +186,6 @@ impl Lang {
         }
     }
 
-    /// The built-in type names that don't start with a capital.
     pub(super) fn types(self) -> &'static [&'static str] {
         match self {
             Lang::Rust => &[

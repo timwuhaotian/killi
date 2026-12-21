@@ -1,15 +1,7 @@
-//! The JSON lines MCP servers, the broker and killi send each other, read with a cap so one
-//! runaway line can't take all memory, and decoded leniently so one bad byte doesn't end the
-//! stream.
-
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
-/// The longest line kept; a longer one is read through and dropped.
 pub(crate) const MAX_LINE: usize = 32 * 1024 * 1024;
 
-/// The next line without its line ending, or `None` at the end of the stream. Bytes that
-/// aren't UTF-8 are replaced, and a line over `MAX_LINE` comes back empty, so a caller that
-/// parses JSON skips both. Not cancel safe: dropped partway, the part already read is lost.
 pub(crate) async fn read_line<R: AsyncBufRead + Unpin>(
     reader: &mut R,
 ) -> std::io::Result<Option<String>> {

@@ -53,7 +53,6 @@ fn search_root(ctx: &Context, args: &Value) -> PathBuf {
     }
 }
 
-/// Walks files under `root`, honoring .gitignore, including dotfiles but never `.git`.
 fn walker(root: &Path, glob: Option<&str>) -> Result<ignore::Walk, String> {
     let mut builder = WalkBuilder::new(root);
     builder

@@ -5,8 +5,6 @@ use tokio::sync::mpsc;
 use crate::agent::background::{BgStart, STOPPED_FOR_MESSAGE, UNANSWERED_MESSAGE};
 use crate::agent::subagent::{Child, tag};
 
-/// Controls for an interactive session whose background work arrives on the returned receiver,
-/// as the terminal's would.
 fn attached() -> (Controls, mpsc::UnboundedReceiver<BgFuture>) {
     let controls = Controls {
         interactive: true,
@@ -17,7 +15,6 @@ fn attached() -> (Controls, mpsc::UnboundedReceiver<BgFuture>) {
     (controls, rx)
 }
 
-/// Answers each request with the next reply after `delay`, as a slow model would.
 async fn slow_stub(replies: Vec<String>, delay: Duration) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -64,7 +61,6 @@ fn tool_call(id: &str, name: &str, args: Value) -> (String, ToolCall) {
     )
 }
 
-/// One SSE reply that calls `name` with `args`.
 fn tool_reply(id: &str, name: &str, args: Value) -> String {
     let chunk = json!({"choices": [{"delta": {"tool_calls": [{
         "index": 0, "id": id, "type": "function",
@@ -128,7 +124,7 @@ async fn a_message_moves_a_running_subagent_to_the_background_and_its_report_com
         controls.background.borrow().tasks[&1].state,
         BgState::Running
     );
-    // The terminal polls the work to its end.
+
     let work = rx.recv().await.expect("the work went to the terminal");
     assert_eq!(work.await, 1);
     assert_eq!(controls.background.borrow().tasks[&1].state, BgState::Done);
@@ -136,7 +132,7 @@ async fn a_message_moves_a_running_subagent_to_the_background_and_its_report_com
     agent.deliver_background().unwrap();
     assert_eq!(reminders_with(&agent, "found the bug"), 1);
     assert!(controls.background.borrow().tasks[&1].delivered);
-    // Read again, it says the model already has it.
+
     let again = agent.background_output(1, &json!({"id": 1})).await;
     assert!(again.text.contains("already had"), "{}", again.text);
     let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
@@ -147,7 +143,7 @@ async fn a_message_moves_a_running_subagent_to_the_background_and_its_report_com
 #[tokio::test(flavor = "current_thread")]
 async fn without_a_terminal_a_subagent_stays_in_the_foreground() {
     let url = stub_replies(vec![sse("done\\nStatus: ready", "stop")]).await;
-    // Interactive, but nothing polls background work: as in `-p`.
+
     let controls = Controls {
         interactive: true,
         ..Controls::default()
@@ -190,13 +186,13 @@ async fn orchestrate_starts_a_forked_subagent_in_the_background_at_once() {
         "{moved}"
     );
     assert!(rx.try_recv().is_ok(), "the work went to the terminal");
-    // Without `fork`, it starts from this conversation.
+
     let child_log = std::fs::read_to_string(agent.session.dir.join("agent-1.jsonl")).unwrap();
     assert!(
         child_log.contains("the parent's own request"),
         "{child_log}"
     );
-    // The model hears of the mode once, at its next step.
+
     agent.before_request().await.unwrap();
     agent.before_request().await.unwrap();
     assert_eq!(reminders_with(&agent, "Orchestrate mode is on"), 1);
@@ -274,8 +270,7 @@ async fn agent_message_reaches_a_background_subagent_and_the_tree_is_guarded() {
     )];
     agent.execute_calls(unknown, false).await.unwrap();
     assert!(last_tool(&agent).contains("No subagent works in the background as task 9"));
-    // While it works, the main agent leaves the tree where it is; nothing polls it here, so
-    // it is marked as having its slot, as the terminal's polling would.
+
     controls
         .background
         .borrow_mut()
@@ -294,8 +289,7 @@ async fn agent_message_reaches_a_background_subagent_and_the_tree_is_guarded() {
         refused.contains("background task 1") && refused.starts_with("Not run"),
         "{refused}"
     );
-    // Stopped, its work is over at once, before anything polls it again: the tree is free
-    // for the call right after the stop.
+
     let stop = vec![tool_call("s", "task_stop", json!({"id": 1}))];
     agent.execute_calls(stop, false).await.unwrap();
     assert_eq!(
@@ -366,7 +360,7 @@ async fn a_resumed_session_continues_its_paused_subagents_from_their_logs() {
     std::fs::create_dir_all(&folder).unwrap();
     let sent = "do it\n\nEnd your final message with one line";
     let line = |value: Value| value.to_string();
-    // One subagent's log ends on its report; the other stopped mid-task.
+
     std::fs::write(
         folder.join("agent-1.jsonl"),
         [
@@ -395,7 +389,7 @@ async fn a_resumed_session_continues_its_paused_subagents_from_their_logs() {
             line(json!({"type": "message", "message": {"role": "user", "content": "hi"}})),
             line(json!({"type": "bg_start", "id": 4, "label": "done one", "items": [], "logs": ["agent-1.jsonl"], "sent": [sent]})),
             line(json!({"type": "bg_start", "id": 6, "label": "paused one", "items": [], "logs": ["agent-2.jsonl"], "sent": [sent]})),
-            // A compaction doesn't close background work.
+
             line(json!({"type": "compaction", "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]})),
         ]
         .join("\n")
@@ -417,7 +411,7 @@ async fn a_resumed_session_continues_its_paused_subagents_from_their_logs() {
     )
     .unwrap();
     assert_eq!(agent.resume_background(), 2);
-    // Ids it kept stay taken.
+
     assert_eq!(agent.ctx.tasks.borrow_mut().reserve_id(), 7);
     let mut ended = Vec::new();
     for _ in 0..2 {
@@ -437,8 +431,6 @@ async fn a_resumed_session_continues_its_paused_subagents_from_their_logs() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_message_moves_a_running_swarm_to_the_background_as_one_task() {
-    // The member about to end reads the message and takes one more step; the other starts
-    // with it.
     let url = slow_stub(
         vec![
             sse("one\\nStatus: ready", "stop"),
@@ -472,8 +464,7 @@ async fn a_message_moves_a_running_swarm_to_the_background_as_one_task() {
         agent.partial_swarm.is_none(),
         "the call is answered by its task"
     );
-    // The message reaches every member still working, the one running and the one waiting
-    // for its turn alike.
+
     let message = agent.background_message(1, &json!({"id": 1, "message": "focus on security"}));
     assert!(!message.is_error, "{}", message.text);
     assert!(
@@ -511,7 +502,6 @@ async fn a_message_moves_a_running_swarm_to_the_background_as_one_task() {
     );
 }
 
-/// Answers the first request with `reply` and leaves every later one without an answer.
 async fn one_reply_stub(reply: String) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -553,7 +543,7 @@ async fn a_stopped_swarm_says_what_its_finished_members_reported() {
     )];
     agent.execute_calls(calls, false).await.unwrap();
     assert!(last_tool(&agent).contains("Running in the background as task 1"));
-    // One member reports; the other never hears back from the provider.
+
     let mut work = rx.recv().await.unwrap();
     while controls.background.borrow().tasks[&1].finished_members == 0 {
         let _ = tokio::time::timeout(Duration::from_millis(20), &mut work).await;
@@ -582,7 +572,6 @@ async fn a_stopped_swarm_says_what_its_finished_members_reported() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn what_a_stopped_subagent_used_still_counts() {
-    // Its first request is answered with a call; its second never is.
     let url = one_reply_stub(tool_reply(
         "t",
         "todo_write",
@@ -608,7 +597,7 @@ async fn what_a_stopped_subagent_used_still_counts() {
     assert_eq!((agent.stats.requests, agent.stats.tool_calls), (0, 1));
     let stop = vec![tool_call("s", "task_stop", json!({"id": 1}))];
     agent.execute_calls(stop, false).await.unwrap();
-    // Its one request and one call, beside this agent's own two calls.
+
     assert_eq!((agent.stats.requests, agent.stats.tool_calls), (1, 3));
     assert_eq!(work.await, 1);
 }
@@ -637,8 +626,7 @@ async fn a_task_stopped_in_the_middle_of_its_step_still_leaves_its_counts() {
     while controls.background.borrow().tasks[&1].calls == 0 {
         let _ = tokio::time::timeout(Duration::from_millis(20), &mut work).await;
     }
-    // Its work is in use, as it is while the terminal polls it: the stop can't take it out,
-    // and the task goes at its next poll instead.
+
     let slot = controls.background.borrow().work_slot(1).unwrap();
     let in_use = slot.borrow_mut();
     assert!(agent.background_stop(1).text.contains("Stopped task 1"));
@@ -653,7 +641,7 @@ async fn a_task_stopped_in_the_middle_of_its_step_still_leaves_its_counts() {
         controls.background.borrow().tasks[&1].state,
         BgState::Stopped
     );
-    // What it used came after the stop was answered; the next step counts it.
+
     assert_eq!(agent.stats.requests, 0);
     agent.deliver_background().unwrap();
     assert_eq!((agent.stats.requests, agent.stats.tool_calls), (1, 2));
@@ -667,7 +655,7 @@ async fn a_foreground_subagent_cut_off_by_an_interruption_leaves_its_counts() {
         json!({"todos": [{"content": "look", "status": "in_progress"}]}),
     ))
     .await;
-    // No terminal polls background work here: the subagent runs inside its call.
+
     let called = Rc::new(Cell::new(false));
     let sink: Sink = {
         let called = called.clone();
@@ -689,7 +677,6 @@ async fn a_foreground_subagent_cut_off_by_an_interruption_leaves_its_counts() {
         json!({"prompt": "go", "description": "kid", "fork": false}),
     )];
     {
-        // Esc: the turn is dropped while the subagent waits for its second reply.
         let turn = agent.execute_calls(calls, false);
         tokio::pin!(turn);
         while !called.get() {
@@ -699,7 +686,7 @@ async fn a_foreground_subagent_cut_off_by_an_interruption_leaves_its_counts() {
     assert_eq!((agent.stats.requests, agent.stats.tool_calls), (0, 1));
     agent.count_cut_off();
     assert_eq!((agent.stats.requests, agent.stats.tool_calls), (1, 2));
-    // Counted once.
+
     agent.count_cut_off();
     assert_eq!((agent.stats.requests, agent.stats.tool_calls), (1, 2));
 }
@@ -723,9 +710,7 @@ async fn work_the_terminal_lets_go_of_is_dropped_with_it() {
             std::future::pending::<(tools::Output, Stats)>().await
         }),
     );
-    // A session that quits with its work paused drops the futures it polled. The registry
-    // must not keep the work alive past them: its subagents hold the registry, and what they
-    // run is ended only when they are dropped.
+
     drop(rx.recv().await.unwrap());
     assert!(dropped.get(), "the registry kept the work alive");
     assert!(agent.background_stop(id).text.contains("Stopped task"));
@@ -740,8 +725,7 @@ async fn a_resumed_subagent_that_compacted_and_reported_is_not_sent_its_task_aga
     std::fs::create_dir_all(&folder).unwrap();
     let sent = "do it\n\nEnd your final message with one line";
     let line = |value: Value| value.to_string();
-    // Its history no longer holds the prompt it was sent: the compaction's summary took its
-    // place. The log's own lines still do.
+
     std::fs::write(
         folder.join("agent-1.jsonl"),
         [
@@ -798,7 +782,7 @@ async fn a_subagent_paused_mid_call_answers_the_call_and_goes_on() {
     std::fs::create_dir_all(&folder).unwrap();
     let sent = "build it";
     let line = |value: Value| value.to_string();
-    // It stopped with two calls out, one answered.
+
     std::fs::write(
         folder.join("agent-1.jsonl"),
         [
@@ -909,11 +893,11 @@ async fn open_task_items_wait_for_background_work_before_the_agent_is_asked_abou
         running_start("review"),
         Box::pin(async { (tools::Output::ok("nothing found"), Stats::default()) }),
     );
-    // The item is the background task's: the turn ends on the reply that says so.
+
     agent.run("review it", &[]).await.unwrap();
     assert_eq!(agent.stats.requests, 1, "not asked to do what still runs");
     assert_eq!(reminders_with(&agent, "task list still has"), 0);
-    // Once that work has ended, a turn that leaves the item open is asked about it.
+
     rx.recv().await.unwrap().await;
     agent.wake().await.unwrap();
     assert_eq!(reminders_with(&agent, "nothing found"), 1);
@@ -921,7 +905,6 @@ async fn open_task_items_wait_for_background_work_before_the_agent_is_asked_abou
     assert_eq!(agent.stats.requests, 3);
 }
 
-/// What a test task starts as: already running, so it needs no slot.
 fn running_start(label: &str) -> BgStart {
     BgStart {
         label: label.into(),
@@ -953,7 +936,7 @@ async fn a_wait_ends_when_another_task_does_and_a_timed_out_one_says_not_to_poll
     );
     let _slow_work = rx.recv().await.unwrap();
     let quick_work = rx.recv().await.unwrap();
-    // A wait on the slow task stops once the quick one ends, long before its 30 s.
+
     let begun = Instant::now();
     let args = json!({"id": slow, "wait": 30});
     let (waited, ended) = tokio::join!(agent.background_output(slow, &args), quick_work);
@@ -967,10 +950,10 @@ async fn a_wait_ends_when_another_task_does_and_a_timed_out_one_says_not_to_poll
         waited.text
     );
     assert!(!waited.text.contains("Rather than waiting again"));
-    // Its report reaches the model at the next step.
+
     agent.deliver_background().unwrap();
     assert_eq!(reminders_with(&agent, "quick report"), 1);
-    // A wait that runs out says the report comes by itself; a plain look doesn't.
+
     let timed_out = agent
         .background_output(slow, &json!({"id": slow, "wait": 1}))
         .await;
@@ -986,7 +969,7 @@ async fn a_wait_ends_when_another_task_does_and_a_timed_out_one_says_not_to_poll
         "{}",
         look.text
     );
-    // A task that ended before the wait began doesn't sit behind it either.
+
     let earlier = agent.launch(
         running_start("earlier"),
         Box::pin(async { (tools::Output::ok("earlier report"), Stats::default()) }),
@@ -1018,7 +1001,7 @@ async fn a_wait_right_after_one_stopped_for_a_message_is_refused_until_the_model
         Box::pin(std::future::pending::<(tools::Output, Stats)>()),
     );
     let _work = rx.recv().await.unwrap();
-    // A wait stops for a message from the user, which then reaches the model.
+
     controls
         .steer
         .borrow_mut()
@@ -1050,7 +1033,7 @@ async fn a_wait_right_after_one_stopped_for_a_message_is_refused_until_the_model
             .filter_map(|m| m["content"].as_str().map(String::from))
             .collect()
     };
-    // Waiting again without a word back is refused, for every wait of that reply, at once.
+
     let wait = json!({"id": slow, "wait": 30});
     agent.push(reply(&["w1", "w2"], wait.clone(), "")).unwrap();
     let from = agent.messages.len();
@@ -1069,7 +1052,7 @@ async fn a_wait_right_after_one_stopped_for_a_message_is_refused_until_the_model
             .all(|text| text.contains(UNANSWERED_MESSAGE) && text.contains("Reply to it")),
         "{refused:?}"
     );
-    // A plain look still runs, and so does a wait once the model has replied.
+
     agent.push(reply(&["l"], json!({"id": slow}), "")).unwrap();
     let from = agent.messages.len();
     agent
@@ -1122,8 +1105,7 @@ async fn a_result_skipped_for_the_message_does_not_bury_the_stop_a_wait_is_refus
         Box::pin(std::future::pending::<(tools::Output, Stats)>()),
     );
     let _work = rx.recv().await.unwrap();
-    // A wait stops for the user's message, and the reply's next call is skipped for it: that
-    // skipped result comes last, and the stop behind it must still refuse the next wait.
+
     controls
         .steer
         .borrow_mut()
@@ -1206,7 +1188,7 @@ async fn a_resume_numbers_past_every_task_the_log_named() {
         Rc::new(|_| {}),
     )
     .unwrap();
-    // Task 1 ended and bash task 4 died with the old process; neither id is handed out again.
+
     assert_eq!(agent.ctx.tasks.borrow_mut().reserve_id(), 5);
 }
 

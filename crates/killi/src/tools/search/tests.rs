@@ -1,7 +1,6 @@
 use super::*;
 use serde_json::json;
 
-/// A small tree of files, removed when it goes out of scope.
 fn tree() -> crate::test_temp::TempDir {
     let dir = crate::test_temp::TempDir::new("killi-search");
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -55,7 +54,7 @@ fn grep_shows_context_and_other_output_modes() {
 fn a_file_names_itself_once_per_block_of_matches() {
     let dir = tree();
     std::fs::write(dir.join("blocks.txt"), "needle\na\nb\nc\nd\nneedle\ne\nf\n").unwrap();
-    // Two matches that are close enough for their context to overlap: one name for the run.
+
     let out = grep_blocking(
         &dir,
         &dir,
@@ -65,7 +64,7 @@ fn a_file_names_itself_once_per_block_of_matches() {
         out.text,
         "blocks.txt:1: needle\n-2- a\n-3- b\n-4- c\n-5- d\n:6: needle\n-7- e\n-8- f"
     );
-    // Matches far apart: each block names its file.
+
     let out = grep_blocking(
         &dir,
         &dir,

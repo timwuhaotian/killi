@@ -1,10 +1,5 @@
-//! Deleting old sessions: every log but the newest few, with its saved files.
-
 use super::*;
 
-/// Deletes every session but the `keep` newest and `current`, each with its side folder, and
-/// the project folders left empty. Undo snapshot repos no session uses are cleaned too
-/// (`snapshot::prune_store`); `Pruned` counts only the sessions.
 pub fn prune(keep: usize, current: &Path) -> Result<Pruned> {
     let pruned = prune_in(&killi_home().join("sessions"), keep, current);
     crate::snapshot::prune_store();
@@ -21,8 +16,6 @@ pub(super) fn prune_in(root: &Path, keep: usize, current: &Path) -> Result<Prune
         .skip(keep)
         .collect();
     for log in old {
-        // Checked again per log: a session may have resumed this one since the list above
-        // was taken, while earlier (larger) side folders were being removed.
         let Some(bytes) = remove_unlocked(&log, current, &live_logs())? else {
             continue;
         };
@@ -37,17 +30,10 @@ pub(super) fn prune_in(root: &Path, keep: usize, current: &Path) -> Result<Prune
     Ok(pruned)
 }
 
-/// Whether `prune` may delete this log: not the session running now, not one that is still
-/// running — each live session locks its log and lists it in `~/.killi/live` — and not one a
-/// live session lists.
 pub(super) fn deletable(path: &Path, current: &Path, live: &HashSet<PathBuf>) -> bool {
     path != current && !live.contains(path) && !is_locked(path)
 }
 
-/// Deletes a log and its side folder, holding the log's lock until both are gone, so a
-/// session can't resume it meanwhile and go on writing to a deleted file. `None`, deleting
-/// nothing, for `current`, a log a live session lists, or one whose lock is taken; otherwise
-/// the bytes freed.
 pub(super) fn remove_unlocked(
     log: &Path,
     current: &Path,
@@ -74,7 +60,6 @@ pub(super) fn remove_unlocked(
     Ok(Some(bytes))
 }
 
-/// The logs live sessions list as theirs in `~/.killi/live` (`live::Entry::log`).
 fn live_logs() -> HashSet<PathBuf> {
     crate::live::list()
         .into_iter()

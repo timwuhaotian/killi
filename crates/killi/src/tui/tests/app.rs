@@ -369,8 +369,6 @@ fn the_model_picker_hides_models_the_filter_excludes() {
     assert_eq!(values, ["b/keep"]);
 }
 
-/// A model with a `display_name` is looked up by its alias: the effort list comes from
-/// the model's own `support_efforts`, not from the common levels a nameless model gets.
 #[test]
 fn the_effort_list_of_a_model_with_a_display_name_comes_from_its_alias() {
     let mut app = test_app();
@@ -582,7 +580,7 @@ fn moving_in_the_theme_picker_previews_it_and_esc_restores_it() {
     let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
     app.open_theme_picker();
     assert_eq!(app.theme_before_preview.as_deref(), Some(before));
-    // The picker opens on the theme in use; the next one down previews at once.
+
     let at = app.picker.as_ref().expect("the list is open").selected;
     let next = text::THEMES[(at + 1) % text::THEMES.len()].0;
     app.on_key_picker(key(KeyCode::Down));
@@ -594,7 +592,7 @@ fn moving_in_the_theme_picker_previews_it_and_esc_restores_it() {
     assert!(app.picker.is_none());
     assert_eq!(app.theme_before_preview, None);
     assert_eq!(text::skin_name(), before, "closing without a pick restores");
-    // A pick keeps the preview showing and hands it over to be saved.
+
     app.open_theme_picker();
     app.on_key_picker(key(KeyCode::Down));
     let picked = text::skin_name();
@@ -675,7 +673,7 @@ fn the_theme_picker_shows_a_specimen_of_the_previewed_theme() {
 #[test]
 fn a_theme_preview_repaints_the_banner_still_on_screen() {
     use std::cell::Cell;
-    // Fullscreen: the banner's block is asked again, so its new reading shows.
+
     let mut app = test_app();
     app.fullscreen = true;
     let seen = Rc::new(Cell::new("before"));
@@ -688,8 +686,6 @@ fn a_theme_preview_repaints_the_banner_still_on_screen() {
     assert_eq!(app.history.rows(), ["before"], "laid out blocks are cached");
     app.follow_theme_preview();
     assert_eq!(app.history.rows(), ["previewed"]);
-    // The scrollback repaint writes to the terminal, so it is exercised by the `theme`
-    // scene in scripts/frames.py rather than here.
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -902,7 +898,7 @@ fn esc_on_a_plan_with_a_correction_pending_dismisses_it_and_keeps_the_correction
     });
     app.ask_corrections.push(correction.into());
     app.on_key_asking(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    // The agent reads a dismissal by the shape `Question::dismiss` gives it.
+
     let (reference, mut dismissed) = question(true);
     reference.dismiss(&[correction.to_string()]);
     assert_eq!(sent.try_recv().unwrap(), dismissed.try_recv().unwrap());
@@ -1394,8 +1390,7 @@ fn the_busy_menu_offers_skills_and_skills_queue_their_prompt() {
         "{sent}"
     );
     assert!(images.is_empty());
-    // A second skill in the same prompt, on the next line or after the completed name's
-    // space, becomes its own block.
+
     drop(steered);
     app.controls.steer.borrow_mut().clear();
     app.queued.clear();
@@ -1629,7 +1624,6 @@ fn a_report_waits_for_the_users_next_message_after_they_interrupted() {
     );
 }
 
-/// A suggestion request that never answers, as one still on its way.
 fn on_its_way() -> crate::tui::state::PendingSuggestion {
     Box::pin(std::future::pending())
 }
@@ -1653,7 +1647,7 @@ fn the_empty_prompt_carries_an_island_while_the_next_prompt_is_asked() {
         "{:?}",
         rows[at]
     );
-    // The answer lands: the suggestion replaces the island.
+
     app.suggesting = None;
     app.suggestion = Some("run the tests".into());
     let shown = shown(&mut app);
@@ -1697,13 +1691,13 @@ fn a_paused_draft_carries_the_island_a_cell_after_the_cursor() {
 fn a_draft_with_no_room_left_on_its_row_goes_without_the_island() {
     let mut app = test_app();
     app.width = 60;
-    // 2 for the caret, then 45 of draft: 47 + 1 + 13 is past 60 columns.
+
     let draft = "x".repeat(45);
     app.editor.insert(&draft);
     app.suggesting = Some(on_its_way());
     let (rows, row, _) = app.live();
     assert_eq!(unstyled(&rows[row]), format!("❯ {draft}"));
-    // One column fewer of draft and it fits exactly.
+
     let mut app = test_app();
     app.width = 60;
     app.editor.insert(&"x".repeat(44));
@@ -1745,14 +1739,14 @@ fn the_custom_flow_collects_its_answers_and_the_tick_picker_saves_them() {
     let key = |code: KeyCode| KeyEvent::new(code, KeyModifiers::NONE);
     let mut app = test_app();
     app.provider_pick("custom");
-    // The protocol comes from the options; openai is first.
+
     app.on_key_asking(key(KeyCode::Enter));
     assert!(
         app.provider
             .as_ref()
             .is_some_and(|flow| flow.protocol.as_deref() == Some("openai"))
     );
-    // A URL that isn't one is asked again.
+
     app.editor.insert("api.example.com");
     app.on_key_asking(key(KeyCode::Enter));
     assert!(
@@ -1774,7 +1768,7 @@ fn the_custom_flow_collects_its_answers_and_the_tick_picker_saves_them() {
             .and_then(|flow| flow.endpoint.as_deref()),
         Some("https://api.example.com/v1")
     );
-    // The name comes prefilled from the host; Enter takes it.
+
     assert_eq!(app.editor.text(), "example");
     app.on_key_asking(key(KeyCode::Enter));
     assert_eq!(
@@ -1785,7 +1779,6 @@ fn the_custom_flow_collects_its_answers_and_the_tick_picker_saves_them() {
     app.on_key_asking(key(KeyCode::Enter));
     assert!(matches!(app.next_input, Some(Input::CustomFetch(..))));
 
-    // The ticked models become the write; Enter with none ticked saves nothing yet.
     app.custom = Some(CustomFlow {
         name: "example".into(),
         protocol: "openai".into(),
@@ -1825,7 +1818,6 @@ fn the_custom_flow_collects_its_answers_and_the_tick_picker_saves_them() {
         _ => panic!("the ticked models save"),
     }
 
-    // Esc on the list cancels without writing.
     app.custom = Some(CustomFlow {
         name: "example".into(),
         protocol: "openai".into(),
@@ -1851,7 +1843,7 @@ fn the_custom_flow_collects_its_answers_and_the_tick_picker_saves_them() {
 #[test]
 fn text_typed_during_a_command_returns_to_the_prompt() {
     let mut app = test_app();
-    // /btw, /compact and the like run no agent turn, so nothing takes the queue.
+
     app.controls
         .steer
         .borrow_mut()
@@ -1867,7 +1859,6 @@ fn text_typed_during_a_command_returns_to_the_prompt() {
             .any(|line| unstyled(line).contains("back in the prompt"))
     );
 
-    // A command that ends with nothing typed says nothing.
     let mut app = test_app();
     app.restore_queued(&Ended::Done(Ok((String::new(), Stop::Completed))));
     assert!(app.pending.is_empty(), "{:?}", app.pending);
@@ -1890,7 +1881,6 @@ fn esc_during_a_command_drops_what_was_typed_and_says_so() {
             .any(|line| unstyled(line).trim() == "Cancelled.")
     );
 
-    // Ctrl+S cancels to send the queue at once: it stays for the next prompt.
     let mut app = test_app();
     app.controls
         .steer
@@ -1910,7 +1900,7 @@ async fn esc_gives_up_on_an_undo_snapshot_the_turn_outlived() {
     app.busy = Some(Instant::now());
     let esc = TermEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     let mut keys = stream::iter(vec![Ok(esc)]).chain(stream::pending());
-    // A snapshot that never ends, as a slow `git add -A` in a big tree.
+
     let never = std::future::pending();
     let cancel = crate::snapshot::Cancel::default();
     let tree = run::finish_snapshot(&mut app, &mut keys, never, &cancel)
@@ -1933,7 +1923,7 @@ fn esc_on_a_slow_snapshot_stops_its_git_so_the_exit_and_the_next_snapshot_go_thr
     let mut snapshots = Snapshots::in_dir(&root, &git_dir);
     snapshots.take();
     assert_eq!(snapshots.skipped, None);
-    // A clean filter that takes far longer than anyone waits, as a huge file on a slow disk.
+
     let started = store.join("filter-started");
     let mut config = std::fs::read_to_string(git_dir.join("config")).unwrap();
     config.push_str(&format!(
@@ -1967,7 +1957,7 @@ fn esc_on_a_slow_snapshot_stops_its_git_so_the_exit_and_the_next_snapshot_go_thr
     });
     snapshots.commit_take(tree);
     let quitting = Instant::now();
-    // Dropping the runtime waits for its blocking tasks, as quitting does.
+
     drop(runtime);
     assert!(
         quitting.elapsed() < Duration::from_secs(5),
@@ -2012,7 +2002,6 @@ async fn a_snapshot_the_turn_outlived_is_waited_for() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn the_status_line_follows_a_model_the_agent_moved_to() {
-    // A fallback switches the agent's model mid-turn, without a command to say so.
     let agent = crate::agent::tests::unanswered_agent("follow-model", "hi").await;
     let mut app = test_app();
     app.status.model = "primary".into();
@@ -2031,7 +2020,7 @@ async fn the_undo_snapshot_wait_has_a_row_of_its_own_at_any_width() {
         app.busy = Some(Instant::now());
         app.snapshotting = true;
         let mut keys = stream::pending();
-        // Polled once and dropped mid-wait, the row it put up is still there to draw.
+
         {
             let cancel = crate::snapshot::Cancel::default();
             let waiting =
@@ -2064,7 +2053,7 @@ async fn esc_gives_up_on_a_slow_undo() {
     let mut app = test_app();
     let esc = TermEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     let mut keys = stream::iter(vec![Ok(esc)]).chain(stream::pending());
-    // An undo that never ends, as a huge tree on a slow disk.
+
     let never = std::future::pending();
     let cancel = crate::snapshot::Cancel::default();
     let undone = run::wait_undo(&mut app, &mut keys, never, &cancel)
@@ -2083,7 +2072,7 @@ async fn the_undo_wait_has_a_row_of_its_own_at_any_width() {
         let mut app = test_app();
         app.width = width;
         let mut keys = stream::pending();
-        // Polled once and dropped mid-wait, the row it put up is still there to draw.
+
         {
             let cancel = crate::snapshot::Cancel::default();
             let waiting = run::wait_undo(&mut app, &mut keys, std::future::pending(), &cancel);
@@ -2245,14 +2234,17 @@ fn image_setup_walks_the_answers_and_keeps_the_waiting_prompt() {
     app.editor.clear();
     app.image_answer("sk-test", true);
     app.editor.clear();
-    // A bad size is asked again, not saved.
+
     app.image_answer("huge", false);
     assert!(app.image.is_some() && app.next_input.is_none());
     app.editor.clear();
     app.image_answer("1024x1024", false);
     match app.next_input {
         Some(Input::Image(config, prompt)) => {
-            assert_eq!(config.base_url.as_deref(), Some("https://api.openai.com/v1"));
+            assert_eq!(
+                config.base_url.as_deref(),
+                Some("https://api.openai.com/v1")
+            );
             assert_eq!(config.model.as_deref(), Some("gpt-image-1"));
             assert_eq!(config.api_key.as_deref(), Some("sk-test"));
             assert_eq!(config.size.as_deref(), Some("1024x1024"));

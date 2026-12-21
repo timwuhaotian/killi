@@ -3,11 +3,6 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-/// Copies the provider, model and MCP servers from Claude Code's config
-/// (`~/.claude/settings.json`, servers from `~/.claude.json`). Claude Code keeps no keys
-/// in files, so the import reads the live `$ANTHROPIC_API_KEY`, or the key the settings'
-/// own `env` block sets, and bails on a subscription login, as the other importers skip
-/// theirs. The base URL comes the same way when a proxy is configured.
 pub fn import_claude(force: bool) -> Result<()> {
     import_claude_from(
         &home().join(".claude"),
@@ -81,9 +76,6 @@ pub(crate) fn import_claude_from(
     Ok(())
 }
 
-/// Claude Code's key as killi keeps it: the live `$ANTHROPIC_API_KEY` stays a variable
-/// reference, while one the settings' own `env` block sets is copied inline. `None` on a
-/// subscription login, which has no key to copy.
 fn claude_key(env: &serde_json::Value) -> Option<(&'static str, String)> {
     if live_env("ANTHROPIC_API_KEY").is_some() {
         return Some(("api_key_env", "ANTHROPIC_API_KEY".to_string()));

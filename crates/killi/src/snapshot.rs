@@ -1,12 +1,3 @@
-//! Undo: before each turn, the working tree is recorded in a separate git directory under
-//! `~/.killi/snapshots/`, through the user's `git`. Their own repository is never touched.
-//! Files ignored by `.gitignore` are skipped, so build output doesn't slow it down, and so
-//! are files over 50 MB; undo never deletes either kind.
-//!
-//! Sessions in one work tree share its snapshot directory, each staging through its own index
-//! file in it, so their git steps never interleave; `/undo` is told when another session worked
-//! in the tree since, because putting the tree back undoes its work too.
-
 mod deadline;
 mod gc;
 mod keep;
@@ -30,35 +21,25 @@ use crate::config::killi_home;
 
 const MAX_FILES: usize = 50_000;
 
-/// Files larger than this stay out of snapshots: hashing one would hold up the turn and
-/// copying it would fill the disk. Undo never deletes one.
 const BIG_FILE: u64 = 50 * 1024 * 1024;
 
-/// How often a git command that found a lock on this session's index file is tried again,
-/// 100 ms apart.
 const LOCK_TRIES: u32 = 30;
 
-/// How long one git command of a snapshot or an undo may run before it is stopped.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
 
 pub struct Snapshots {
     git_dir: PathBuf,
     work_tree: PathBuf,
-    /// Why snapshots are off, if they are.
+
     pub disabled: Option<String>,
-    /// Why the last turn has no snapshot, if it doesn't; the turns before it can still be
-    /// undone.
+
     pub skipped: Option<String>,
-    /// One entry per turn, oldest first: the snapshot of the state just before that turn and
-    /// when it was taken in ms since the epoch, or `None` when that turn's snapshot failed.
+
     trees: Vec<Option<(Taken, u64)>>,
-    /// How long one git command may run; `GIT_DEADLINE`, shorter in tests.
+
     deadline: Duration,
 }
 
-/// A finished snapshot: the tree, the files left out of it for their size, and the
-/// `.gitignore` files left out because they ignore themselves, as paths with their blob ids.
-/// Undo reads the rules of both kinds of `.gitignore`.
 #[derive(Clone)]
 pub struct Taken {
     tree: String,
@@ -66,9 +47,6 @@ pub struct Taken {
     ignores: Vec<(Vec<u8>, String)>,
 }
 
-/// The blocking half of a snapshot: everything the git commands need, owned so the work
-/// can move to a blocking thread while the turn's first request is already running.
-/// `run` retries once like `take`; the caller records the tree with `commit_take`.
 pub struct TakeWork {
     git_dir: PathBuf,
     work_tree: PathBuf,
@@ -79,8 +57,6 @@ pub struct TakeWork {
 }
 
 impl TakeWork {
-    /// The git commands of a snapshot: init once, stage everything, hash the tree. A git
-    /// command that ran out of time or was given up on isn't tried again.
     pub fn run(&self) -> Result<Taken> {
         write_tree(self).or_else(|e| {
             if deadline::stopped(&e) {
@@ -91,42 +67,30 @@ impl TakeWork {
         })
     }
 
-    /// A handle that gives up on this work from another thread.
     pub fn canceler(&self) -> Cancel {
         self.cancel.clone()
     }
 }
 
-/// Gives up on a `TakeWork` running elsewhere: the git command it is on is stopped with what
-/// it started, its lock on the session's index goes, and `run` ends with an error at once.
-/// Nothing is left running to hold the index, or to hold up the exit, after the caller
-/// stopped waiting.
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<AtomicBool>);
 
 impl Cancel {
-    /// Gives up on the work.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
 
-    /// Whether the work was given up on.
     pub fn is_set(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 }
 
-/// The blocking half of an undo: the git commands that put the tree back, owned so they can
-/// run on a blocking thread while the keys stay live. `run` stops when the work is given up
-/// on; the caller records what it did with `commit_undo`.
 pub struct UndoWork {
     work: TakeWork,
     snapshot: Taken,
 }
 
 impl UndoWork {
-    /// Puts the working tree back as it was at the snapshot and returns what changed, as
-    /// `git diff --name-status` lines. New files go, unless undo keeps them.
     pub fn run(&self) -> Result<Vec<String>> {
         let work = &self.work;
         let now = write_tree(work)?.tree;
@@ -165,13 +129,11 @@ impl UndoWork {
         Ok(changes)
     }
 
-    /// A handle that gives up on this work from another thread.
     pub fn canceler(&self) -> Cancel {
         self.work.canceler()
     }
 }
 
-/// git with the snapshot repo's settings, for `work_tree` and run from it.
 fn base(git_dir: &Path, work_tree: &Path) -> Command {
     let mut command = Command::new("git");
     command
@@ -184,11 +146,6 @@ fn base(git_dir: &Path, work_tree: &Path) -> Command {
     command
 }
 
-/// Runs git through this session's index, writing `input` to its stdin, and returns what it
-/// printed. A lock on that index is waited out; each try has the work's deadline. A command
-/// stopped at its deadline, or because the work was given up on, can leave its lock on the
-/// index behind; nothing else of this session's writes it, so it is removed, or every later
-/// snapshot would wait on it and fail.
 fn git_bytes<S: AsRef<OsStr>>(
     work: &TakeWork,
     args: &[S],
@@ -234,12 +191,10 @@ fn git(work: &TakeWork, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git_bytes(work, args, None)?).into_owned())
 }
 
-/// NUL-separated paths as git prints them with `-z`, without the empty end.
 fn paths(listed: &[u8]) -> impl Iterator<Item = &[u8]> {
     listed.split(|b| *b == 0).filter(|path| !path.is_empty())
 }
 
-/// Paths as git reads them with `-z --stdin`.
 fn nul_joined(paths: &[Vec<u8>]) -> Vec<u8> {
     paths
         .iter()
@@ -248,7 +203,6 @@ fn nul_joined(paths: &[Vec<u8>]) -> Vec<u8> {
         .collect()
 }
 
-/// Takes these paths out of the session's index, leaving the files alone.
 fn unstage(work: &TakeWork, paths: &[Vec<u8>]) -> Result<()> {
     git_bytes(
         work,
@@ -283,10 +237,7 @@ fn write_tree(work: &TakeWork) -> Result<Taken> {
         .cloned()
         .collect();
     let mut add: Vec<OsString> = ["add", "-A", "--", "."].map(OsString::from).into();
-    // Git lists a folder holding its own repository as one path ending in `/`. One without
-    // a commit can't be added at all, which would fail the whole snapshot, and what is
-    // inside any of them is that repository's to track: they are left out, and undo
-    // leaves them alone.
+
     let nested = changed.iter().filter(|path| path.ends_with(b"/"));
     for path in big.iter().chain(nested) {
         let mut exclude = OsString::from(":(exclude,literal)");
@@ -305,7 +256,6 @@ fn write_tree(work: &TakeWork) -> Result<Taken> {
     })
 }
 
-/// New and changed files, as git prints their paths.
 fn changed_files(work: &TakeWork) -> Result<Vec<Vec<u8>>> {
     let listed = git_bytes(
         work,
@@ -353,7 +303,6 @@ impl Snapshots {
         }
     }
 
-    /// Snapshots of `root` kept in `git_dir` rather than under the user's home.
     #[cfg(test)]
     pub(crate) fn in_dir(root: &Path, git_dir: &Path) -> Self {
         let mut snapshots = Self::new(root);
@@ -361,13 +310,10 @@ impl Snapshots {
         snapshots
     }
 
-    /// This session's own index inside the shared snapshot directory, so sessions running in
-    /// the same work tree at once never stage through, or lock, the same index.
     fn index_file(&self) -> PathBuf {
         self.git_dir.join(format!("index-{}", std::process::id()))
     }
 
-    /// The lock file git holds while it uses that index.
     fn lock_name(&self) -> String {
         format!("index-{}.lock", std::process::id())
     }
@@ -377,7 +323,6 @@ impl Snapshots {
         git(&self.work(), args)
     }
 
-    /// Everything the blocking half needs, cloned so it can move to another thread.
     fn work(&self) -> TakeWork {
         TakeWork {
             git_dir: self.git_dir.clone(),
@@ -389,10 +334,6 @@ impl Snapshots {
         }
     }
 
-    /// The blocking half of `take`, without the bookkeeping: `None` when snapshots are
-    /// off for this tree. The caller runs the work elsewhere and finishes it with
-    /// `commit_take`, so the snapshot can overlap the turn's first request; `take_async`
-    /// does both halves for callers with nothing to overlap.
     pub fn start_take(&mut self) -> Option<TakeWork> {
         self.skipped = None;
         if self.disabled.is_some() {
@@ -401,10 +342,6 @@ impl Snapshots {
         Some(self.work())
     }
 
-    /// Records a finished `TakeWork`: the tree, or why this turn has no snapshot. The tree
-    /// still predates the turn's changes when the caller waited for the work before running
-    /// the first tool call. A turn without one still gets its place, so `/undo` can't skip
-    /// past it to the turn before.
     pub fn commit_take(&mut self, tree: Result<Taken>) {
         match tree {
             Ok(tree) => self.trees.push(Some((tree, crate::live::now()))),
@@ -415,7 +352,6 @@ impl Snapshots {
         }
     }
 
-    /// `take` without freezing the caller: the git commands run on a blocking thread.
     #[allow(dead_code)]
     pub async fn take_async(&mut self) {
         let Some(work) = self.start_take() else {
@@ -428,9 +364,6 @@ impl Snapshots {
         self.commit_take(tree);
     }
 
-    /// Records the working tree before a turn. A snapshot that fails twice says why in
-    /// `skipped` and leaves the turns before it to undo; snapshots stay on for the session.
-    /// The live path overlaps this with the turn via `start_take`; only the tests call this.
     #[allow(dead_code)]
     pub fn take(&mut self) {
         if let Some(work) = self.start_take() {
@@ -438,42 +371,28 @@ impl Snapshots {
         }
     }
 
-    /// The work tree the snapshots are of.
     pub fn work_tree(&self) -> &Path {
         &self.work_tree
     }
 
-    /// How many turns have a place in the undo list, snapshot or not, for `forget_after`.
     pub fn taken(&self) -> usize {
         self.trees.len()
     }
 
-    /// Forgets every snapshot after the first `count`, for a turn taken back before it ran.
     pub fn forget_after(&mut self, count: usize) {
         self.trees.truncate(count);
     }
 
-    /// When the newest snapshot there is was taken, in ms since the epoch.
     pub fn last_taken(&self) -> Option<u64> {
         self.trees.iter().rev().flatten().map(|(_, at)| *at).next()
     }
 
-    /// Puts the working tree back as it was before the last turn and returns what changed,
-    /// as `git diff --name-status` lines. The snapshot is dropped only by a successful
-    /// restore, so a failed undo can just be tried again. When the last turns have no
-    /// snapshot this refuses once, forgetting them, so the next undo goes back further
-    /// only when asked again. The live path runs this in two halves, `start_undo` and
-    /// `commit_undo`, so Esc stays live while git works; only the tests call this.
     #[allow(dead_code)]
     pub fn undo(&mut self) -> Result<Vec<String>> {
         let work = self.start_undo()?;
         self.commit_undo(work.run())
     }
 
-    /// The blocking half of `undo`: the snapshot to go back to and the git commands to do
-    /// it, after the checks that say why there is nothing to undo. The caller runs it on a
-    /// blocking thread, so the keys and the spinner stay live, and finishes it with
-    /// `commit_undo`.
     pub fn start_undo(&mut self) -> Result<UndoWork> {
         if let Some(why) = &self.disabled {
             bail!("{why}");
@@ -503,8 +422,6 @@ impl Snapshots {
         })
     }
 
-    /// Records a finished `start_undo`: the snapshot goes with it only when the tree came
-    /// back. An undo given up on keeps its snapshot, so `/undo` tries again.
     pub fn commit_undo(&mut self, undone: Result<Vec<String>>) -> Result<Vec<String>> {
         let changes = undone?;
         self.trees.pop();
@@ -513,14 +430,11 @@ impl Snapshots {
 }
 
 impl Drop for Snapshots {
-    /// The session is done with the snapshot repo: its index goes, and the repo's gc may
-    /// start in the background.
     fn drop(&mut self) {
         gc::on_drop(&self.git_dir, &self.index_file());
     }
 }
 
-/// A folder for snapshot repos, private to this user: repos hold tool output and full tree copies.
 fn create_private_dir(root: &Path) -> Result<()> {
     fs::DirBuilder::new()
         .recursive(true)

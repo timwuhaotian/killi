@@ -1,9 +1,5 @@
-//! The keys: what each one does while the agent waits, while a question is open, and
-//! while the prompt is being written.
-
 use super::super::*;
 
-/// Shift+Enter, Alt+Enter and Ctrl+Enter insert a line break instead of sending.
 pub(in crate::tui) fn newline_key(key: &KeyEvent) -> bool {
     key.code == KeyCode::Enter
         && key
@@ -40,8 +36,7 @@ impl App {
         }
         if self.asking.is_some() {
             self.on_key_asking(key);
-            // An answer to one of killi's own questions (/provider's key, the last step of
-            // /web-search-config) is applied at once, not with the next message.
+
             return self.next_input.take().map_or(Idle::Continue, Idle::Input);
         }
         if let Some(menu) = self.suggestions()
@@ -64,8 +59,6 @@ impl App {
                 {
                     return Idle::Exit;
                 } else {
-                    // Armed, not printed: the live area shows it until it lapses, so the
-                    // transcript keeps only what was done.
                     self.exit_armed = Some(Instant::now());
                 }
             }
@@ -84,9 +77,6 @@ impl App {
         Idle::Continue
     }
 
-    /// PageUp and PageDown scroll the conversation by a page, fullscreen mode only, so inline
-    /// mode leaves them to the terminal. False for every other key, which goes back to
-    /// following the conversation.
     pub(in crate::tui) fn page_key(&mut self, key: &KeyEvent) -> bool {
         if !self.fullscreen {
             return false;
@@ -100,7 +90,6 @@ impl App {
         true
     }
 
-    /// Sends the prompt: a command when it starts with `/`, else a message to the model.
     pub(in crate::tui) fn submit(&mut self) -> Idle {
         let (text, images) = self.editor.take_with_images();
         match submission(text, images) {
@@ -110,8 +99,6 @@ impl App {
     }
 
     pub(in crate::tui) fn on_key_asking(&mut self, key: KeyEvent) -> bool {
-        // ←/→ walk this turn's questions while one waits: back over the answered ones,
-        // forward again to the waiting one. Typing keeps the arrows for the text.
         let navigable = self
             .asking
             .as_ref()
@@ -168,7 +155,7 @@ impl App {
                 } else {
                     report(TermState::Working, "");
                 }
-                // A correction with no answer to ride on goes with the dismissal, or it is lost.
+
                 let note = std::mem::take(&mut self.ask_corrections);
                 for line in &note {
                     self.commit(format!("  {FIN}↳{RESET} {line}"));
@@ -201,8 +188,6 @@ impl App {
         false
     }
 
-    /// Keys while an answered question is on screen instead of the waiting one: choosing
-    /// confirms the change and returns to the waiting question; Esc just returns.
     fn on_key_past(&mut self, key: KeyEvent) -> bool {
         let view = self.ask_view.expect("viewing an answered question");
         let count = self.ask_past[view].options.len();
@@ -239,8 +224,6 @@ impl App {
         false
     }
 
-    /// Records a revisited answer that changed as a correction for the model, and goes
-    /// back to the waiting question. An unchanged answer records nothing.
     fn confirm_past(&mut self, typed: Option<String>) {
         let view = self.ask_view.take().expect("viewing an answered question");
         let past = &mut self.ask_past[view];
@@ -305,12 +288,11 @@ impl App {
         let _ = asking.question.reply.send(payload);
     }
 
-    /// Keys that edit the prompt, the same whether or not the agent works.
     pub(in crate::tui) fn edit_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        // Cmd, which only terminals that pass it on report.
+
         let cmd = key.modifiers.contains(KeyModifiers::SUPER);
         if self.fill_suggestion(&key) {
             return;
@@ -371,7 +353,6 @@ impl App {
         }
     }
 
-    /// Copies the prompt's selected text, if any, to the clipboard.
     pub(in crate::tui) fn copy_selection(&self) {
         if let Some(text) = self.editor.selected_text() {
             copy_to_clipboard(text);

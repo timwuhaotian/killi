@@ -297,8 +297,6 @@ fn the_thread_is_stable_per_session_and_today_is_a_date() {
     assert!(date.starts_with("202"), "{date}");
 }
 
-/// The messages a fixed history goes out as, written out in full: the provider's own tool
-/// names, the image the model cannot see turned into text, and the same bytes every time.
 #[test]
 fn the_prepared_body_is_the_same_every_time() {
     let mut model = model();
@@ -348,7 +346,6 @@ fn the_prepared_body_is_the_same_every_time() {
     );
 }
 
-/// A provider that floods the reply with tool calls cannot grow it without bound.
 #[test]
 fn a_flood_of_streamed_calls_is_capped() {
     let mut parser = Parser::default();

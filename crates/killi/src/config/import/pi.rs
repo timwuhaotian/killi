@@ -3,9 +3,6 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-/// Copies providers, models, the default model, the thinking level and MCP servers from
-/// pi's config (`~/.pi/agent`). A provider pi reaches through its account login has no key
-/// in `models.json` and is skipped, as Kimi Code's account providers are.
 pub fn import_pi(force: bool) -> Result<()> {
     import_pi_from(&home().join(".pi/agent"), &killi_home(), force)
 }
@@ -33,16 +30,11 @@ pub(crate) fn import_pi_from(dir: &Path, dst_dir: &Path, force: bool) -> Result<
     )
 }
 
-/// How a pi-shaped `apiKey` reads. pi's is the key itself; omp's names an environment
-/// variable when one is set, and runs as a shell command when it starts with `!` — that
-/// spelling killi won't copy, so the provider is skipped like an account login.
 enum PiKey {
     Pi,
     Omp,
 }
 
-/// The `api_key`/`api_key_env` pair a pi-shaped provider's `apiKey` becomes, or `None`
-/// when there is no key killi can use.
 fn pi_key_fields(provider: &serde_json::Value, key: &PiKey) -> Option<(&'static str, String)> {
     let raw = json_str(provider, "apiKey")?;
     match key {
@@ -55,9 +47,6 @@ fn pi_key_fields(provider: &serde_json::Value, key: &PiKey) -> Option<(&'static 
     }
 }
 
-/// Writes a pi-shaped agent's config — pi's `models.json`, omp's YAML read the same way —
-/// as killi's: each provider with a key and its models, the default and effort the caller
-/// found, and its MCP servers copied across.
 #[allow(clippy::too_many_arguments)]
 fn import_pi_shape(
     dir: &Path,
@@ -166,7 +155,7 @@ fn import_pi_shape(
                 configured.unwrap_or("(none)")
             );
         }
-        // The thinking level the agent had is per model here, so it lands on the default.
+
         if let Some(effort) = effort
             && let Some(toml::Value::Table(model)) = models.get_mut(alias)
         {
@@ -191,10 +180,9 @@ fn import_pi_shape(
     Ok(())
 }
 
-/// One model as pi lists it, in a provider's own `models` or the `models-store.json` catalog.
 struct PiModel {
     id: String,
-    /// The API the model speaks, when it says so; else the provider's.
+
     api: Option<String>,
     base_url: Option<String>,
     context: Option<u64>,
@@ -203,7 +191,6 @@ struct PiModel {
     image: bool,
 }
 
-/// The provider's own models, or its catalog's when it lists none.
 fn pi_models(provider: &serde_json::Value, catalog: &serde_json::Value) -> Vec<PiModel> {
     let inline = provider
         .get("models")
@@ -239,7 +226,6 @@ fn pi_models(provider: &serde_json::Value, catalog: &serde_json::Value) -> Vec<P
         .collect()
 }
 
-/// The API pi (or omp) names for a provider or model, as killi's provider type.
 fn pi_protocol(api: Option<&str>) -> &'static str {
     match api {
         Some("openai-responses" | "openai-codex-responses" | "azure-openai-responses") => {
@@ -250,13 +236,6 @@ fn pi_protocol(api: Option<&str>) -> &'static str {
     }
 }
 
-/// Copies providers, models, the default model, the thinking level and MCP servers from
-/// omp's config (`~/.omp/agent`). omp writes pi's model shape as YAML (`models.yml`, with
-/// the default in `config.yml`), so the import reads it into the same value tree pi's JSON
-/// makes and shares pi's mapping. Only the providers omp's models file defines come over:
-/// the ones it builds in — reached with an environment variable or its account login —
-/// carry no endpoint or key in the file. A leftover pi-style `models.json`/`settings.json`
-/// in the directory is read when the YAML isn't there.
 pub fn import_omp(force: bool) -> Result<()> {
     import_omp_from(&home().join(".omp/agent"), &killi_home(), force)
 }
@@ -287,9 +266,6 @@ pub(crate) fn import_omp_from(dir: &Path, dst_dir: &Path, force: bool) -> Result
     )
 }
 
-/// omp's configured default model and thinking level: its `modelRoles.default` (the first
-/// of a comma list, with any `:effort` off its end), else the pi-era settings it migrates
-/// from. A role alias (`@smol`) or a glob names no one model, so pressing on falls back.
 fn omp_default(settings: &serde_json::Value) -> (Option<String>, Option<String>) {
     let role = settings
         .get("modelRoles")

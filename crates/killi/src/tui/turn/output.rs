@@ -1,9 +1,6 @@
-//! What the turn prints: the prompt, the held text, the thoughts and the details.
-
 use super::super::*;
 
 impl App {
-    /// Prints what the user typed as their message block.
     pub(in crate::tui) fn commit_prompt(&mut self, prompt: &str) {
         self.idle_mark = None;
         self.commit(String::new());
@@ -13,8 +10,6 @@ impl App {
         self.last_kind = Kind::None;
     }
 
-    /// Prints a resumed session's conversation into the scrollback, as it read when it ran.
-    /// The caller loads the log once and replays from its report, so resuming parses once.
     pub(in crate::tui) fn replay_items(&mut self, items: Vec<Replayed>) {
         for shown in items {
             match shown {
@@ -58,8 +53,6 @@ impl App {
         self.last_kind = Kind::None;
     }
 
-    /// Prints the streamed line still being held and lays out the table it held back, ending
-    /// the message so the next one starts with fresh Markdown state. True when text was held.
     pub(in crate::tui) fn flush_partial(&mut self) -> bool {
         self.held_blank = false;
         let tail = self.stream.finish();
@@ -81,7 +74,6 @@ impl App {
         flushed
     }
 
-    /// Ends a thought: one dim line when it took a while, with the full text behind Ctrl+O.
     pub(in crate::tui) fn end_thinking(&mut self) {
         if let Some((started, mut text)) = self.thinking.take() {
             text.push_str(&self.reasoning.finish());

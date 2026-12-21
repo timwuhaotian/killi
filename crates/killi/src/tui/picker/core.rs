@@ -1,20 +1,18 @@
-//! The picker itself: the list of options, what choosing one does, and the keys it takes.
-
 use super::super::*;
 
 pub(in crate::tui) struct Picker {
     pub(in crate::tui) title: String,
-    /// Each option's name, a note shown beside it, and what choosing it does.
+
     pub(in crate::tui) options: Vec<(String, String, PickerChoice)>,
-    /// What has been typed to narrow the options, matched against their names.
+
     pub(in crate::tui) query: String,
-    /// Indexes into `options` of those matching `query`, best first.
+
     pub(in crate::tui) shown: Vec<usize>,
-    /// Position in `shown`.
+
     pub(in crate::tui) selected: usize,
-    /// Space ticks several options instead of picking one (the custom models list).
+
     pub(in crate::tui) multi: bool,
-    /// Indexes into `options` that are ticked.
+
     pub(in crate::tui) ticked: std::collections::BTreeSet<usize>,
 }
 
@@ -36,7 +34,6 @@ impl Picker {
         }
     }
 
-    /// Narrows the options to those fuzzy-matching `query` and selects the best.
     pub(in crate::tui) fn filter(&mut self, query: String) {
         let all: Vec<usize> = (0..self.options.len()).collect();
         self.shown = menu::fuzzy_filter(&all, &query, |&i| &self.options[i].0);
@@ -48,9 +45,6 @@ impl Picker {
         self.shown.get(self.selected).map(|&i| &self.options[i].2)
     }
 
-    /// Applies the highlighted theme at once, so the /theme picker previews each theme's
-    /// colors as the selection moves over it. Nothing is saved: closing the picker without
-    /// a pick restores `App::theme_before_preview`, and a pick saves the previewed theme.
     pub(in crate::tui) fn preview_theme(&self) {
         if let Some(PickerChoice::Theme(name)) = self.choice() {
             text::set_theme(name);
@@ -58,7 +52,6 @@ impl Picker {
     }
 }
 
-/// Which model `open_model_picker` picks: the session's, the backup or the advisor.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) enum ModelPick {
     Session,
@@ -81,20 +74,18 @@ pub(in crate::tui) enum PickerChoice {
     Provider(String),
     PairModel(Role, String),
     PairEffort(Role, String),
-    /// Whether to install the newer killi on offer.
+
     Update(bool),
     Mode(Mode),
     Verbosity(Verbosity),
-    /// Leave with background subagents working: true pauses them, false stops them.
+
     Quit(bool),
-    /// Close the list and carry on.
+
     Stay,
 }
 
 impl App {
     pub(in crate::tui) fn on_key_picker(&mut self, key: KeyEvent) -> Idle {
-        // The colors changed under the picker (a preview, or closing one): the banner still
-        // on screen is repainted in them after the match, once `picker` is let go.
         let mut follow = false;
         let picker = self.picker.as_mut().expect("picker is open");
         match key.code {

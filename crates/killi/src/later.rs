@@ -1,34 +1,24 @@
-//! Things noted for later: a blocker, a bug seen in passing, an improvement the agent won't
-//! do now. One list per project, `later.md` beside its session logs, holding open items
-//! only: an item is crossed off and gone, so the list never turns into an archive.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-/// The list's file for the project at `cwd`.
 pub fn path(cwd: &Path) -> PathBuf {
     crate::session::project_dir(cwd).join("later.md")
 }
 
-/// The open items, oldest first.
 pub fn list(cwd: &Path) -> Vec<String> {
     list_in(&path(cwd))
 }
 
-/// Adds `note` and says how many items are open.
 pub fn add(cwd: &Path, note: &str) -> Result<usize> {
     add_in(&path(cwd), note)
 }
 
-/// Removes item `number` (as `/later` counts them, from 1) and gives its text back.
 pub fn done(cwd: &Path, number: usize) -> Result<String> {
     done_in(&path(cwd), number)
 }
 
-/// The open items numbered as `/later done N` and the `later` tool count them, from 1.
-/// For the `later` tool result in `agent.rs`, which owns that display.
 #[allow(dead_code)]
 pub fn numbered(items: &[String]) -> String {
     items
@@ -39,8 +29,6 @@ pub fn numbered(items: &[String]) -> String {
         .join("\n")
 }
 
-/// A `later` call's `done` number, whether sent as a number or a string holding one.
-/// For the `later` tool result in `agent.rs`, which owns that display.
 #[allow(dead_code)]
 pub fn done_arg(args: &serde_json::Value) -> Option<usize> {
     crate::tools::uint(args, "done").map(|n| n as usize)

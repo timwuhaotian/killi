@@ -1,18 +1,11 @@
-//! A subagent of its own: the same model and prompt as its parent, its tools without the two
-//! only the main session can use, one level down.
-
 use super::*;
 
 impl Agent {
-    /// Adds to this agent's counts what its subagents had used when they were cut off: a turn
-    /// the user interrupts drops the ones still working, and their requests were made all the
-    /// same. For the terminal after such a turn; the next turn does it too.
     pub fn count_cut_off(&mut self) {
         let left = self.cut_off.take();
         add_stats(&mut self.stats, &left);
     }
 
-    /// A subagent ready to run `prompt`, or why it couldn't start.
     pub(super) fn child(
         &mut self,
         label: &str,
@@ -30,13 +23,6 @@ impl Agent {
             .map_err(|e| tools::Output::error(format!("Could not start the subagent: {e:#}")))
     }
 
-    /// The tools a child of this agent runs with: the session's list without `advisor` and
-    /// `exit_plan_mode`. Both refuse every call below the main session (only it consults the
-    /// advisor and leaves plan mode), so offering them only drew refused calls: 3 of the last
-    /// 50 sessions' 7 `advisor` calls. The parent's own list stays as it started, so its
-    /// cached prefix doesn't change. A fork still inherits the parent's history, where a reply
-    /// may have called `advisor`: a call to a tool the list no longer offers, as a session
-    /// resumed without the advisor it once had already sends.
     pub(in crate::agent) fn child_tools(&self) -> Rc<Vec<Value>> {
         Rc::new(
             self.tools
@@ -52,11 +38,6 @@ impl Agent {
         )
     }
 
-    /// A subagent with the same model and system prompt, and `child_tools`. The tools are part
-    /// of a cached prefix, so its first request doesn't reuse the parent's; the children of one
-    /// session share a prefix from there on. A fork also starts with this conversation so far,
-    /// already accounted as billed, so its size isn't estimated a second time on top of the
-    /// parent's billing.
     pub(in crate::agent) fn subagent(
         &mut self,
         label: &str,
@@ -91,17 +72,12 @@ impl Agent {
             inherited_context,
             inherited_len,
         );
-        // A child reports its plan: it has no `exit_plan_mode` to call, whatever the history
-        // it inherited says.
+
         if self.controls.plan.get() {
             agent.push(json!({"role": "user", "content": CHILD_PLAN_ON}))?;
             agent.plan_announced = true;
         }
         if !fork {
-            // A child that starts from the system prompt alone has never heard which model
-            // and effort it runs on, so it says them itself on its first step. Nor has it
-            // heard of the nested instruction files this conversation was told about, or
-            // touched the paths behind the ones still waiting to be told here.
             agent.model_announced = None;
             agent.date = String::new();
             agent.instructions.take_found();
@@ -110,9 +86,6 @@ impl Agent {
         Ok(agent)
     }
 
-    /// A subagent on `messages`, logging to `session`: this agent's model, `tools` and
-    /// settings, one level down. `context` and `accounted` say how much of the history is
-    /// already billed.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::agent) fn child_agent(
         &self,
@@ -128,15 +101,12 @@ impl Agent {
         let sink = route.sink(self.sink.clone(), label.to_string(), slot);
         Agent {
             client: self.client.clone(),
-            // A subagent inherits the session's backup, so one the provider rate-limits
-            // finishes its work on the backup instead of losing it: the swarm's report
-            // still holds every item, and the model that takes over doesn't run it again.
+
             backup: self.backup.clone(),
             advisor: None,
             tools,
             messages,
-            // Its background tasks are its own while it runs; what it leaves running moves to
-            // this agent when it ends.
+
             ctx: Rc::new(self.ctx.detached()),
             cache_key: self.cache_key.clone(),
             session,
@@ -145,7 +115,6 @@ impl Agent {
                 ..Stats::default()
             },
             controls: Controls {
-                // The session's registry, so the git guard knows who else works in the tree.
                 background: self.controls.background.clone(),
                 steer: Rc::default(),
                 plan: self.controls.plan.clone(),

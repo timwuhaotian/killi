@@ -16,7 +16,6 @@ fn is_separator(cells: &[String]) -> bool {
     })
 }
 
-/// A table as aligned rows: a bold header over a rule, columns shrunk to fit `max_width`.
 pub fn render_table(rows: &[String], max_width: usize) -> Vec<String> {
     let mut parsed: Vec<Vec<String>> = rows.iter().map(|r| cells(r)).collect();
     let header = parsed.len() > 1 && is_separator(&parsed[1]);

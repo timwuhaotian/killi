@@ -176,7 +176,7 @@ fn a_skill_run_comes_back_as_the_command_that_started_it() {
         replay(&loaded(messages), Path::new("/w"), 8),
         shown.map(|p| Replayed::Prompt(p.into()))
     );
-    // Requests a compaction kept before it kept them short: cut inside the files, or the skill.
+
     let cut = format!(
         "{COMPACTED_MARK} to save space.</system-reminder>\n\n<user-requests>\n<request>\nexplain @a.rs\n\n{}\n[… 900 characters cut]\n</request>\n<request>\n{}\n[… 900 characters cut]\n</request>\n</user-requests>",
         &files[..60],
@@ -395,7 +395,7 @@ fn a_lock_held_for_a_moment_does_not_read_as_a_running_session() {
     let dir = crate::test_temp::TempDir::new("killi-lock-moment");
     let path = dir.join("1-1.jsonl");
     fs::write(&path, "x\n").unwrap();
-    // As `is_locked` holds it while it asks, or a command forked meanwhile with a copy of it.
+
     let asking = File::open(&path).unwrap();
     asking.try_lock_shared().unwrap();
     let asked = std::thread::spawn(move || {
@@ -615,7 +615,6 @@ fn a_logs_starting_version_and_last_floor_are_what_a_resume_reads() {
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "summary"},
         ]}),
-        // A rewrite carries no floor; it must leave the one it never reset in the session.
         json!({"type": "compaction", "cause": {"retracted": 2}, "messages": [
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "summary"},
@@ -637,8 +636,6 @@ fn a_logs_starting_version_and_last_floor_are_what_a_resume_reads() {
 
 #[test]
 fn old_backup_records_still_load() {
-    // Logs from before the backup moved to the config carry `backup` records; a resume
-    // reads the config's `backup_model` instead, and the records must not fail the load.
     let dir = std::env::temp_dir().join(format!("killi-backup-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("1-1.jsonl");
@@ -1063,7 +1060,6 @@ fn a_log_names_its_highest_task_id() {
     let entries = [
         json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
         json!({"type": "message", "message": {"role": "tool", "tool_call_id": "a", "content": "(no output) [A message from the user is waiting, so it moved to background task 7 after 0s.]"}}),
-        // Only killi's own tool results count, not what the user typed.
         json!({"type": "message", "message": {"role": "user", "content": "see background task 900"}}),
         json!({"type": "bg_start", "id": 3, "label": "a", "items": [], "logs": [], "sent": []}),
         json!({"type": "bg_end", "id": 3}),
@@ -1073,7 +1069,6 @@ fn a_log_names_its_highest_task_id() {
     assert_eq!(load_reported(&log).unwrap().loaded.last_task, 7);
 }
 
-/// Writes the first half of what it is given to the log, then fails, as a full disk does.
 struct Torn<'a>(&'a File);
 
 impl Write for Torn<'_> {

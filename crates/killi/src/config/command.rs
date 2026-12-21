@@ -12,11 +12,6 @@ use crossterm::queue;
 use crossterm::style::{Attribute, Color, Print, ResetColor, SetAttribute, SetForegroundColor};
 use crossterm::terminal::{self, Clear, ClearType};
 
-/// The first-launch guide: on the first interactive start, offers to add another command
-/// beside the `killi` binary (a symlink such as `dw` -> `killi`). Pressing Enter, or typing
-/// `killi`, keeps the default. Invalid or already-taken names are explained and asked again;
-/// choosing one records the choice in `~/.killi/command-guide.json` so it is asked only once.
-/// Nothing is overwritten: an existing command with that name is left alone.
 pub fn command_guide_if_first() -> Result<()> {
     let path = killi_home().join("command-guide.json");
     if path.exists() || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
@@ -90,8 +85,6 @@ pub(super) fn valid_command_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-/// Links `name`, beside `exe`, to the binary's file name. A link that already points at `exe`
-/// counts as done; any other existing file or command is reported, never replaced.
 pub(super) fn create_command_link(exe: &Path, name: &str) -> std::result::Result<PathBuf, String> {
     let dir = exe
         .parent()
@@ -147,13 +140,10 @@ fn command_on_path(name: &str, except: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Asks a yes/no question on the terminal; Enter means yes, end of input means no, so a
-/// guide the user closes never writes anything.
 pub(crate) fn confirm(question: &str) -> Result<bool> {
     Ok(agree(&read_line_opt(&format!("{question} [Y/n] "))?))
 }
 
-/// Enter or yes; anything else, including end of input, is no.
 pub(super) fn agree(answer: &Option<String>) -> bool {
     matches!(
         answer.as_deref().map(str::to_ascii_lowercase).as_deref(),
@@ -161,13 +151,10 @@ pub(super) fn agree(answer: &Option<String>) -> bool {
     )
 }
 
-/// Prints `prompt` and reads one line from the terminal, trimmed; end of input reads as no
-/// answer.
 pub(crate) fn read_line(prompt: &str) -> Result<String> {
     Ok(read_line_opt(prompt)?.unwrap_or_default())
 }
 
-/// Prints `prompt` and reads one line from the terminal, trimmed; None on end of input.
 fn read_line_opt(prompt: &str) -> Result<Option<String>> {
     eprint!("{prompt}");
     std::io::stderr().flush()?;
@@ -178,9 +165,6 @@ fn read_line_opt(prompt: &str) -> Result<Option<String>> {
     Ok(Some(answer.trim().to_string()))
 }
 
-/// An inline list picked with ↑/↓ and Enter, starting at `selected`. Esc and Ctrl+C cancel.
-/// Each frame's height is counted, wrapping included, so the next frame moves back up over
-/// it; a saved cursor loses its place as soon as the frame scrolls the screen.
 pub(crate) fn select(question: &str, options: &[String], selected: usize) -> Result<usize> {
     if options.is_empty() {
         bail!("nothing to pick from");
@@ -214,7 +198,6 @@ pub(crate) fn select(question: &str, options: &[String], selected: usize) -> Res
     Ok(chosen)
 }
 
-/// Restores cooked mode even when drawing or reading a key fails.
 struct RawMode;
 
 impl Drop for RawMode {
@@ -223,8 +206,6 @@ impl Drop for RawMode {
     }
 }
 
-/// Draws the list over the previous frame's rows, returning the rows this frame takes so
-/// the caller can move back over them on the next draw.
 fn draw_options(
     out: &mut impl Write,
     options: &[String],
@@ -238,7 +219,7 @@ fn draw_options(
         queue!(out, MoveUp(previous_lines as u16))?;
     }
     queue!(out, Clear(ClearType::FromCursorDown))?;
-    let mut lines = 1; // the blank line the frame opens on
+    let mut lines = 1;
     queue!(
         out,
         Print("\r\n  "),
@@ -282,15 +263,10 @@ fn draw_options(
     Ok(lines)
 }
 
-/// The rows `text`, starting at column 0, takes at `columns` wide: text exactly filling
-/// the row ends it, since the `\r\n` after it starts the next.
 pub(super) fn rows(text: &str, columns: usize) -> usize {
     text.width().div_ceil(columns).max(1)
 }
 
-/// Reads one line with the terminal's echo off, so a pasted key stays out of the scrollback.
-/// Ctrl+C cancels the paste: with signals off for the read it arrives as a byte, and reads as
-/// no answer rather than ending killi with the echo still off.
 pub(crate) fn read_secret(prompt: &str) -> Result<String> {
     let mut settings = unsafe { std::mem::zeroed::<libc::termios>() };
     // SAFETY: stdin is a terminal here and `settings` is initialized before it is read into.

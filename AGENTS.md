@@ -35,8 +35,8 @@ behind it are in `docs/decisions.md`.
 
 ## Code
 
-- Match the surrounding code: doc comments on public items and anything non-obvious, no
-  comments that narrate changes.
+- Keep comments out of code; preserve only critical highlights such as `SAFETY`, `TODO`,
+  `FIXME`, `HACK`, `XXX`, and `CRITICAL`.
 - Keep tool descriptions short; `main.rs` has a test that keeps the system prompt and tools
   under about 3k tokens.
 - The prompt's guidance is `prompt/system.md`, and users can replace it with `[prompt] system`

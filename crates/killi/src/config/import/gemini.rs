@@ -5,11 +5,6 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-/// Copies the provider, model and MCP servers from Gemini CLI's config
-/// (`~/.muse/settings.json`, keys and endpoint from the environment or `~/.muse/.env`).
-/// killi has no Gemini-native API, so the import needs Gemini's OpenAI-compatible endpoint
-/// override (`GOOGLE_GEMINI_BASE_URL`) and bails without one; a Google login has no key to
-/// copy either.
 pub fn import_gemini(force: bool) -> Result<()> {
     import_gemini_from(&home().join(".gemini"), &killi_home(), force)
 }
@@ -76,8 +71,6 @@ pub(crate) fn import_gemini_from(dir: &Path, dst_dir: &Path, force: bool) -> Res
     Ok(())
 }
 
-/// Gemini's key as killi keeps it: a live variable stays a reference, one only `.env`
-/// sets is copied inline. `GEMINI_API_KEY` first, then the Vertex express one.
 fn gemini_key(file_env: &BTreeMap<String, String>) -> Option<(&'static str, String)> {
     for name in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
         if live_env(name).is_some() {
@@ -90,8 +83,6 @@ fn gemini_key(file_env: &BTreeMap<String, String>) -> Option<(&'static str, Stri
         .next()
 }
 
-/// The `KEY=value` lines of a `.env` file: blanks and comments skipped, an `export`
-/// prefix and matching quotes dropped. A missing file reads as empty.
 fn parse_dotenv(path: &Path) -> BTreeMap<String, String> {
     let Ok(text) = fs::read_to_string(path) else {
         return BTreeMap::new();

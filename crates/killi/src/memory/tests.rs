@@ -121,7 +121,7 @@ fn a_hand_edited_file_past_the_limits_sends_only_what_fits() {
         .collect();
     fs::write(&file, big).unwrap();
     let loaded = for_prompt_in(&file);
-    // Each entry takes 243 bytes, so 16 fit under 4096 and the 17th would pass it.
+
     assert_eq!(loaded.items.len(), 16);
     assert_eq!(loaded.total, MAX_ITEMS);
     let bytes: usize = loaded.items.iter().map(|item| entry_bytes(item)).sum();
@@ -228,20 +228,20 @@ fn learned_notes_are_marked_capped_and_give_way_before_the_users_own() {
     let items = list_in(&file);
     assert_eq!(items[0], "Uses pnpm", "the user's own entry stays");
     assert_eq!(items.iter().filter(|i| is_learned(i)).count(), MAX_LEARNED);
-    // Copying the displayed note into /remember makes it theirs, in place.
+
     assert_eq!(
         add_in(&file, "(learned) prefers style 1").unwrap(),
         Saved::Added(2)
     );
     assert_eq!(list_in(&file)[1], "prefers style 1");
-    // The reserved mark on an ordinary add is text syntax, not ownership.
+
     add_in(&file, "(learned) (learned) User-owned preference").unwrap();
     assert_eq!(list_in(&file).last().unwrap(), "User-owned preference");
-    // Rewording a learned note keeps it learned, found with or without its mark.
+
     edit_in(&file, "Prefers style 2", "Prefers style two").unwrap();
     assert!(list_in(&file).contains(&"(learned) Prefers style two".to_string()));
     assert!(edit_in(&file, "(learned) Prefers style two", "").is_ok());
-    // The user's own entry can't be turned into one that gives way.
+
     edit_in(&file, "Uses pnpm", "(learned) Uses pnpm, never npm").unwrap();
     assert_eq!(list_in(&file)[0], "Uses pnpm, never npm");
 }

@@ -3,7 +3,6 @@ use super::*;
 use super::connection::RpcError;
 use crate::tools::Output;
 
-/// How long the session waits for each eager server to start and list its tools.
 const EAGER_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl Mcp {
@@ -14,7 +13,6 @@ impl Mcp {
             .then(|| Output::error(format!("The user turned off the MCP server `{server}` with /mcp. Don't use it unless they turn it on again.")))
     }
 
-    /// The `mcp` gateway tool, naming the servers it can reach.
     pub fn definition(&self) -> Option<Value> {
         if self.servers.is_empty() {
             return None;
@@ -34,10 +32,6 @@ impl Mcp {
         }}))
     }
 
-    /// Starts the named servers now and returns native definitions of their tools. The
-    /// servers start together, so one slow server doesn't hold the others behind it, and
-    /// one that isn't ready within `EAGER_TIMEOUT` is reported instead of holding up the
-    /// session; it stays reachable through `mcp`.
     pub async fn start_eager(&mut self, names: &[String]) -> (Vec<Value>, Vec<String>) {
         self.start_eager_within(names, EAGER_TIMEOUT).await
     }
@@ -94,7 +88,6 @@ impl Mcp {
         self.call(server, tool, arguments, images).await
     }
 
-    /// The `mcp` tool.
     pub async fn run(&self, args: &Value, images: bool) -> Output {
         let Some(server) = args["server"].as_str() else {
             return Output::error("mcp needs `server`.");
@@ -133,7 +126,6 @@ impl Mcp {
         }
     }
 
-    /// One of `server`'s tools as it describes itself, when the server can be reached.
     async fn tool_schema(&self, server: &str, tool: &str) -> Option<Value> {
         self.tools(server)
             .await
@@ -142,15 +134,11 @@ impl Mcp {
             .find(|t| t["name"].as_str() == Some(tool))
     }
 
-    /// What `tool` takes, from its input schema, for a call that came without arguments.
     async fn shape(&self, server: &str, tool: &str) -> Shape {
         let schema = self.tool_schema(server, tool).await;
         Shape::of(schema.as_ref().and_then(|t| t.get("inputSchema")))
     }
 
-    /// The `arguments` a tool call sends. A model that omits them, sends an empty string or
-    /// malformed JSON is told what the tool takes instead of being handed a server error
-    /// it can't read; a tool that takes nothing still runs with no arguments.
     async fn tool_arguments(
         &self,
         server: &str,
@@ -179,9 +167,6 @@ impl Mcp {
         )))
     }
 
-    /// What the model sent as `arguments`: the object to send, or nothing a tool takes when
-    /// it is missing, empty or a value no tool takes, with the problem to report when it
-    /// sent something unreadable.
     pub(super) fn sent_arguments(args: &Value) -> Result<Option<Value>, String> {
         match args.get("arguments") {
             Some(value @ Value::Object(_)) => Ok(Some(value.clone())),
@@ -232,8 +217,7 @@ impl Mcp {
             .await
         {
             Ok(result) => result,
-            // A server that rejects the arguments it was sent is told what the tool takes,
-            // so the next call can carry them.
+
             Err(e) => {
                 let mut text = format!("{server}/{tool} failed: {e:#}");
                 if e.downcast_ref::<RpcError>()
@@ -266,8 +250,6 @@ impl Mcp {
         output
     }
 
-    /// The text lines of an MCP result and the image to attach, if any: the first image
-    /// when the model sees images, every other one named and never dumped as base64.
     pub(super) fn render_parts(content: &[Value], images: bool) -> (Vec<String>, Option<String>) {
         let mut text = Vec::new();
         let mut image = None;
@@ -295,17 +277,13 @@ impl Mcp {
     }
 }
 
-/// What a tool takes, as the model must send it: the properties with their types, which of
-/// them are required, and an object to copy.
 struct Shape {
-    /// What the model reads.
     text: String,
-    /// The properties the tool requires; empty when it takes none.
+
     required: Vec<String>,
 }
 
 impl Shape {
-    /// The shape from a tool's input schema; `None` when the server couldn't say.
     fn of(schema: Option<&Value>) -> Self {
         let is_required = |property: &str| {
             schema
@@ -334,7 +312,7 @@ impl Shape {
             .filter(|property| !is_required(property))
             .cloned()
             .collect();
-        // The required ones come first: they are what the call can't go without.
+
         let takes: Vec<String> = required
             .iter()
             .chain(optional.iter())
@@ -350,7 +328,7 @@ impl Shape {
                 )
             })
             .collect();
-        // An object to copy: the required properties when there are any, else every one.
+
         let example: Vec<String> = if required.is_empty() {
             optional
         } else {
@@ -370,12 +348,10 @@ impl Shape {
     }
 }
 
-/// A property's type as its schema names it.
 fn kind(property: &Value) -> &str {
     property["type"].as_str().unwrap_or("value")
 }
 
-/// An image the model isn't shown, named by type and size instead of dumped as base64.
 fn image_note(part: &Value) -> String {
     let mime = part["mimeType"].as_str().unwrap_or("image/png");
     let kb = part["data"]

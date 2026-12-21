@@ -1,8 +1,6 @@
 use super::*;
 
 impl Agent {
-    /// Runs a consecutive read-only group without a `Send` bound, then returns outputs in call
-    /// order. Parsing, summaries and instruction-file discovery stay the same as for `execute`.
     pub(super) async fn execute_reads(
         &mut self,
         group: &[(String, ToolCall)],
@@ -40,9 +38,6 @@ impl Agent {
         join_all(pending).await
     }
 
-    /// Notes AGENTS.md files for `path`, including the one inside it when it is a directory.
-    /// `touched` only walks the parents, so a directory is probed through a child that never
-    /// matches a lookup itself.
     fn touched(&mut self, path: PathBuf) {
         self.instructions.touched(&path);
         if path.is_dir() {
@@ -50,8 +45,6 @@ impl Agent {
         }
     }
 
-    /// Runs one call with its hooks and returns its result as history stores it (see
-    /// `post_hook`).
     pub(in crate::agent) async fn execute(
         &mut self,
         id: &str,
@@ -93,8 +86,6 @@ impl Agent {
         output
     }
 
-    /// The route a tool name takes in this session: the registry in `tools::route` says
-    /// which tool a name is, and the MCP servers say which names are their own.
     pub(super) fn route(&self, name: &str) -> tools::route::Route {
         tools::route::route(name, self.settings.mcp.is_native(name))
     }
@@ -182,7 +173,6 @@ impl Agent {
                     .to_string(),
             }),
             _ => {
-                // Only the top-level agent hears the user; a subagent waits out its own commands.
                 let steer = (self.depth == 0).then(|| self.controls.steer.clone());
                 self.ctx.read_only.set(self.controls.plan.get());
                 dispatch_tool(&self.ctx, &call.name, args, steer).await
@@ -191,7 +181,6 @@ impl Agent {
     }
 }
 
-/// `output` with its untrusted text neutralized.
 pub(super) fn neutralized(mut output: tools::Output) -> tools::Output {
     neutralize_in_place(&mut output.text);
     output

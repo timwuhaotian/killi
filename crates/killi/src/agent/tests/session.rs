@@ -38,8 +38,6 @@ async fn a_rate_limited_primary_switches_to_the_backup() {
     );
 }
 
-/// Runs one request against a primary that answers with `primary_replies` (or nothing at all
-/// when it is `None`: a refused connection) and returns the agent and the request's result.
 async fn request_with_backup(name: &str, primary: Option<Vec<String>>) -> (Agent, Result<Reply>) {
     let primary = match primary {
         Some(replies) => serve_raw(replies).await,
@@ -85,7 +83,7 @@ async fn a_spent_quota_switches_to_the_backup() {
         "429 Too Many Requests",
         "{\"error\":{\"message\":\"usage limit reached\"}}",
     );
-    // A spent quota is tried once more before the switch.
+
     let (agent, reply) = request_with_backup("backup-quota", Some(vec![spent; 2])).await;
     assert_eq!(reply.unwrap().text, "from backup");
     assert_eq!(agent.model_alias(), "backup");
@@ -136,8 +134,7 @@ async fn a_malformed_request_is_resent_once_and_keeps_the_primary_and_the_backup
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
         sse("partial", "content_filter")
     );
-    // A structural 400/422 gets one resend with the history projected to the strictest shape;
-    // when the provider rejects that too, the session keeps its primary and its backup.
+
     for (name, reply, kind, attempts) in [
         (
             "keep-400",
@@ -577,7 +574,7 @@ fn compaction_aims_at_sixty_percent_of_the_window_by_default() {
     client.model.context_window = Some(1_000_000);
     client.model.max_output = Some(128_000);
     agent.accounted_messages = agent.messages.len();
-    // limit = 600k, reserve = min(128k, 150k): a quarter of the limit caps the reserve.
+
     agent.stats.context = 472_000;
     assert!(!agent.compaction_due(), "the boundary is still allowed");
     agent.stats.context = 472_001;
@@ -603,7 +600,7 @@ fn an_explicit_compact_at_overrides_the_window_share_and_zero_disables() {
         compact_at: Some(10_000),
         ..Settings::default()
     });
-    // reserve = min(128k, 2.5k), so the smaller explicit limit still leaves reply room.
+
     agent.stats.context = 7_500;
     assert!(!agent.compaction_due());
     agent.stats.context = 7_501;
@@ -805,7 +802,6 @@ async fn a_rejected_image_is_stripped_once_and_the_turn_goes_on() {
         let replies = [
             "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"the image is too large\"}}",
             "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\ndata: [DONE]\n\n",
-            // The short zero-tool "done" is sent back once (`UNSTARTED`) and confirmed.
             "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\ndata: [DONE]\n\n",
         ];
         for reply in replies {
@@ -1226,8 +1222,6 @@ async fn interrupted_parallel_agents_keep_finished_reports_on_recovery_and_resum
     server.abort();
 }
 
-/// A resume counts the child logs its last run left and keeps delegating past them: the
-/// count seeds from the logs that exist, and names past it stay free however many there are.
 #[test]
 fn a_resumed_session_with_many_child_logs_keeps_delegating() {
     use crate::agent::background::Route;
@@ -1346,7 +1340,7 @@ fn a_history_ending_in_killis_own_notes_was_not_cut_off() {
     let answer = json!({"role": "assistant", "content": "done"});
     let prompt = json!({"role": "user", "content": "fix it"});
     let result = json!({"role": "tool", "tool_call_id": "a", "content": "ok"});
-    // `/compact` while idle, and reminders a taken-back prompt left behind.
+
     assert!(!ends_unanswered(&[system.clone(), summary.clone()]));
     assert!(!ends_unanswered(&[
         system.clone(),
@@ -1358,7 +1352,7 @@ fn a_history_ending_in_killis_own_notes_was_not_cut_off() {
         answer.clone(),
         reminder.clone()
     ]));
-    // A prompt or a tool result with no reply after it is a turn cut off.
+
     assert!(ends_unanswered(&[system.clone(), answer, prompt]));
     assert!(ends_unanswered(&[system.clone(), result.clone()]));
     assert!(ends_unanswered(&[system, summary, result, reminder]));
@@ -1639,7 +1633,6 @@ async fn compaction_runs_before_steered_messages_are_pushed() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn undo_note_reaches_the_next_prompt() {
-    // The short zero-tool "done" is sent back once (`UNSTARTED`) and confirmed.
     let url = stub_replies(vec![sse("done", "stop"), sse("done", "stop")]).await;
     let mut agent = idle_agent("undo-note", Controls::default(), Rc::new(|_| {}));
     Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
@@ -1832,12 +1825,10 @@ fn backup_changes_reach_side_questions_and_peer_tasks() {
     assert_eq!(alias(&agent), None);
 }
 
-/// Resumes the log written from `messages` with default settings.
 fn resume_messages(name: &str, messages: &[Value]) -> (crate::test_temp::TempDir, Agent) {
     resume_messages_to(name, messages, Rc::new(|_| {}), Settings::default())
 }
 
-/// `resume_messages`, with the resumed session's events going to `sink`.
 fn resume_messages_to(
     name: &str,
     messages: &[Value],
@@ -1867,7 +1858,6 @@ fn resume_messages_to(
     (dir, agent)
 }
 
-/// The swarm reminders in a history, in order.
 fn swarm_reminders(agent: &Agent) -> Vec<String> {
     agent
         .messages
@@ -1922,7 +1912,7 @@ async fn the_swarm_reminder_names_the_cap_and_says_a_changed_one_again() {
     let reminders = swarm_reminders(&agent);
     assert_eq!(reminders.len(), 1, "{reminders:?}");
     assert!(reminders[0].contains("32 run at once"), "{}", reminders[0]);
-    // A cap the model was told about is said again, so the swarm it plans uses the new one.
+
     agent.swarm_parallel.set(8);
     agent.before_request().await.unwrap();
     let reminders = swarm_reminders(&agent);

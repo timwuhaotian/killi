@@ -1,7 +1,6 @@
 use super::*;
 use crate::tui::tests::{test_app, unstyled};
 
-/// A task as the session keeps it, in `state`, that ended at `ended`.
 fn kept(id: &str, state: live::TaskState, ended: Option<u64>) -> PeerTask {
     PeerTask {
         view: Rc::new(RefCell::new(live::TaskView {
@@ -43,7 +42,7 @@ fn a_final_line_says_where_the_task_stands() {
             .as_deref(),
         Some("cargo test exits 101")
     );
-    // No status line: the report is the answer.
+
     assert_eq!(
         outcome_of("Done, all three files changed.").0,
         live::TaskState::Completed
@@ -52,7 +51,6 @@ fn a_final_line_says_where_the_task_stands() {
 
 #[test]
 fn an_event_line_carries_the_step_it_is_on() {
-    // serde_json writes a map's keys in order, so `message` comes before `state`.
     assert_eq!(
         live::event_line(live::TaskState::Working, Some("read src/main.rs")),
         r#"{"message":"read src/main.rs","state":"working"}"#
@@ -95,13 +93,11 @@ fn a_dressed_up_final_line_still_says_where_the_task_stands() {
         ("Done.\nStatus: ready.", Completed, None),
         ("Done.\nstatus: Ready\n", Completed, None),
         ("Done.\n```\nStatus: ready\n```", Completed, None),
-        // A word the convention doesn't know is not a finished task.
         (
             "Hm.\nStatus: unsure",
             Failed,
             Some("it reported `Status: unsure`"),
         ),
-        // Text that only mentions a status is a report like any other.
         ("The status: all three pass — é", Completed, None),
     ] {
         let (found, said) = outcome_of(report);
@@ -151,7 +147,6 @@ fn a_task_line_waits_for_the_paragraph_the_model_is_writing() {
         "the line comes under the whole paragraph: {rows:?}"
     );
 
-    // Nothing is being written: the line is printed at once.
     let mut idle = test_app();
     idle.task_notice("Task 7-2 completed.");
     assert!(shown(&idle, "Task 7-2 completed."), "{:?}", idle.pending);

@@ -9,7 +9,6 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::watch;
 
-/// A running command: its process group, its output so far, and its exit once known.
 pub(super) struct Process {
     pub(super) pgid: u32,
     pub(super) output: Arc<Mutex<Captured>>,
@@ -20,16 +19,13 @@ pub(super) struct Process {
 pub(super) struct Captured {
     pub(super) bytes: Vec<u8>,
     pub(super) head: Vec<u8>,
-    /// Bytes dropped from the front to stay under MAX_CAPTURE.
+
     pub(super) dropped: usize,
-    /// When the last output arrived.
+
     pub(super) last: Option<Instant>,
 }
 
 impl Captured {
-    /// Adds `chunk` to the output. Past `MAX_CAPTURE` the oldest bytes go down to three
-    /// quarters of it, so the memmove of what remains happens once per 4 MB of output, not on
-    /// every read.
     pub(super) fn append(&mut self, chunk: &[u8]) {
         let head = HEAD_CAPTURE
             .saturating_sub(self.head.len())
@@ -42,7 +38,6 @@ impl Captured {
         }
     }
 
-    /// Drops the oldest bytes to leave at most `keep`.
     pub(super) fn trim(&mut self, keep: usize) {
         if let Some(excess) = self.bytes.len().checked_sub(keep).filter(|&n| n > 0) {
             self.bytes.drain(..excess);
@@ -57,27 +52,19 @@ impl Captured {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Exit {
     Code(i32),
-    /// The shell exited 0, but an earlier stage of its last pipeline (`false | true`) ended
-    /// with this code, so what the command was after failed. Only the last pipeline is seen:
-    /// one that ran before a closing `echo` or `&&` is gone by the time the shell exits.
+
     Pipeline(i32),
-    /// The shell exited 1 because the program it ended with only reported what it found, as
-    /// `grep` does when no line matches; the program is named.
+
     Answer(&'static str),
     Signal,
 }
 
-/// The process group of every live `Process`, with its leader's exit, so `kill_all` can end
-/// them when killi is told to quit and nothing gets dropped.
 static GROUPS: Mutex<BTreeMap<u32, watch::Receiver<Option<Exit>>>> = Mutex::new(BTreeMap::new());
 
 pub(super) fn groups() -> MutexGuard<'static, BTreeMap<u32, watch::Receiver<Option<Exit>>>> {
     GROUPS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether process group `pgid` still has a process in it. Once its leader is reaped the
-/// leader's pid is free again, so a live process with that pid means the id was reused and the
-/// group is gone.
 fn group_running(pgid: u32, leader_reaped: bool) -> bool {
     let pgid = pgid as libc::pid_t;
     // SAFETY: signal 0 sends nothing; it only checks that the group or process exists.
@@ -85,8 +72,6 @@ fn group_running(pgid: u32, leader_reaped: bool) -> bool {
     group && !(leader_reaped && unsafe { libc::kill(pgid, 0) } == 0)
 }
 
-/// Ends every process group killi started that still runs. For quitting on a signal, when
-/// no `Process` gets dropped.
 pub fn kill_all() {
     for (&pgid, exit) in groups().iter() {
         if group_running(pgid, exit.borrow().is_some()) {
@@ -96,14 +81,10 @@ pub fn kill_all() {
     }
 }
 
-/// A process group killi started outside a `Process` — a hook, the browser, a directly
-/// started MCP server, `pdftotext` — registered so `kill_all` ends it too. The guard
-/// unregisters the group when the child is reaped; while it lives, `kill_all` covers it.
 pub struct Tracked {
     pgid: u32,
 }
 
-/// Registers `pgid` (a session leader's pid, so its own process group) with `kill_all`.
 pub fn track(pgid: u32) -> Tracked {
     let (_, exit) = watch::channel(None);
     groups().insert(pgid, exit);
@@ -130,16 +111,11 @@ impl Exit {
         }
     }
 
-    /// Whether the command failed. A stage's answer (`grep` matching nothing) is a result.
     pub(super) fn failed(self) -> bool {
         !matches!(self, Exit::Code(0) | Exit::Answer(_))
     }
 }
 
-/// Where the EXIT trap of a piped command leaves `PIPESTATUS`; no two commands share one.
-/// The file is created here, so no one else can hold that name and have the shell write to
-/// it: the name is only used when this process could take it. A counter keeps two commands
-/// started within one clock tick (macOS counts microseconds) from asking for the same name.
 fn status_file() -> Option<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -158,7 +134,6 @@ fn status_file() -> Option<PathBuf> {
         .map(|_| path)
 }
 
-/// `path` inside double quotes within the EXIT trap.
 fn quoted(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "\\\\")
@@ -167,14 +142,6 @@ fn quoted(path: &Path) -> String {
         .replace('`', "\\`")
 }
 
-/// How a shell that ended with `code` exited, given the `PIPESTATUS` its EXIT trap wrote to
-/// `path`, which is removed. `pipefail` would do this job, but it also fails `| head` on the
-/// SIGPIPE its first stage dies of, so a stage killed that way doesn't count here. Nor does
-/// a stage whose exit 1 only reported a result, when `command`'s last pipeline has as many
-/// stages as `PIPESTATUS` and so says which program each one ran: not one before the last
-/// (`grep x f | head`), and not the last one either, whose answer then is the shell's exit 1
-/// (`cargo test | grep panicked` on a green run). A command without a pipe writes no
-/// `PIPESTATUS`; when it is one pipeline and nothing else, the shell's code is its stage's.
 fn shell_exit(code: Option<i32>, path: Option<&Path>, command: &str) -> Exit {
     let stages = super::pipeline::last_stages(command);
     let statuses = path
@@ -189,7 +156,7 @@ fn shell_exit(code: Option<i32>, path: Option<&Path>, command: &str) -> Exit {
                 .map(|code| code.parse::<i32>().ok())
                 .collect::<Option<Vec<_>>>()
         });
-    // Only a pipeline with as many stages as `PIPESTATUS` says which program each one ran.
+
     let named = statuses
         .as_deref()
         .filter(|codes| codes.len() == stages.len())
@@ -213,13 +180,6 @@ fn shell_exit(code: Option<i32>, path: Option<&Path>, command: &str) -> Exit {
     }
 }
 
-/// Starts a command in a session of its own, so it has no controlling terminal: `killpg` on its
-/// pid still ends it with everything it started (a new session is also a new process group),
-/// and nothing it runs can take the terminal from killi. A child in a process group of its own
-/// (`process_group(0)`) still shares killi's session and terminal: a shell run with `-i` (zsh
-/// opens `/dev/tty` when stdin isn't one) made itself the foreground process group, killi's
-/// next read of the keyboard stopped it with SIGTTIN, and the user's shell printed `suspended
-/// (tty input)` over the prompt with the mouse reports still on.
 pub trait OwnSession {
     fn own_session(&mut self) -> &mut Self;
 }
@@ -248,22 +208,13 @@ impl OwnSession for std::process::Command {
     }
 }
 
-/// Git config forced on a read-only command: a bare repository committed inside a project is
-/// used only when named with `--git-dir`, and no repository's `core.fsmonitor` runs, so a
-/// `git status` in one can't run code its config names.
 const READ_ONLY_GIT: [(&str, &str); 2] = [
     ("safe.bareRepository", "explicit"),
     ("core.fsmonitor", "false"),
 ];
 
-/// More inherited `GIT_CONFIG_COUNT` entries than any real setup has: git would fail looking
-/// for keys that aren't there.
 const MAX_INHERITED_GIT_CONFIG: usize = 1_000;
 
-/// The environment that adds `READ_ONLY_GIT` to git's command-line config, after the entries
-/// `count` (the inherited `GIT_CONFIG_COUNT`) says are already set, so those still apply. A
-/// count git would reject, or one past `MAX_INHERITED_GIT_CONFIG`, is replaced: git then
-/// runs with `READ_ONLY_GIT` alone instead of failing on it.
 fn read_only_git_env(count: Option<&str>) -> Vec<(String, String)> {
     let (first, total) = count
         .and_then(|n| n.trim().parse::<usize>().ok())
@@ -279,13 +230,7 @@ fn read_only_git_env(count: Option<&str>) -> Vec<(String, String)> {
 }
 
 impl Process {
-    /// Starts `command` in `dir`. A `read_only` command (plan mode's) runs its git under
-    /// `READ_ONLY_GIT`.
     pub(super) fn spawn(dir: &Path, command: &str, read_only: bool) -> std::io::Result<Self> {
-        // A command with a pipe gets an EXIT trap that saves `PIPESTATUS`, so a failure before
-        // the last stage (`npm test | tail`) isn't hidden by the last stage's exit 0. One without
-        // runs as it was written. A command that sets its own EXIT trap, or `exec`s, loses the
-        // trap and is judged by its exit code alone, as every command used to be.
         let status_file = command.contains('|').then(status_file).flatten();
         let script = match &status_file {
             Some(path) => format!(
@@ -329,8 +274,7 @@ impl Process {
         let (tx, exit) = watch::channel(None);
         let sink = output.clone();
         let command = command.to_string();
-        // One task reads and waits, so the exit is known when the shell ends even if a job it
-        // started keeps the pipe open (`server &`), and that job's output is still captured.
+
         tokio::spawn(async move {
             let mut buf = [0u8; 16 * 1024];
             let mut reading = true;
@@ -343,8 +287,8 @@ impl Process {
                     },
                     status = child.wait(), if !ended => {
                         ended = true;
-                        // What the shell wrote before it ended is in the pipe: take it before
-                        // announcing the exit, so a finished command's output is all there.
+
+
                         while reading {
                             match tokio::time::timeout(DRAIN, stdout.read(&mut buf)).await {
                                 Ok(Ok(n)) if n > 0 => sink.lock().expect("output lock").append(&buf[..n]),
@@ -369,8 +313,6 @@ impl Process {
         *self.exit.borrow()
     }
 
-    /// Whether anything of the command still runs: its shell, or what it started and left
-    /// running, such as `nohup server &`.
     pub(super) fn running(&self) -> bool {
         group_running(self.pgid, self.exit().is_some())
     }
@@ -380,9 +322,6 @@ impl Process {
         self.exit()
     }
 
-    /// Kills the whole group. On macOS a child the shell was forking as the signal went out
-    /// can come up after it and outlive it, so the group is signalled again for a moment
-    /// while anything of it is left.
     pub(super) fn kill(&self) {
         if !self.running() {
             return;
@@ -411,9 +350,6 @@ impl Drop for Process {
     }
 }
 
-/// Waits up to `limit` for a command and what it left running: its shell's exit, then until
-/// its process group is empty. `nohup job &` exits at once while the job runs on, so waiting
-/// for the shell alone would return at once too.
 pub(super) async fn wait_for_group(
     pgid: u32,
     mut exit: watch::Receiver<Option<Exit>>,

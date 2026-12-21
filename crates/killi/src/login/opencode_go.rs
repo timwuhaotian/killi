@@ -1,8 +1,3 @@
-//! OpenCode Go: a subscription to open coding models behind one API key from the OpenCode
-//! Console (opencode.ai/docs/go). Its models answer on three APIs killi speaks (Chat
-//! Completions, Responses and Anthropic Messages), so `killi login opencode-go` writes each one
-//! with the API and URL that models.dev, OpenCode's own catalog, gives for it.
-
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -12,20 +7,18 @@ use serde_json::Value;
 use crate::config::{Additions, Config, NewModel, Provider, killi_home};
 
 const CONSOLE: &str = "https://opencode.ai/console";
-/// Where Chat Completions and Responses answer: the provider's `base_url`.
+
 const OPENAI_URL: &str = "https://opencode.ai/inference/go/openai/v1";
-/// The models Go serves now, as ids.
+
 const SERVED_URL: &str = "https://opencode.ai/inference/go/v1/models";
-/// models.dev's catalog: every provider's models with their API, limits and inputs.
+
 const CATALOG_URL: &str = "https://models.dev/api.json";
 const KEY_ENV: &str = "OPENCODE_API_KEY";
-/// The header OpenCode routes and caches a conversation by.
+
 const SESSION_HEADER: &str = "x-opencode-session";
 
-/// Every model Go serves answers under this prefix; the key goes nowhere else.
 const GO_PREFIX: &str = "https://opencode.ai/inference/go/";
 
-/// The configured provider that is OpenCode Go: the one on its URL.
 fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -33,27 +26,19 @@ fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with(GO_PREFIX))
 }
 
-/// Whether the config has OpenCode Go with a key.
 pub(crate) fn signed_in() -> bool {
     Config::load().is_ok_and(|config| config.find_provider(ours).is_some_and(|(_, key)| key))
 }
 
-/// What adding OpenCode Go wrote: the models now in the config, and what the user should
-/// know besides them, such as the models left out.
 pub(crate) struct Outcome {
     pub added: crate::config::Added,
     pub notes: Vec<String>,
 }
 
-/// Adds OpenCode Go's provider and models: the models Go serves, each on the API models.dev
-/// names for it. `key` is the pasted key; `None` reads `$OPENCODE_API_KEY` at request time
-/// (`api_key_env` in the config).
 pub(crate) async fn add(key: Option<&str>) -> Result<Outcome> {
     add_with(key, None).await
 }
 
-/// The same, for a provider whose key is kept in `env` rather than inline: the list is
-/// fetched with the resolved key, but the provider keeps the variable's name.
 pub(crate) async fn add_env(env: &str, key: &str) -> Result<Outcome> {
     add_with(None, Some((env, key))).await
 }
@@ -71,10 +56,7 @@ async fn add_with(key: Option<&str>, env: Option<(&str, &str)>) -> Result<Outcom
             Some(KEY_ENV.to_string()),
         ),
     };
-    // The served list is the account's own: the models it didn't enable are not in it.
-    // The request must carry the key; without it the endpoint lists every model Go has.
-    // When it can't be read, fail before writing rather than fall back to every model
-    // models.dev names, which would offer models the key can't use.
+
     let served = served(&http, &key)
         .await
         .context("could not list the models OpenCode Go serves")?;
@@ -120,8 +102,6 @@ async fn add_with(key: Option<&str>, env: Option<(&str, &str)>) -> Result<Outcom
     Ok(Outcome { added, notes })
 }
 
-/// `killi login opencode-go`: takes the key, pasted or from `$OPENCODE_API_KEY`, and adds
-/// Go's models to the config.
 pub(super) async fn login() -> Result<()> {
     eprintln!("OpenCode Go uses the API key from {CONSOLE}, where you subscribe.");
     let from_env = std::env::var(KEY_ENV).is_ok_and(|key| !key.is_empty())
@@ -147,8 +127,6 @@ pub(super) async fn login() -> Result<()> {
     Ok(())
 }
 
-/// `killi logout opencode-go`: takes the key out of the config. The key itself works until it
-/// is revoked in the console.
 pub(super) fn logout() -> Result<()> {
     let path = killi_home().join("config.toml");
     let name = Config::load()
@@ -166,8 +144,6 @@ pub(super) fn logout() -> Result<()> {
     Ok(())
 }
 
-/// The ids of the models Go serves this account now, in its order: with the key, the list
-/// is the account's enabled models; without it, every model Go has.
 async fn served(http: &reqwest::Client, key: &str) -> Result<Vec<String>> {
     let body = http
         .get(SERVED_URL)
@@ -181,8 +157,6 @@ async fn served(http: &reqwest::Client, key: &str) -> Result<Vec<String>> {
     served_ids(&body)
 }
 
-/// Parses the pruning authority strictly: a successful response with the wrong shape is an
-/// error, never an empty list that could remove every model.
 fn served_ids(body: &[u8]) -> Result<Vec<String>> {
     #[derive(Deserialize)]
     struct Served {
@@ -196,7 +170,6 @@ fn served_ids(body: &[u8]) -> Result<Vec<String>> {
     Ok(list.data.into_iter().map(|model| model.id).collect())
 }
 
-/// models.dev's entries for OpenCode Go; the rest of the catalog is skipped as it is read.
 async fn catalog(http: &reqwest::Client) -> Result<BTreeMap<String, Value>> {
     #[derive(Deserialize)]
     struct Catalog {
@@ -221,10 +194,6 @@ async fn catalog(http: &reqwest::Client) -> Result<BTreeMap<String, Value>> {
         .ok_or_else(|| anyhow!("models.dev has no opencode-go entry"))
 }
 
-/// The models to add, in the order Go serves them, each on the API and URL models.dev names,
-/// and the ones left out: Gemini's API, and URLs outside OpenCode Go, which the key must not
-/// be sent to. A model Go serves that models.dev doesn't know is left out as well: its API
-/// can't be told.
 fn go_models(
     catalog: &BTreeMap<String, Value>,
     served: &[String],
@@ -248,7 +217,7 @@ fn go_models(
                 skipped.push(id.clone());
                 continue;
             }
-            // killi adds `/v1/messages` to an Anthropic base URL.
+
             Some("@ai-sdk/anthropic") => (
                 Some("anthropic"),
                 Some(api.trim_end_matches("/v1").to_string()),
@@ -284,7 +253,7 @@ fn go_models(
             thinking: entry["reasoning"].as_bool().unwrap_or(false),
             tools: entry["tool_call"].as_bool().unwrap_or(false),
             default_effort: None,
-            // killi's own "off" stands for "none".
+
             efforts: efforts
                 .filter(|effort| *effort != "none")
                 .map(String::from)

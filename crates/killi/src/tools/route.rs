@@ -1,103 +1,94 @@
-//! One registry of the tools the model is offered: the name it calls and the route that
-//! call takes. Every advertised name resolves to exactly one route, so a tool the model
-//! can see is always reachable and is handled in one place only.
-
-/// The `read` tool.
 pub const READ: &str = "read";
-/// The `write` tool.
+
 pub const WRITE: &str = "write";
-/// The `edit` tool.
+
 pub const EDIT: &str = "edit";
-/// The `bash` tool.
+
 pub const BASH: &str = "bash";
-/// The `task_output` tool.
+
 pub const TASK_OUTPUT: &str = "task_output";
-/// The `task_stop` tool.
+
 pub const TASK_STOP: &str = "task_stop";
-/// The `agent_message` tool.
+
 pub const AGENT_MESSAGE: &str = "agent_message";
-/// The `grep` tool.
+
 pub const GREP: &str = "grep";
-/// The `glob` tool.
+
 pub const GLOB: &str = "glob";
-/// The `fetch_url` tool.
+
 pub const FETCH_URL: &str = "fetch_url";
-/// The `web_search` tool.
+
 pub const WEB_SEARCH: &str = "web_search";
-/// The `todo_write` tool.
+
 pub const TODO_WRITE: &str = "todo_write";
-/// The `later` tool.
+
 pub const LATER: &str = "later";
-/// The `memory` tool.
+
 pub const MEMORY: &str = "memory";
-/// The `ask_user_question` tool.
+
 pub const ASK_USER_QUESTION: &str = "ask_user_question";
-/// The `exit_plan_mode` tool.
+
 pub const EXIT_PLAN_MODE: &str = "exit_plan_mode";
-/// The `agent` tool.
+
 pub const AGENT: &str = "agent";
-/// The `agent_swarm` tool.
+
 pub const AGENT_SWARM: &str = "agent_swarm";
-/// The `skill` tool, advertised when the session has skills.
+
 pub const SKILL: &str = "skill";
-/// The `mcp` gateway tool, advertised when the session has MCP servers.
+
 pub const MCP: &str = "mcp";
-/// The `advisor` tool, advertised when the session has an advisor model.
+
 pub const ADVISOR: &str = "advisor";
 
-/// Where a call with a given tool name goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
-    /// The `read` tool.
     Read,
-    /// The `write` tool.
+
     Write,
-    /// The `edit` tool.
+
     Edit,
-    /// The `bash` tool.
+
     Bash,
-    /// The `task_output` tool.
+
     TaskOutput,
-    /// The `task_stop` tool.
+
     TaskStop,
-    /// The `agent_message` tool.
+
     Message,
-    /// The `grep` tool.
+
     Grep,
-    /// The `glob` tool.
+
     Glob,
-    /// The `fetch_url` tool.
+
     FetchUrl,
-    /// The `web_search` tool.
+
     WebSearch,
-    /// The `todo_write` tool.
+
     TodoWrite,
-    /// The `later` tool.
+
     Later,
-    /// The `memory` tool.
+
     Memory,
-    /// The `ask_user_question` tool.
+
     AskUserQuestion,
-    /// The `exit_plan_mode` tool.
+
     ExitPlanMode,
-    /// The `agent` tool, which runs one subagent.
+
     Subagent,
-    /// The `agent_swarm` tool, which runs many subagents.
+
     Swarm,
-    /// The `skill` tool, which loads a skill.
+
     Skill,
-    /// The `mcp` gateway tool, which reaches an MCP server's tools.
+
     Mcp,
-    /// A native MCP tool, `mcp__server__tool`.
+
     McpNative,
-    /// The `advisor` tool, which asks a stronger model.
+
     Advisor,
-    /// A name no tool answers to.
+
     Unknown,
 }
 
-/// The route a call with `name` takes. `native` says whether the name is one of the
-/// session's native MCP tools, which are named after their server and their tool.
 pub fn route(name: &str, native: bool) -> Route {
     match name {
         READ => Route::Read,
@@ -126,8 +117,6 @@ pub fn route(name: &str, native: bool) -> Route {
     }
 }
 
-/// The name a native MCP tool carries: `mcp__server__tool`, limited to the characters and
-/// length tool names allow.
 pub fn native_name(server: &str, tool: &str) -> String {
     format!("mcp__{server}__{tool}")
         .chars()
@@ -146,7 +135,6 @@ pub fn native_name(server: &str, tool: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Every route, so a test can check that none of them is unreachable.
     const ALL: &[Route] = &[
         Route::Read,
         Route::Write,
@@ -172,8 +160,6 @@ mod tests {
         Route::Advisor,
     ];
 
-    /// The number each route gets, so a new route has to be given one: the match covers
-    /// every variant, so adding one fails to compile until it is listed here too.
     fn number(route: Route) -> usize {
         match route {
             Route::Read => 0,
@@ -202,8 +188,6 @@ mod tests {
         }
     }
 
-    /// The names the agent advertises: its own tools, the skill, MCP and advisor tools, and
-    /// a native MCP tool's name.
     fn advertised() -> Vec<String> {
         let mut names: Vec<String> = crate::tools::definitions()
             .iter()
@@ -226,7 +210,6 @@ mod tests {
         names
     }
 
-    /// Whether the name is one of the session's native MCP tools.
     fn is_native(name: &str) -> bool {
         name == native_name("server", "tool")
     }

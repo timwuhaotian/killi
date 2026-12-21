@@ -1,6 +1,3 @@
-//! The loop that waits for the next thing to do: the prompt, a key, another session's
-//! message, a task's answer or a timer.
-
 use super::super::*;
 
 impl App {
@@ -27,7 +24,7 @@ impl App {
         if let Some(input) = self.take_wake() {
             return Ok(Some(input));
         }
-        // A newer killi found while the last turn ran is offered now that the prompt is back.
+
         if self.updates.found.is_some() {
             self.offer_update();
             self.draw()?;
@@ -45,7 +42,7 @@ impl App {
                 biased;
                 event = keys.next() => event,
                 _ = async { tokio::time::sleep_until(self.schedules.next_due().expect("a task is scheduled")).await }, if self.schedule_ready() && self.schedules.next_due().is_some() => {
-                    // `None` from here would read as quitting, so a miss just waits again.
+
                     if let Some(input) = self.take_scheduled() {
                         return Ok(Some(input));
                     }
@@ -55,7 +52,7 @@ impl App {
                     self.draw()?;
                     continue;
                 }
-                // A drag held at an edge keeps scrolling while the pointer stays.
+
                 _ = edge.tick(), if self.edge_scrolling() => {
                     self.edge_scroll();
                     self.draw()?;
@@ -89,8 +86,8 @@ impl App {
                     self.draw()?;
                     continue;
                 }
-                // The 1 s clock the branches below keep by sleeping: theirs is recreated
-                // each round and the 40 ms tick would starve it, so this one persists.
+
+
                 _ = seconds.tick(), if self.background_ticking() || !self.peer_asking.is_empty() => {
                     self.spinner += 1;
                     if let Some(input) = self.take_wake() {
@@ -99,8 +96,8 @@ impl App {
                     self.draw()?;
                     continue;
                 }
-                // A fresh session's icon turns at 25 frames a second, timed by the clock. Its
-                // tick would starve the 1 s ones below, so it does what they do.
+
+
                 _ = mark_frames.tick(), if self.idle_mark.is_some() && self.mark_drawn => {
                     if let Some(input) = self.take_wake() {
                         return Ok(Some(input));
@@ -108,8 +105,8 @@ impl App {
                     self.draw()?;
                     continue;
                 }
-                // The suggestion island shimmers while the model is asked. Its tick comes
-                // before the 1 s ones, which it would starve, so it does what they do.
+
+
                 _ = frames.tick(), if self.completing() => {
                     self.spinner += 1;
                     if let Some(input) = self.take_wake() {
@@ -126,7 +123,7 @@ impl App {
                     self.draw()?;
                     continue;
                 }
-                // Keeps the clock on a question from another session moving while idle.
+
                 () = tokio::time::sleep(Duration::from_secs(1)), if !self.peer_asking.is_empty() => {
                     self.spinner += 1;
                     self.draw()?;
@@ -148,15 +145,15 @@ impl App {
                     self.draw()?;
                     continue;
                 }
-                // The user paused typing, or took the whole suggestion: ask how the prompt goes on.
+
                 () = async { tokio::time::sleep_until(self.complete_at.expect("a completion is due").into()).await }, if self.complete_at.is_some() => {
                     self.complete_at = None;
                     self.ask_suggestion();
                     self.draw()?;
                     continue;
                 }
-                // The SearXNG Docker start of a /web-search-config flow: the keys stay alive
-                // while it runs, and its answer applies the pick.
+
+
                 started = async { self.searxng.as_mut().expect("searxng is starting").as_mut().await }, if self.searxng.is_some() => {
                     self.searxng = None;
                     match started {
@@ -177,8 +174,8 @@ impl App {
                     self.draw()?;
                     continue;
                 }
-                // An /image generation: the keys stay alive while it runs, and its answer
-                // names the file it saved.
+
+
                 made = async { self.image_gen.as_mut().expect("an image is generating").as_mut().await }, if self.image_gen.is_some() => {
                     self.image_gen = None;
                     match made.1 {
@@ -196,8 +193,8 @@ impl App {
                     self.draw()?;
                     continue;
                 }
-                // Checking for a newer killi, and installing one, run as tasks beside the
-                // session; their answers are taken here.
+
+
                 () = async { tokio::time::sleep_until(self.updates.due.expect("a check is due").into()).await }, if self.updates.due.is_some() && self.updates.check.is_none() => {
                     self.start_update_check();
                     continue;
@@ -221,7 +218,7 @@ impl App {
                 self.edited();
             }
             self.sync_menu();
-            // A release that waited for the prompt to empty is offered once it has.
+
             if matches!(result, Idle::Continue) && self.updates.found.is_some() {
                 self.offer_update();
             }

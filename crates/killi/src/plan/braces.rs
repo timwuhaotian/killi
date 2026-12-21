@@ -1,38 +1,22 @@
-//! Brace expansion, as bash does it before anything else: `a{b,c}d` is `abd acd`, and
-//! `{a..c}` and `{1..9..2}` are sequences. A brace pair with neither stays as it is.
-//!
-//! Plan mode runs this on every `bash` call, so its cost is bounded whatever the input: a
-//! worklist instead of recursion, a cap on the words of a segment, and one budget on the
-//! characters built for the whole command. Past either, the segment is refused.
-
 use super::words::{Char, Raw};
 
-/// Most words one segment may expand to (`{1..9999}`); past it the segment is refused.
 const MAX_WORDS: usize = 1024;
 
-/// Characters the expansion may build beyond twice the command's own length.
 const MAX_WORK: usize = 1 << 20;
 
-/// The characters brace expansion may still build for one command. Shared by all its
-/// segments, so many small expansions cost no more than one large one.
 pub(super) struct Budget(usize);
 
 impl Budget {
-    /// The budget for a command `length` bytes long.
     pub(super) fn new(length: usize) -> Budget {
         Budget(MAX_WORK.saturating_add(length.saturating_mul(2)))
     }
 }
 
-/// What one brace pair expands to.
 enum Group {
-    /// The top-level commas between the braces.
     Commas(Vec<usize>),
     Sequence(Vec<String>),
 }
 
-/// `words` with their braces expanded, or `None` when that makes too many words, spends
-/// what is left of `budget`, or gives a sequence bash would read differently from this.
 pub(super) fn expand(words: Vec<Raw>, budget: &mut Budget) -> Option<Vec<Raw>> {
     let budget = &mut budget.0;
     let mut out = Vec::new();
@@ -83,9 +67,6 @@ pub(super) fn expand(words: Vec<Raw>, budget: &mut Budget) -> Option<Vec<Raw>> {
     Some(out)
 }
 
-/// The first brace pair in `word` bash expands, as `(open, close, group)`; `Some(None)` when
-/// there is none, `None` when a sequence has too many items to check. One pass pairs the
-/// braces; only pairs with no brace inside are tried as sequences, so the work is linear.
 fn first_group(word: &[Char]) -> Option<Option<(usize, usize, Group)>> {
     let mut opens = Vec::new();
     let mut close_of = vec![usize::MAX; word.len()];
@@ -142,9 +123,6 @@ fn first_group(word: &[Char]) -> Option<Option<(usize, usize, Group)>> {
     Some(None)
 }
 
-/// The items of a `{x..y}` or `{x..y..step}` sequence body, if `body` is one: `None` when it
-/// isn't, `Some(None)` when it is but has too many items to check or numbers past what bash
-/// reads.
 fn sequence(body: &[Char]) -> Option<Option<Vec<String>>> {
     if body.iter().any(|&(_, quoted)| quoted) {
         return None;

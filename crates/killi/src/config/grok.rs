@@ -1,16 +1,10 @@
-//! xAI's Grok models on its Responses API (docs.x.ai), with an API key from console.x.ai.
-//! `killi login grok` writes the same models on the user's Grok subscription instead.
-
 use super::*;
 use anyhow::Result;
 
-/// Where xAI's models answer.
 pub const BASE_URL: &str = "https://api.x.ai/v1";
 
-/// What `/provider grok` writes, said before the key is asked.
 pub const ABOUT: &str = "Writes an `xai` provider on the Responses API at https://api.x.ai/v1 with the key from console.x.ai, or repairs the one the config has; a wrong one shows as HTTP 400 on the first request. `killi login grok` uses a SuperGrok or X Premium subscription instead.";
 
-/// The configured provider that is xAI with a key: the one on xAI's API, not a plan.
 pub fn ours(provider: &Provider) -> bool {
     Plan::of(&provider.kind).is_none()
         && provider
@@ -19,8 +13,6 @@ pub fn ours(provider: &Provider) -> bool {
             .is_some_and(|url| url.starts_with("https://api.x.ai"))
 }
 
-/// `/provider grok`: writes the provider and its models with `api_key`. An xAI provider the
-/// config has already is repaired: it gets the preset's API and URL.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
@@ -39,8 +31,6 @@ fn additions(api_key: &str) -> Additions {
     }
 }
 
-/// The Grok models killi writes, from docs.x.ai/developers/models: text and images in,
-/// reasoning that can't be switched off, and `xhigh` as the deepest effort.
 pub fn models() -> Vec<NewModel> {
     vec![
         grok("grok-4.7", "Grok 4.7", 500_000),

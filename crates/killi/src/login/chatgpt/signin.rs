@@ -4,7 +4,6 @@ use std::io::IsTerminal;
 use crate::config::{Additions, Config};
 use anyhow::{Context, anyhow, bail};
 
-/// Before an interactive start on a ChatGPT model, offers to sign in when killi isn't.
 pub async fn offer(model: Option<&str>) -> Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() || signed_in() {
         return Ok(());
@@ -23,8 +22,6 @@ pub async fn offer(model: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// `killi login chatgpt`: signs in with ChatGPT in the browser, keeps the credentials, and
-/// adds the plan's models to the config.
 pub async fn login() -> Result<()> {
     let path = credentials_path();
     let mut saved = Credentials::load(&path)?.unwrap_or_default();
@@ -140,8 +137,6 @@ pub async fn login() -> Result<()> {
     Ok(())
 }
 
-/// `killi logout chatgpt`: ends the renewable session with OpenAI and clears the tokens. The
-/// registration and host ID stay, so the next sign-in reuses the same client.
 pub async fn logout() -> Result<()> {
     let path = credentials_path();
     let mut credentials = Credentials::load(&path)?.unwrap_or_default();
@@ -166,7 +161,6 @@ pub async fn logout() -> Result<()> {
     Ok(())
 }
 
-/// Revokes the refresh token at the endpoint OpenAI's OpenID configuration names.
 async fn revoke(http: &reqwest::Client, credentials: &Credentials) -> Result<()> {
     let discovery = http
         .get(format!("{ISSUER}/.well-known/openid-configuration"))

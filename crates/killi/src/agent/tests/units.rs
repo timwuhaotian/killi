@@ -787,7 +787,7 @@ fn a_repeat_refused_twice_stops_the_turn() {
             )
             .unwrap();
     }
-    // The first refused repeat warns but leaves the turn a chance to change course.
+
     let (same_as, _) = agent
         .repeat_block(&read)
         .expect("the third identical call is refused");
@@ -803,7 +803,7 @@ fn a_repeat_refused_twice_stops_the_turn() {
             .unwrap(),
         "the first refused repeat does not stop the turn"
     );
-    // Sending the same call again after being told not to is a loop: the turn stops.
+
     let (same_as, _) = agent.repeat_block(&read).expect("still refused");
     assert!(
         agent
@@ -944,7 +944,7 @@ fn repeat_warnings_are_user_messages_not_tool_data() {
     let text = warning["content"].as_str().unwrap();
     assert!(text.contains("made this exact read call 3 times"), "{text}");
     assert!(text.contains("same result each time"), "{text}");
-    // The tool results themselves carry no reminder.
+
     let tool = &agent.messages[agent.messages.len() - 2];
     assert!(
         !tool["content"]
@@ -1020,7 +1020,6 @@ fn near_keys_share_a_search_not_its_tuning() {
     );
 }
 
-/// Records a `read` of `path` that returned lines `first..=last`, as the tool's brief says.
 fn finish_read(agent: &mut Agent, id: &str, path: &str, first: usize, last: usize) {
     let read = call(&json!({"path": path, "offset": first, "limit": last + 1 - first}).to_string());
     agent
@@ -1084,7 +1083,6 @@ fn rereading_the_same_lines_warns_once_and_never_blocks() {
     let mut agent = idle_agent("near-warn", Controls::default(), Rc::new(|_| {}));
     finish_read(&mut agent, "c0", "a", 1, 400);
     for n in 1..=NEAR_REPEAT_WARN_AT + 1 {
-        // Mostly inside lines 1-400, never the exact same call.
         finish_read(
             &mut agent,
             &format!("c{n}"),
@@ -1605,7 +1603,7 @@ fn a_reply_ending_on_a_colon_announces_what_never_came() {
 fn a_turn_that_ends_before_any_tool_call_is_unfinished_in_any_language() {
     let (_, note) = unfinished("好的。", true).unwrap();
     assert_eq!(note, crate::agent::ending::UNSTARTED);
-    // The ember stop from session 1796185054-74708: no subject, no intent opener.
+
     let (_, note) = unfinished("查 U 盘文件系统格式和 Linux 兼容性。", true).unwrap();
     assert_eq!(note, crate::agent::ending::UNSTARTED);
     assert!(
@@ -1655,8 +1653,7 @@ fn the_prompt_after_an_interruption_names_the_work_it_cut_off() {
         interrupted_note(&[], &[], None),
         "The user interrupted your previous turn."
     );
-    // A turn that stopped on an error says so: in an orchestrate session a wake turn hit a
-    // 429 and the next one was told the user had interrupted it.
+
     let failed = interrupted_note(
         &messages,
         &todos,
@@ -1677,7 +1674,6 @@ fn the_prompt_after_an_interruption_names_the_work_it_cut_off() {
 
 #[test]
 fn a_short_reply_ending_on_a_next_step_announces_what_never_came() {
-    // The stops the logs showed: each ended the turn with no tool call.
     for stop in [
         "Got it — no installs, public data for the competitor side. Let me ground those numbers.",
         "No new defects to raise — one open thread still blocks approval. I'll file the review as a comment.",
@@ -1686,32 +1682,27 @@ fn a_short_reply_ending_on_a_next_step_announces_what_never_came() {
         "Checking web-core #1601.",
         "Phase A posted. Phase B now: refetching threads post-review, checking stack.",
         "好的。我先查一下日志。",
-        // Gerunds no list named: any verb's -ing form opening the last clause.
         "On it — opening the PR for the two GPT-6.2 models via feature-make.",
         "Switched to **enable-bedrock-model** — classifying the two new GPT-6.2 routes and checking Bedrock subscription state.",
         "Copied — cleaning up the macOS sidecar files cameras tend to choke on.",
         "On it.",
         "好的，我先建 worktree。",
-        // Ultra-concise fragments: the phase named, no verb up front.
         "27 PRs found. Mine: 11, sorted into 10 stacks. Others: 16. Fix-first phase starting, 3 at a time.",
         "25 PRs. 13 mine, 12 others. 1 stack (#1131→#1132). Cache warm. Phase A next: 12 resolve groups, batch of 3.",
         "Lint clean. Tests next.",
-        // "now"/"then" before the gerund, as subagents wrote it in the logs.
         "Core display paths are mapped — now verifying the edge cases and layout limits.",
         "Reviews posted. Now syncing #1131 root-first in its worktree.",
         "Gates pass. Now replying to both threads, then pushing.",
         "已列出 27 个 PR。接下来处理我的 11 个。",
-        // Stops from the swarm logs: a step under way in Chinese, not at the last clause.
         "发现一处疑似真问题：`button.tsx:21` 的 `destructive-soft` 只有 `dark:bg-destructive/20`、没有 `dark:hover:bg-*`，与同文件其他 variant 的写法不一致。正在验证 Tailwind 里 `dark:` 对 `hover:` 的覆盖顺序，避免误改。",
         "`text-background!` 语法需确认对 Tailwind v4 编译成 `!important` 才采用，正做隔离验证。",
         "最后一轮核对 console 直打错误对象的路径。",
-        // Bare next actions in Chinese: a sequence word, no subject (muse-ember's stops).
         "存量错误确认，3个tsc报错改动前就存在。提交推送，然后部署。",
         "新会话沿用逻辑已在上一轮确认。现在实测一次。",
     ] {
         assert!(ends_with_intent(stop), "{stop}");
     }
-    // A long reply still stops short when its last sentence carries a strong signal.
+
     for stop in [
         format!(
             "{} Next: start the WireGuard clients, then re-run the healthcheck.",
@@ -1739,7 +1730,6 @@ fn a_short_reply_ending_on_a_next_step_announces_what_never_came() {
         "The letter is ready.",
         "Rebuilt the card.",
         "Checkingly odd.",
-        // The answers a gerund rule without exceptions took for stops in the logs.
         "Task 3 is your dev server on `:3737` — leaving it running.",
         "Still blocked on your input — nothing further I can do until then.",
         "All steps are done. Nothing is left open on my side.",
@@ -1753,17 +1743,14 @@ fn a_short_reply_ending_on_a_next_step_announces_what_never_came() {
         "已启动，正在运行。",
         "修好了，马上就能用。",
         "Sing.",
-        // "next" and "starting" that don't name the agent's coming phase.
         "Done. Next release will carry it.",
         "Shipped. Next, you run `killi update`.",
         "Fixed. The restarting flag is gone.",
         "Done. In step 1, #1149 and #1152 now show ✅ before \"approved and merged\".",
         "Renamed — card now holds just `ezviz.dav`. Say the word if you want the next one.",
         "完成。下一步你可以合并。",
-        // A state in progress or a result stated, not a step the agent is on.
         "正在运行的只有 nginx。",
         "服务都在，正在运行的有 2 个。",
-        // A sequence word that hands the next step to the user is advice, not a stop.
         "结果已出，然后你重启即可。",
         "`text-background!` 在 Tailwind v4 下编译成 `!important`，可以采用。",
         "console 直打错误对象的路径没有问题。",
@@ -2144,7 +2131,6 @@ async fn an_overflow_compaction_falls_back_to_the_backup() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_proactive_compaction_waits_for_growth_before_trying_again() {
-    // An output-limit cut with no summary: the one empty reply the client still keeps.
     let empty = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
         sse("", "length")
@@ -2181,7 +2167,8 @@ async fn a_failed_proactive_compaction_waits_for_growth_before_trying_again() {
         .filter(|n| n.starts_with("Compaction failed"))
         .count();
     assert_eq!(
-        failed, 1,
+        failed,
+        1,
         "one compaction attempt, its summary request asked twice: {:?}",
         notices.borrow()
     );
@@ -2196,12 +2183,11 @@ async fn a_failed_proactive_compaction_waits_for_growth_before_trying_again() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_manual_compaction_leaves_proactive_compaction_due() {
-    // An output-limit cut with no summary: the one empty reply the client still keeps.
     let empty = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}",
         sse("", "length")
     );
-    // Each failed compaction asks twice.
+
     let url = serve_raw(vec![empty; 4]).await;
     let mut agent = idle_agent("compact-manual-fail", Controls::default(), Rc::new(|_| {}));
     agent.client = Rc::new(test_client_at("primary", &url));
@@ -2219,7 +2205,7 @@ async fn a_failed_manual_compaction_leaves_proactive_compaction_due() {
     agent.stats.context = 9_500;
     agent.accounted_messages = agent.messages.len();
     assert!(agent.compact(Some("the parser")).await.is_err());
-    // The failed summary's own usage is accounted; the history is as large as before.
+
     agent.stats.context = 9_500;
     assert!(
         agent.compaction_due(),

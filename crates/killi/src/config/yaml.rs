@@ -3,11 +3,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-/// Reads a YAML config, as omp writes it, into the shape `read_json` returns. Only the
-/// block style omp's own writer emits — mappings and sequences by indentation, plain,
-/// quoted and single-line flow scalars — is understood; aliases, block scalars and other
-/// spelled-out YAML are reported rather than guessed at, so an unimportable file fails the
-/// import instead of importing wrong. A `.yaml` sibling stands in for a missing `.yml`.
 pub(super) fn read_yaml(path: &Path) -> Result<Option<serde_json::Value>> {
     let present = if path.exists() {
         path.to_path_buf()
@@ -61,8 +56,6 @@ pub(super) fn read_yaml(path: &Path) -> Result<Option<serde_json::Value>> {
     Ok(Some(value))
 }
 
-/// The part of a YAML line before any comment: a `#` starts one only between words, and a
-/// quoted span keeps its own.
 fn strip_yaml_comment(line: &str) -> &str {
     let bytes = line.as_bytes();
     let mut quote = 0u8;
@@ -80,7 +73,6 @@ fn strip_yaml_comment(line: &str) -> &str {
     line
 }
 
-/// One block node at `indent` from `lines[start..]`: its value and the index after it.
 fn yaml_block(
     lines: &[(usize, usize, &str)],
     start: usize,
@@ -95,8 +87,6 @@ fn yaml_block(
     Ok((yaml_scalar(lines[start].2)?, start + 1))
 }
 
-/// A block mapping whose keys sit at `indent`: each `key:` takes the value behind it, or
-/// the deeper block under it.
 fn yaml_mapping(
     lines: &[(usize, usize, &str)],
     start: usize,
@@ -120,8 +110,6 @@ fn yaml_mapping(
     Ok((serde_json::Value::Object(map), i))
 }
 
-/// A `key:` with nothing behind it: the block under it, a sequence sitting at the key's own
-/// indent (the one case YAML indents no deeper), or nothing.
 fn yaml_nested(
     lines: &[(usize, usize, &str)],
     i: &mut usize,
@@ -144,9 +132,6 @@ fn yaml_nested(
     }
 }
 
-/// A block sequence whose dashes sit at `indent`. An item that opens a mapping — `- id: x`
-/// with the rest aligned after the dash — stands as its own block, so its lines re-indent
-/// to that column before the mapping reads them.
 fn yaml_sequence(
     lines: &[(usize, usize, &str)],
     start: usize,
@@ -179,8 +164,6 @@ fn yaml_sequence(
     Ok((serde_json::Value::Array(items), i))
 }
 
-/// A line's `key:` split, when it opens a mapping entry: the plain key (a `/` in a model id
-/// stays, a `:` only ends the key before a space or the line's end) and what follows it.
 fn yaml_key(line: &str) -> Option<(String, &str)> {
     if line.starts_with(['[', '{', '"', '\'']) {
         return None;
@@ -200,10 +183,6 @@ fn yaml_key(line: &str) -> Option<(String, &str)> {
     None
 }
 
-/// A scalar as omp's writer spells it: a quoted string, a one-line flow collection, or a
-/// plain value read as null, bool, number or text. An anchor's name drops — omp's
-/// `!command` keys stay text, for the importer to decline — and an alias or block scalar is
-/// declined, not guessed.
 fn yaml_scalar(text: &str) -> std::result::Result<serde_json::Value, String> {
     let text = text.trim();
     let text = match text.strip_prefix('&') {

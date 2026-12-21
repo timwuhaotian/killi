@@ -1,7 +1,6 @@
 use super::*;
 use reqwest::StatusCode;
 
-/// Whether `killi login chatgpt` has left credentials that may use the ChatGPT plan.
 pub fn signed_in() -> bool {
     Credentials::load(&credentials_path())
         .ok()
@@ -9,8 +8,6 @@ pub fn signed_in() -> bool {
         .is_some_and(|credentials| credentials.signed_in())
 }
 
-/// The access token to send: the saved one while it has time left, else a refreshed one.
-/// `rejected` is a token the API just turned away, refreshed even though it hasn't expired.
 pub async fn access_token(
     http: &reqwest::Client,
     rejected: Option<&str>,
@@ -31,7 +28,7 @@ pub(super) async fn access_token_at(
     if usable(&credentials) {
         return Ok(credentials.access_token);
     }
-    // Refresh tokens rotate: one killi refreshes at a time, and the others take its result.
+
     let _lock = Lock::acquire(path, "ChatGPT")
         .await
         .map_err(|error| TokenError::Transient(error.to_string()))?;
@@ -57,8 +54,6 @@ fn signed_in_at(path: &Path) -> Result<Credentials, TokenError> {
     }
 }
 
-/// Trades the refresh token for new tokens. A refresh token the server calls unusable is
-/// cleared from the file, so killi asks for a new sign-in instead of trying it again.
 async fn refresh(
     http: &reqwest::Client,
     token_url: &str,
@@ -109,7 +104,6 @@ async fn refresh(
     )))
 }
 
-/// What to add to the server's message when a request on the plan fails.
 pub fn advice(message: &str) -> String {
     if message.contains("usage_limit_exceeded") || message.starts_with("HTTP 429") {
         format!(" Manage usage: {USAGE_URL}")

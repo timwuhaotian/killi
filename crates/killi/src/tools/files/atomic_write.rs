@@ -10,8 +10,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-/// The extended attribute the system puts on ordinary files. It is allowed, and the
-/// replacement must end up with the original's value (Linux copies it; macOS only compares).
 #[cfg(target_os = "linux")]
 const LABEL: &CStr = c"security.selinux";
 #[cfg(target_os = "macos")]
@@ -45,16 +43,12 @@ fn xattr_names(fd: libc::c_int) -> io::Result<Vec<u8>> {
     Ok(names)
 }
 
-/// The first attribute in a NUL-separated name list that a replacement would lose.
-/// `com.apple.macl` is macOS's record of which apps may open the file (TCC tags Downloads with
-/// it): access control, not user data, so it is never a reason to refuse.
 fn foreign_xattr(names: &[u8]) -> Option<&[u8]> {
     names
         .split(|&b| b == 0)
         .find(|name| !name.is_empty() && *name != LABEL.to_bytes() && *name != b"com.apple.macl")
 }
 
-// Resolve the final symlink ourselves so a dangling link is preserved too.
 fn target(path: &Path) -> io::Result<PathBuf> {
     let mut path = path.to_path_buf();
     for _ in 0..40 {
@@ -86,9 +80,6 @@ fn target(path: &Path) -> io::Result<PathBuf> {
     ))
 }
 
-/// Refuses a file whose metadata a replacement would lose. Extended attributes are only
-/// checked on `replacing`: the new file's temp carries whatever the directory gives it, and
-/// nothing is lost when a file that did not exist appears.
 fn check_metadata(file: &File, replacing: bool) -> io::Result<()> {
     let meta = file.metadata()?;
     if !meta.is_file() {
@@ -143,10 +134,10 @@ fn check_metadata(file: &File, replacing: bool) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         let mut flags: libc::c_long = 0;
-        // FS_IOC_GETFLAGS; the extent layout flag is not user metadata.
+
         if unsafe { libc::ioctl(fd, 0x80086601, &mut flags) } != 0 {
             let error = io::Error::last_os_error();
-            // A filesystem without these flags (NFS, SMB, FAT, 9p) has none to lose.
+
             if !matches!(
                 error.raw_os_error(),
                 Some(libc::ENOTTY | libc::EOPNOTSUPP | libc::ENOSYS)
@@ -163,7 +154,6 @@ fn check_metadata(file: &File, replacing: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// The value of [`LABEL`] on `file`, or `None` when it has none.
 fn label(file: &File) -> io::Result<Option<Vec<u8>>> {
     let fd = file.as_raw_fd();
     #[cfg(target_os = "macos")]
@@ -190,7 +180,6 @@ fn label(file: &File) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(value))
 }
 
-/// Gives `temp` the original's [`LABEL`], where the system lets a file's owner set it.
 fn keep_label(original: &File, temp: &File) -> io::Result<()> {
     let want = label(original)?;
     if want == label(temp)? {
@@ -198,7 +187,6 @@ fn keep_label(original: &File, temp: &File) -> io::Result<()> {
     }
     #[cfg(target_os = "linux")]
     if let Some(value) = &want {
-        // A refusal (no SELinux, no relabel permission) is reported by the check below.
         unsafe {
             libc::fsetxattr(
                 temp.as_raw_fd(),
@@ -295,8 +283,6 @@ pub(in crate::tools) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     } else {
         let temp_path = temp.0.as_ref().unwrap();
         match fs::hard_link(temp_path, &path) {
-            // A filesystem without hard links (FAT, exFAT, some network mounts): the file is
-            // created outright, still only if nothing took the name meanwhile.
             Err(e)
                 if e.kind() == io::ErrorKind::Unsupported
                     || matches!(e.raw_os_error(), Some(libc::EPERM | libc::EOPNOTSUPP)) =>
@@ -338,7 +324,6 @@ mod tests {
         );
     }
 
-    /// Gives `path` a user attribute, or `None` where the filesystem refuses it.
     fn tagged(path: &Path) -> Option<File> {
         let file = File::open(path).unwrap();
         let value = b"1";
@@ -403,7 +388,6 @@ mod tests {
         let file = File::open(&path).unwrap();
         #[cfg(target_os = "linux")]
         if label(&file).unwrap().is_none() {
-            // Without SELinux only a privileged process (root in CI or a container) can set it.
             let value = b"system_u:object_r:user_home_t:s0\0";
             unsafe {
                 libc::fsetxattr(

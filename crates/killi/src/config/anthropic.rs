@@ -1,14 +1,8 @@
-//! Anthropic's Messages API: killi sends `type = "anthropic"` providers to
-//! https://api.anthropic.com unless they name another URL, so the preset writes no
-//! `base_url`. A provider with another URL is another API's, MiniMax's say, not ours.
-
 use super::*;
 use anyhow::Result;
 
-/// What `/provider anthropic` writes, said before the key is asked.
 pub const ABOUT: &str = "Writes an `anthropic` provider on Anthropic's Messages API at https://api.anthropic.com with the key, or repairs the one the config has. The key is Anthropic Console's `sk-ant-…`; a wrong one shows as HTTP 401 on the first request.";
 
-/// The configured provider that is Anthropic: the `anthropic` one on Anthropic's API.
 pub fn ours(provider: &Provider) -> bool {
     provider.kind == "anthropic"
         && provider
@@ -17,14 +11,10 @@ pub fn ours(provider: &Provider) -> bool {
             .is_none_or(|url| url.starts_with("https://api.anthropic.com"))
 }
 
-/// `/provider anthropic`: writes the provider and its models with `api_key`. An Anthropic
-/// provider the config has already is repaired: it gets the preset's API and key.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
 
-/// The provider and models the preset writes: Anthropic's API at killi's default URL and
-/// the Claude model.
 fn additions(api_key: &str) -> Additions {
     let mut provider = toml::Table::new();
     provider.insert("type".into(), "anthropic".into());
@@ -60,7 +50,6 @@ fn sonnet(id: &'static str, display: &'static str) -> NewModel {
 mod tests {
     use super::*;
 
-    /// The preset, rendered into an empty config the way `add_models` writes it.
     fn written() -> String {
         let (out, _, _, added) = models::with_models("", &additions("sk-ant-k")).unwrap();
         assert_eq!(added, ["anthropic/claude-sonnet-5-5"]);

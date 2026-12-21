@@ -6,9 +6,6 @@ use std::sync::{Arc, Mutex};
 
 use super::process::Captured;
 
-/// Foreground calls that haven't returned: a `bash` waiting for its command and a `task_output`
-/// waiting for a task. `/btw` tells the model what they are and for how long, so a long wait
-/// can be told from a hang.
 #[derive(Default)]
 pub struct Running {
     next: u32,
@@ -21,7 +18,6 @@ struct Wait {
     output: Arc<Mutex<Captured>>,
 }
 
-/// Takes its call out of `Running` when the call returns or an interrupt drops it.
 pub struct Waiting<'a> {
     running: &'a RefCell<Running>,
     id: u32,
@@ -56,8 +52,6 @@ pub(super) fn waiting<'a>(
 }
 
 impl Running {
-    /// What is in flight, one entry per call with how long it has run, how long it has been
-    /// quiet and its last lines; `None` when nothing is.
     pub fn describe(&self) -> Option<String> {
         let entries: Vec<String> = self.list.values().map(Wait::describe).collect();
         (!entries.is_empty()).then(|| entries.join("\n"))

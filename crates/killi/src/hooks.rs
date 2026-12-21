@@ -1,16 +1,3 @@
-//! Hooks: your commands, run at points in the agent's work, with Claude Code's protocol. The
-//! event arrives as JSON on stdin; exit code 2 blocks and its stderr goes to the model, and a
-//! JSON answer on stdout can block or add context. Configured in TOML:
-//!
-//! ```toml
-//! [[hooks.PreToolUse]]
-//! matcher = "bash|edit"   # a regex over the tool name; leave it out to match every tool
-//! command = "~/bin/check.sh"
-//! timeout = 60
-//! ```
-//!
-//! Hooks in Claude Code's own shape, in `~/.killi/settings.json`, run after these.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Stdio;
@@ -23,26 +10,19 @@ use tokio::process::Command;
 
 use crate::tools::{OwnSession, Tracked, track};
 
-/// Bytes of a hook's stdout or stderr kept; the rest is read and dropped, so a chatty hook
-/// neither grows memory nor blocks on a full pipe.
 const OUTPUT_CAP: usize = 64 * 1024;
 
-/// Bytes of one hook's text that reach the model, as context or a block reason.
 const MODEL_TEXT_BYTES: usize = 16 * 1024;
 
-/// How long the pipes may stay open after the hook exits: something it started in the
-/// background (`afplay x &`) holds them, and the hook's answer is already in.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(200);
 
 #[cfg(test)]
 thread_local! {
-    /// Tests flip this instead of the environment, so one test's override never leaks
-    /// into another test running on a different thread.
+
+
     static NO_HOOKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Hooks are off for the whole process when `KILLI_NO_HOOKS` is set: every event runs
-/// nothing, and the agent behaves as if no hooks were configured.
 pub fn disabled() -> bool {
     #[cfg(test)]
     if NO_HOOKS.with(|v| v.get()) {
@@ -62,27 +42,18 @@ pub struct Hook {
     pub timeout: Option<u64>,
 }
 
-/// What the hooks for one event decided.
 #[derive(Debug, Default)]
 pub struct Outcome {
-    /// Set when a hook blocked: the reason, for the model or the user.
     pub block: Option<String>,
-    /// Set when a hook answered `"continue": false`: the reason it gave. On `Stop` and
-    /// `SubagentStop` it ends the turn; on other events it blocks like `block`.
+
     pub halt: Option<String>,
-    /// Text the hooks asked to add to the model's context.
+
     pub context: Vec<String>,
-    /// Commands of hooks that never ran: timed out or failed to start. Staying fail-open,
-    /// the agent shows one notice per hook instead of blocking.
+
     pub failures: Vec<String>,
 }
 
 impl HooksConfig {
-    /// Adds the command hooks of a `settings.json` in Claude Code's shape, after the ones
-    /// `config.toml` lists, so a tool that installs Claude Code hooks (an agent manager such
-    /// as Orca) can install them for killi the same way:
-    /// `{"hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "…"}]}]}}`.
-    /// A file that doesn't parse adds nothing, the way a hook that fails to start is skipped.
     pub fn add_settings(&mut self, text: &str) {
         let Ok(settings) = serde_json::from_str::<Value>(text) else {
             return;
@@ -115,7 +86,6 @@ impl HooksConfig {
         disabled() || self.0.values().all(Vec::is_empty)
     }
 
-    /// Whether any hook could see a tool call: reads run side by side only when none could.
     pub fn has_tool_hooks(&self) -> bool {
         !disabled()
             && ["PreToolUse", "PostToolUse"]
@@ -123,7 +93,6 @@ impl HooksConfig {
                 .any(|event| self.0.get(*event).is_some_and(|hooks| !hooks.is_empty()))
     }
 
-    /// Runs every hook for `event` whose matcher fits `tool`, in order.
     pub async fn run(
         &self,
         event: &str,
@@ -176,7 +145,7 @@ impl HooksConfig {
                             .unwrap_or("no reason given");
                         outcome.halt.get_or_insert(for_model(reason));
                     }
-                    // On a stop event `block` means "keep going", the opposite of a halt.
+
                     let stop_event = matches!(event, "Stop" | "SubagentStop");
                     if answer["decision"] == "block"
                         || specific["permissionDecision"] == "deny"
@@ -208,7 +177,6 @@ impl HooksConfig {
     }
 }
 
-/// A hook's text as the model gets it: cut at `MODEL_TEXT_BYTES`, saying so.
 fn for_model(text: &str) -> String {
     let kept = crate::llm::truncate(text, MODEL_TEXT_BYTES);
     if kept.len() == text.len() {
@@ -231,9 +199,6 @@ fn matches(matcher: Option<&str>, tool: Option<&str>) -> bool {
         .is_ok_and(|re| re.is_match(tool))
 }
 
-/// Ends a hook's whole process group when dropped, unless it finished: a timeout or an
-/// interrupted turn would otherwise kill only the shell and leave what it started running.
-/// The group is tracked while the hook runs, so quitting on a signal ends it too.
 struct Group {
     pgid: Option<u32>,
     _tracked: Option<Tracked>,
@@ -257,7 +222,6 @@ impl Drop for Group {
     }
 }
 
-/// Starts a hook with its input piped, in its own session so its group can be killed whole.
 fn spawn_hook(command: &str, cwd: &Path) -> std::io::Result<tokio::process::Child> {
     let command = match command.strip_prefix("~/") {
         Some(rest) => format!("{}/{rest}", crate::config::home().display()),
@@ -277,9 +241,6 @@ fn spawn_hook(command: &str, cwd: &Path) -> std::io::Result<tokio::process::Chil
         .spawn()
 }
 
-/// Runs a hook to its exit and returns its exit code, stdout and stderr, or `None` when it
-/// timed out or could not run. The hook's own exit ends the wait: what it left running in the
-/// background may hold the pipes open, so they get only `DRAIN_AFTER_EXIT` more.
 async fn execute(
     command: &str,
     cwd: &Path,
@@ -292,8 +253,6 @@ async fn execute(
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = {
-        // The input is written beside the wait, under the same timeout: a hook that never
-        // reads it would otherwise block the write, and the agent, for as long as it runs.
         let io = async {
             let feed = async {
                 if let Some(stdin) = stdin.as_mut() {
@@ -326,7 +285,6 @@ async fn execute(
     ))
 }
 
-/// Reads `pipe` to its end into `kept`, keeping at most `OUTPUT_CAP` bytes.
 async fn drain(pipe: Option<impl AsyncRead + Unpin>, kept: &mut Vec<u8>) {
     let Some(mut pipe) = pipe else {
         return;
@@ -338,7 +296,6 @@ async fn drain(pipe: Option<impl AsyncRead + Unpin>, kept: &mut Vec<u8>) {
     }
 }
 
-/// The payload for tool events, in Claude Code's shape.
 pub fn tool_payload(name: &str, input: &Value, response: Option<&str>) -> Value {
     let mut payload = json!({"tool_name": name, "tool_input": input});
     if let Some(response) = response {

@@ -1,5 +1,3 @@
-//! The session's settings: plan mode, the working mode, the reply length and the swarm.
-
 use super::super::*;
 
 impl App {
@@ -13,8 +11,6 @@ impl App {
         });
     }
 
-    /// Switches the working mode named `name` in this session and saves it as `[agent] mode`,
-    /// so later sessions start in it too. The agent hears of it at its next step.
     pub(in crate::tui) fn set_mode(&mut self, name: &str) {
         let Some(mode) = Mode::parse(&name.to_lowercase()) else {
             let names: Vec<_> = Mode::ALL.iter().map(|m| m.name()).collect();
@@ -37,8 +33,6 @@ impl App {
         }
     }
 
-    /// Switches the reply verbosity named `name` in this session and saves it as
-    /// `[agent] verbosity`, so later sessions start with it too.
     pub(in crate::tui) fn set_verbosity(&mut self, name: &str) {
         let Some(verbosity) = Verbosity::parse(&name.to_lowercase()) else {
             let names: Vec<_> = Verbosity::ALL.iter().map(|v| v.name()).collect();
@@ -61,8 +55,6 @@ impl App {
         }
     }
 
-    /// Toggles swarm mode in this session; `persist` also writes `[agent] swarm`, which only
-    /// the explicit `on`/`off` forms do.
     pub(in crate::tui) fn set_swarm(&mut self, on: bool, persist: bool) {
         self.controls.swarm.set(on);
         self.notice(if on {

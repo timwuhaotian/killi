@@ -1,34 +1,23 @@
-//! Session goals (`/goal`): one user-set task the session can't end until it is done or
-//! cleared. Like plan and swarm mode, the goal reaches the model as an appended reminder,
-//! so the system prompt and tool list stay as they are.
-
-/// Told to the model on the step after `/goal <text>`: the goal stands until the user ends it.
 pub fn set_note(goal: &str) -> String {
     format!(
         "<system-reminder>Session goal: {goal}\nThis goal stands until the user ends it with /goal done or /goal clear. Break it into todo_write items and keep that list current; don't claim it is done until every part is finished and verified. If it turns out truly impossible, say what blocks it and what would unblock it, then wait for the user — only they can clear it.</system-reminder>"
     )
 }
 
-/// Told to the model on the step after the user ends the goal, so it stops pursuing it.
 pub fn end_note(goal: &str) -> String {
     format!(
         "<system-reminder>The session goal is over and no longer stands: {goal}\nCarry on with what the user asks next.</system-reminder>"
     )
 }
 
-/// Times one turn may be held open by `check_note`. The check comes back only after tool
-/// calls, so a reply that answers it without working ends the turn sooner.
 pub const MAX_CHECKS: u32 = 3;
 
-/// Told when a reply would end the turn while the goal stands: the turn's request may be
-/// answered with the goal still short, and the user would otherwise have to ask again.
 pub fn check_note(goal: &str) -> String {
     format!(
         "<system-reminder>The session goal still stands: {goal}\nBefore this turn ends, check it against the goal itself, not only the last request. Do exactly one: if any part is unfinished or unverified, carry on now with tool calls, without asking whether to; if every part is done, prove it (if this turn already shows the proof, say so in one line instead of checking again) and tell the user to confirm with /goal done; if it is blocked, needs a decision only the user can make, or the user's latest message said to stop or wait, say so in one line and stop. Don't repeat your last reply.</system-reminder>"
     )
 }
 
-/// What `/goal` shows when no goal is set.
 pub const EMPTY: &str = "No session goal. Set one with /goal <text>.";
 
 const REFUSALS: &[(&str, &str)] = &[
@@ -37,8 +26,6 @@ const REFUSALS: &[(&str, &str)] = &[
     ("Resuming another session", "resume one"),
 ];
 
-/// Why `action` won't run while `goal` stands: ending the session waits for `/goal done`,
-/// and only the impossible or unwanted is `/goal clear`ed. None when no goal stands.
 pub fn blocks(action: &str, goal: Option<String>) -> Option<String> {
     let goal = goal?;
     let verb = REFUSALS

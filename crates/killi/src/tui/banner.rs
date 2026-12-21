@@ -1,6 +1,3 @@
-//! The start-up banner: killi in block letters with a sky-to-violet gradient, and a few lines
-//! about the session beside it.
-
 use super::text::{self, BOLD, DIM, FAINT, RESET, SELECT, is_light, truecolor, width};
 
 pub(crate) mod embers;
@@ -18,22 +15,15 @@ const LOGO: [&str; 6] = [
 const LOGO_WIDTH: usize = 30;
 const GAP: &str = "    ";
 type Stops = [(f32, f32, f32); 3];
-/// Lagoon, sky and periwinkle: the gradient starts where the brand's own color does, and its
-/// other stops are the hues of the status line's figures.
+
 const STOPS_DARK: Stops = [
-    (79.0, 209.0, 197.0),
-    (100.0, 188.0, 237.0),
-    (157.0, 152.0, 242.0),
+    (69.0, 139.0, 134.0),
+    (94.0, 137.0, 170.0),
+    (124.0, 117.0, 162.0),
 ];
-/// The same hues, deeper, for a light terminal.
-const STOPS_LIGHT: Stops = [
-    (4.0, 121.0, 114.0),
-    (1.0, 114.0, 159.0),
-    (93.0, 83.0, 174.0),
-];
-/// Each skin's gradient, from its palette: batman's signal yellow through its olive to its
-/// slate, iced coffee's blue through its pale blue to its coral, creamery station's butter
-/// through its tans, and the rest each across the three shades of theirs that read brightest.
+
+const STOPS_LIGHT: Stops = [(4.0, 100.0, 94.0), (1.0, 91.0, 124.0), (79.0, 76.0, 138.0)];
+
 const STOPS_BATMAN: Stops = [
     (253.0, 255.0, 0.0),
     (191.0, 168.0, 63.0),
@@ -76,19 +66,14 @@ const STOPS_SNOW_ICE: Stops = [
     (32.0, 195.0, 208.0),
 ];
 
-/// Rows a terminal needs before the block-letter logo is worth its six; with fewer the banner
-/// is the wordmark and the setup lines.
 pub const COMPACT_ROWS: usize = 30;
-/// Columns below which the logo has no room beside the setup lines.
+
 const COMPACT_COLUMNS: usize = 70;
 
-/// Whether the banner is the wordmark alone: a narrow window, or one too short (`tall` false)
-/// to give the logo its rows.
 pub fn compact(columns: usize, tall: bool) -> bool {
     columns < COMPACT_COLUMNS || !tall
 }
 
-/// `killi` bold in the logo's gradient, with the version after it.
 pub fn wordmark(version: &str) -> String {
     let truecolor = truecolor();
     let mut out = String::new();
@@ -99,11 +84,8 @@ pub fn wordmark(version: &str) -> String {
     format!("{out}{RESET} {DIM}{version}{RESET}")
 }
 
-/// The wordmark's word.
 const WORD: &str = "killi";
 
-/// The logo's gradient at `across` (0 to 1 along its piece, `shift`ed half way round for
-/// words so the two never match) with the spinner's drift at `frame`, dimmed by `fade`.
 fn flow(frame: usize, across: f32, shift: f32, fade: f32) -> String {
     let drift = frame as f32 * 0.02;
     let t = (across + shift + drift) % 2.0;
@@ -111,8 +93,6 @@ fn flow(frame: usize, across: f32, shift: f32, fade: f32) -> String {
     color(r * fade, g * fade, b * fade, truecolor())
 }
 
-/// The working line's island: `inner` on the selection ground with a space of it on each
-/// side. The ground is reapplied after every reset inside, since a reset would end it.
 fn island(inner: String) -> String {
     let ground = SELECT.to_string();
     format!(
@@ -121,9 +101,6 @@ fn island(inner: String) -> String {
     )
 }
 
-/// The spinner `frame` tenths of a second in, as the session's working line shows it and
-/// `killi update` mirrors it: the island of the action word fading in, with embers rising in
-/// a strip of cells on each side of it and a space of ground each side.
 pub fn working_island(frame: usize, word: &str) -> String {
     island(format!(
         "{}{}{}",
@@ -133,8 +110,6 @@ pub fn working_island(frame: usize, word: &str) -> String {
     ))
 }
 
-/// The same island with the word shown whole at once, for work too brief to fade in, its
-/// embers the same.
 pub fn steady_island(frame: usize, word: &str) -> String {
     island(format!(
         "{}{}{}",
@@ -144,15 +119,10 @@ pub fn steady_island(frame: usize, word: &str) -> String {
     ))
 }
 
-/// An island of `word` alone, shown whole and shimmering: the prompt's sign that the model is
-/// working out what it could become.
 pub fn word_island(frame: usize, word: &str) -> String {
     island(steady_word(frame, word))
 }
 
-/// `word` fading in letter by letter, each letter taking the logo's gradient as it flows with
-/// `frame`; letters not yet there are dim dots. Two sparkles travel across the letters against
-/// each other, so the word shimmers while it works.
 pub fn action_word(frame: usize, word: &str) -> String {
     let chars: Vec<char> = word.chars().collect();
     let lit = sparkles(frame, chars.len());
@@ -180,8 +150,6 @@ pub fn action_word(frame: usize, word: &str) -> String {
     out
 }
 
-/// `word` shown whole at once, in the logo's gradient flowing with
-/// `frame`, with the same two sparkles traveling across it as `action_word`.
 pub fn steady_word(frame: usize, word: &str) -> String {
     let chars: Vec<char> = word.chars().collect();
     let lit = sparkles(frame, chars.len());
@@ -204,16 +172,11 @@ pub fn steady_word(frame: usize, word: &str) -> String {
     out
 }
 
-/// The letters the two sparkles sit on `frame` tenths of a second in: one crosses left to
-/// right a letter per frame, the other right to left a letter every two frames, so the
-/// pair keeps falling in and out of step — and lands on one letter when they meet.
 fn sparkles(frame: usize, len: usize) -> [usize; 2] {
     let len = len.max(1);
     [frame % len, len - 1 - (frame / 2) % len]
 }
 
-/// A progress bar `cells` wide with `fraction` of it filled: heavy strokes taking the logo's
-/// gradient from the left, then a faint rule for what is left.
 pub fn bar(fraction: f32, cells: usize) -> String {
     let truecolor = truecolor();
     let filled = (fraction.clamp(0.0, 1.0) * cells as f32).round() as usize;
@@ -230,9 +193,6 @@ pub fn bar(fraction: f32, cells: usize) -> String {
     out
 }
 
-/// The banner's rows for a terminal `columns` wide: the logo with `side` beside it from its
-/// second row, or `side` under it when there is no room, or only `side` when even the logo
-/// doesn't fit.
 pub fn render(columns: usize, side: &[String]) -> Vec<String> {
     if columns < LOGO_WIDTH {
         return side.to_vec();
@@ -261,7 +221,6 @@ pub fn render(columns: usize, side: &[String]) -> Vec<String> {
     rows
 }
 
-/// One logo row in a diagonal gradient; the shadow strokes are a darker shade of the same color.
 fn paint(row: &str, y: usize, truecolor: bool) -> String {
     let mut out = String::new();
     for (x, c) in row.chars().enumerate() {
@@ -295,7 +254,6 @@ fn gradient(t: f32) -> (f32, f32, f32) {
     blend(stops, t)
 }
 
-/// The color `t` of the way, from 0 to 1, along `stops`.
 fn blend(stops: &Stops, t: f32) -> (f32, f32, f32) {
     let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
     let i = (t.floor() as usize).min(stops.len() - 2);
@@ -308,7 +266,6 @@ fn blend(stops: &Stops, t: f32) -> (f32, f32, f32) {
     )
 }
 
-/// A 24-bit color, or the nearest in the 256-color cube for terminals without it.
 fn color(r: f32, g: f32, b: f32, truecolor: bool) -> String {
     if truecolor {
         return format!("\x1b[38;2;{};{};{}m", r as u8, g as u8, b as u8);
@@ -329,7 +286,6 @@ mod tests {
         assert!(LOGO.iter().all(|row| width(row) == LOGO_WIDTH));
     }
 
-    /// The island with its embers as dots, so the word and its strips can be read off it.
     fn with_dots(line: &str) -> String {
         unstyled(line)
             .chars()
@@ -340,7 +296,6 @@ mod tests {
             .collect()
     }
 
-    /// Whether `cells` is an ember strip: dots and spaces only, with a dot in it.
     fn strip(cells: &[char]) -> bool {
         cells.iter().all(|c| matches!(c, ' ' | '·')) && cells.contains(&'·')
     }
@@ -424,14 +379,13 @@ mod tests {
                 "frame {frame}"
             );
         }
-        // The pair is apart more often than together: two highlights, not one in disguise.
+
         let apart = (60..84)
             .filter(|&frame| sweep_letters(&steady_word(frame, "thinking")).len() == 2)
             .count();
         assert!(apart > 12, "the sparkles rarely part: {apart}/24");
     }
 
-    /// The letters of `word` the sparkles light at `frame`, in word order.
     fn lit_letters(word: &str, frame: usize) -> Vec<char> {
         let lit = sparkles(frame, word.chars().count());
         word.chars()
@@ -441,7 +395,6 @@ mod tests {
             .collect()
     }
 
-    /// The letters the sweeps highlight: the first character after each BOLD past its color.
     fn sweep_letters(styled: &str) -> Vec<char> {
         styled
             .match_indices(BOLD)
@@ -509,8 +462,8 @@ mod tests {
     fn the_gradient_starts_at_lagoon_and_deepens_for_a_light_terminal() {
         assert_eq!(
             blend(&STOPS_DARK, 0.0),
-            (79.0, 209.0, 197.0),
-            "lagoon's own color"
+            (69.0, 139.0, 134.0),
+            "the muted lagoon"
         );
         assert_eq!(blend(&STOPS_DARK, 1.0), STOPS_DARK[2]);
         assert_eq!(blend(&STOPS_DARK, 0.5), STOPS_DARK[1]);

@@ -1,6 +1,3 @@
-//! The prompts the pair's roles run on: the mentor's plan and review, the executor's
-//! handoff and the replan an interjection brings.
-
 use super::*;
 
 pub fn kickoff_prompt(task: &str) -> String {

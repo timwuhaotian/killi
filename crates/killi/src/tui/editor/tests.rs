@@ -328,7 +328,7 @@ fn the_mouse_presses_drags_and_picks_words_and_rows() {
     let mut e = Editor::default();
     e.insert("fix the slug_test now");
     e.render("❯ ", 12, &|_| false, "");
-    // Rows at 10 columns: "fix the " and "slug_test " and "now".
+
     let at = e.point(1, 2);
     assert_eq!(&e.text()[at..], "ug_test now");
     e.press(at);

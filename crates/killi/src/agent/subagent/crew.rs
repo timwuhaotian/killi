@@ -1,7 +1,3 @@
-//! A group of subagents run at most `limit` at once, as a value of its own: it holds no
-//! borrow of the agent that started it, so the group can finish inside that agent's tool call
-//! or be handed, part or whole, to the background.
-
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
@@ -10,18 +6,14 @@ use super::*;
 
 use crate::agent::background::Steer;
 
-/// A subagent ready to run: the agent, the text it is sent, and where its events go.
 pub(in crate::agent) struct Child {
     pub(in crate::agent) agent: Agent,
     pub(in crate::agent) sent: String,
     pub(in crate::agent) route: Route,
 }
 
-/// A subagent ready to run, or the result of a call that couldn't start one.
 pub(in crate::agent) type Job = std::result::Result<Child, tools::Output>;
 
-/// How one subagent ended: its report, its counts, and the provider limit that ended it when
-/// one did. `stats` is `None` for a subagent that never started.
 pub(in crate::agent) struct ChildDone {
     pub(in crate::agent) index: usize,
     pub(in crate::agent) output: tools::Output,
@@ -29,14 +21,11 @@ pub(in crate::agent) struct ChildDone {
     pub(in crate::agent) limited: Option<ErrorKind>,
 }
 
-/// How a group of subagents ended: every report in order, and the items a provider limit kept
-/// from ever starting.
 pub(in crate::agent) struct Children {
     pub(in crate::agent) outputs: Vec<tools::Output>,
     pub(in crate::agent) unrun: Vec<usize>,
 }
 
-/// A running subagent's future with its place in the group.
 pub(in crate::agent) struct Tagged {
     pub(in crate::agent) index: usize,
     fut: Pin<Box<dyn Future<Output = ChildDone>>>,
@@ -50,25 +39,20 @@ impl Future for Tagged {
     }
 }
 
-/// What a subagent of the group is when the group is split: started, or still waiting.
 pub(in crate::agent) enum Unfinished {
     Started(Tagged),
     Waiting(Box<Job>),
 }
 
-/// What stays known about a member once its agent moved into its future: where its events
-/// go, and its message queue for `agent_message`.
 pub(in crate::agent) struct Meta {
     pub(in crate::agent) route: Route,
     pub(in crate::agent) steer: Rc<RefCell<VecDeque<Steered>>>,
-    /// Its log file's name in the session folder.
+
     pub(in crate::agent) log: String,
-    /// What it is sent first.
+
     pub(in crate::agent) sent: String,
 }
 
-/// A group's results so far, one place per member. Shared, so a group stopped in the
-/// background can still say what its finished members reported.
 pub(in crate::agent) type Results = Rc<RefCell<Vec<Option<tools::Output>>>>;
 
 pub(in crate::agent) struct Crew {
@@ -78,13 +62,11 @@ pub(in crate::agent) struct Crew {
     limited: Option<(usize, ErrorKind)>,
     outputs: Results,
     pub(in crate::agent) meta: Vec<Option<Meta>>,
-    /// The context of the agent that started the group: a member that ends leaves what it
-    /// still runs to it.
+
     parent: Rc<tools::Context>,
 }
 
 impl Crew {
-    /// Starts the first `limit` of `jobs`.
     pub(in crate::agent) fn new(jobs: Vec<Job>, limit: usize, parent: Rc<tools::Context>) -> Self {
         let meta = jobs
             .iter()
@@ -118,9 +100,6 @@ impl Crew {
         true
     }
 
-    /// The next member to end, or none once every started one has. A member the provider
-    /// rate-limits or whose quota is spent stops the queue: the ones after it would fail the
-    /// same way.
     pub(in crate::agent) async fn next(&mut self) -> Option<ChildDone> {
         let done = self.running.next().await?;
         if self.limited.is_none()
@@ -134,24 +113,20 @@ impl Crew {
         Some(done)
     }
 
-    /// Members that ended so far.
     pub(in crate::agent) fn done(&self) -> usize {
         self.outputs.borrow().iter().flatten().count()
     }
 
-    /// The results as they come in, for a reader that outlives the group's own future.
     pub(in crate::agent) fn results(&self) -> Results {
         self.outputs.clone()
     }
 
-    /// Keeps member `index`'s result.
     pub(in crate::agent) fn store(&mut self, index: usize, output: tools::Output) {
         if let Some(slot) = self.outputs.borrow_mut().get_mut(index) {
             *slot = Some(output);
         }
     }
 
-    /// Every result in order; members a provider limit kept from starting say so.
     pub(in crate::agent) fn finish(self) -> Children {
         let mut outputs = self.outputs.take();
         let mut unrun = Vec::new();
@@ -173,8 +148,6 @@ impl Crew {
         }
     }
 
-    /// The results so far, and every member not finished: started ones with their futures,
-    /// the rest still waiting to start.
     pub(in crate::agent) fn split(self) -> (Vec<Option<tools::Output>>, Vec<(usize, Unfinished)>) {
         let mut unfinished: Vec<(usize, Unfinished)> = self
             .running
@@ -190,7 +163,6 @@ impl Crew {
         (self.outputs.take(), unfinished)
     }
 
-    /// The message queues of the members not ended yet, for `agent_message` to the group.
     pub(in crate::agent) fn live_steers(&self) -> Vec<Steer> {
         let running = self.running.iter().map(|tagged| tagged.index);
         let waiting = self.pending.iter().map(|(index, _)| *index);
@@ -206,19 +178,15 @@ impl Crew {
     }
 }
 
-/// A subagent at work. Dropped before its end, as a stopped background task's are, it leaves
-/// what it used with that task; one that ends hands its counts on itself, and leaves none.
 struct Running(Agent);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        // Its own subagents went first, and left theirs with it.
         self.0.count_cut_off();
         self.0.route.spent(&self.0.stats);
     }
 }
 
-/// `job` as a running future with its index.
 pub(in crate::agent) fn tag(index: usize, job: Job, parent: Rc<tools::Context>) -> Tagged {
     Tagged {
         index,
@@ -226,7 +194,6 @@ pub(in crate::agent) fn tag(index: usize, job: Job, parent: Rc<tools::Context>) 
     }
 }
 
-/// Adds `stats` to `total`.
 pub(in crate::agent) fn add_stats(total: &mut Stats, stats: &Stats) {
     total.usage.prompt += stats.usage.prompt;
     total.usage.cached += stats.usage.cached;
@@ -236,8 +203,6 @@ pub(in crate::agent) fn add_stats(total: &mut Stats, stats: &Stats) {
     total.tool_calls += stats.tool_calls;
 }
 
-/// Runs one subagent to its report. What it still runs when it ends moves to `parent`, and
-/// the report says under which ids.
 async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildDone {
     let Child { agent, sent, .. } = match job {
         Ok(child) => child,
@@ -315,8 +280,7 @@ async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildD
     (agent.sink)(Event::Finished {
         is_error: output.is_error,
     });
-    // Only its counts outlive it: its conversation and log file are freed here, not when the
-    // slowest sibling of a swarm finishes.
+
     ChildDone {
         index,
         output,

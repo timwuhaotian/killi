@@ -1,6 +1,5 @@
 use super::*;
 
-/// The rows a printed line takes on a screen `width` columns wide, wrapping included.
 pub(super) fn screen_rows(line: &str, width: usize) -> usize {
     line.split('\n')
         .map(|part| text::width(part).max(1).div_ceil(width.max(1)))
@@ -8,22 +7,16 @@ pub(super) fn screen_rows(line: &str, width: usize) -> usize {
 }
 
 impl App {
-    /// Commits a line of the model's text, wrapped between words, list items under their text.
     pub(super) fn commit_wrapped(&mut self, line: String) {
         let indent = text::hanging_indent(&line);
         self.emit(Line::Words(line, indent));
     }
 
-    /// Prints what Markdown made of a line: its rows wrapped at word breaks, a table laid out
-    /// for the width.
     pub(super) fn commit_parts(&mut self, parts: Vec<Part>) {
         for part in parts {
             match part {
                 Part::Row(row) => self.commit_wrapped(row),
                 Part::Code(row) => {
-                    // Inline, a code row goes to the scrollback whole and the terminal soft-wraps
-                    // it, so a copy of it takes one row and nothing killi added. Fullscreen paints
-                    // rows itself, so there the row is wrapped to the width it has.
                     if self.fullscreen {
                         self.emit(Line::block(move |_| vec![row.clone()]));
                     } else {
@@ -40,8 +33,6 @@ impl App {
         }
     }
 
-    /// Prints a line, never two blank lines in a row. A held prompt is printed first, so
-    /// what its turn prints comes under it.
     pub(super) fn commit(&mut self, line: String) {
         self.release_prompt();
         let blank = line.is_empty();
@@ -56,8 +47,6 @@ impl App {
         }
     }
 
-    /// Prints something laid out for the window's width: queued for the scrollback as rows at
-    /// the width now, or in fullscreen mode kept to be laid out again at any other.
     pub(super) fn emit(&mut self, entry: Line) {
         self.release_prompt();
         if self.fullscreen {
@@ -70,8 +59,6 @@ impl App {
         }
     }
 
-    /// Starts a block of the conversation: a blank row first, unless it continues the block
-    /// above (prose after prose, a tool call after a tool call, a note after a note).
     pub(super) fn begin(&mut self, kind: Kind) {
         if self.last_kind != kind {
             self.commit(String::new());
@@ -84,8 +71,6 @@ impl App {
         self.commit(format!("{DIM}{}{RESET}", text::sanitize(text)));
     }
 
-    /// The first-run guide: no provider key yet, and the commands that add one, a step per row
-    /// so the glyphs carry the eye from one to the next.
     pub(super) fn onboarding(&mut self) {
         self.begin(Kind::Note);
         let rows = [
@@ -116,12 +101,10 @@ impl App {
         }
     }
 
-    /// A failed turn: the hint follows the provider's kind and status, never digits in the text.
     pub(super) fn error_report(&mut self, error: &anyhow::Error) {
         self.error_from("", error);
     }
 
-    /// A failed command with its reason: the gist of the error, and the hint its kind earns.
     pub(super) fn error_from(&mut self, context: &str, error: &anyhow::Error) {
         let why = gist(&format!("{error:#}"));
         let what = if context.is_empty() {
@@ -136,7 +119,6 @@ impl App {
         }
     }
 
-    /// The screen rows the lines waiting to be printed take.
     pub(super) fn pending_rows(&self) -> usize {
         self.pending
             .iter()
@@ -144,8 +126,6 @@ impl App {
             .sum()
     }
 
-    /// The terminal title for hosts that read it (agent managers): the folder, the model and
-    /// whether killi is working. Written only when it changes.
     fn sync_title(&self) {
         let folder = self
             .cwd
@@ -167,9 +147,6 @@ impl App {
         start::set_title(&title);
     }
 
-    /// Paints the live area, in one write inside a synchronized update so no half-drawn frame
-    /// is ever shown. When only rows changed, as on a spinner tick, just those are rewritten;
-    /// a committed line scrolls the area, so then it is painted whole.
     pub(super) fn draw(&mut self) -> Result<()> {
         self.sync_title();
         self.sync_files();
@@ -177,7 +154,6 @@ impl App {
             return self.draw_screen();
         }
         if RESUMED.swap(false, Ordering::Relaxed) {
-            // The shell wrote below the area killi erased before it stopped; draw afresh here.
             self.cursor_row = 0;
             self.shown.clear();
         }
@@ -251,8 +227,6 @@ impl App {
         Ok(())
     }
 
-    /// Paints the whole screen in fullscreen mode: the conversation's view above, the live area
-    /// on the bottom rows. Only the rows that changed are written, in one synchronized update.
     fn draw_screen(&mut self) -> Result<()> {
         if RESUMED.swap(false, Ordering::Relaxed) {
             self.shown.clear();

@@ -40,7 +40,6 @@ fn the_socket_folder_is_created_for_this_user_alone() {
     std::fs::remove_dir_all(socket.parent().unwrap()).unwrap();
 }
 
-/// A stdio server that answers the broker's initialize handshake and nothing else.
 const SERVER: &str = r#"while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
@@ -96,7 +95,6 @@ fn short_limits() -> Limits {
     }
 }
 
-/// Waits up to five seconds for `pid` to be gone.
 async fn gone(pid: i32) -> bool {
     for _ in 0..250 {
         // SAFETY: signal 0 only checks that the process exists.
@@ -108,7 +106,6 @@ async fn gone(pid: i32) -> bool {
     false
 }
 
-/// The pid a test server wrote to `file` for the grandchild it left running.
 async fn pid_in(file: &Path) -> i32 {
     for _ in 0..250 {
         if let Some(pid) = std::fs::read_to_string(file)
@@ -122,7 +119,6 @@ async fn pid_in(file: &Path) -> i32 {
     panic!("no pid in {}", file.display());
 }
 
-/// Answers initialize, then leaves a grandchild running and keeps serving.
 const PARENT: &str = r#"sleep 300 & echo $! > pid
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -180,7 +176,6 @@ exec sleep 300"#;
     second.kill();
 }
 
-/// Writes its pid where the test can read it, then answers the broker's initialize.
 const AUTHER: &str = r#"echo $$ > pid
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -310,7 +305,6 @@ async fn attach_refuses_a_folder_or_socket_that_isnt_this_users_own() {
     );
 }
 
-/// A broker that answers every launch line with `answer`.
 fn fake_broker(socket: &Path, answer: &'static str) {
     ensure_socket_dir(socket, "broker socket").unwrap();
     let listener = UnixListener::bind(socket).unwrap();
@@ -365,7 +359,6 @@ fn a_long_line_is_dropped_across_reads_and_a_line_at_the_cap_is_kept() {
     });
 }
 
-/// Answers initialize, then takes in its input a little at a time.
 const SLOW: &str = r#"IFS= read -r line
 id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
 printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
@@ -402,7 +395,6 @@ async fn a_server_that_takes_a_long_line_slowly_is_left_alone() {
     server.kill();
 }
 
-/// A broker on `socket` with `limits`, serving clients as `serve` does.
 fn test_broker(socket: &Path, limits: Limits) -> Arc<Broker> {
     ensure_socket_dir(socket, "broker socket").unwrap();
     let listener = UnixListener::bind(socket).unwrap();
@@ -422,7 +414,6 @@ fn test_broker(socket: &Path, limits: Limits) -> Arc<Broker> {
     broker
 }
 
-/// Every line `stream` gets until the broker lets it go.
 async fn lines_until_closed<R: tokio::io::AsyncRead + Unpin>(stream: R) -> Vec<Value> {
     let mut reader = BufReader::new(stream);
     let mut lines = Vec::new();

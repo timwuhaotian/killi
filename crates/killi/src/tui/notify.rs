@@ -1,7 +1,5 @@
 use super::*;
 
-/// Puts `text` on the clipboard, through the terminal (OSC 52, which reaches the local
-/// clipboard over SSH too) and through the platform's tool.
 pub(super) fn copy_to_clipboard(text: &str) {
     use std::io::Write as _;
     let mut out = stdout();
@@ -10,7 +8,6 @@ pub(super) fn copy_to_clipboard(text: &str) {
     copy_via_tool(text);
 }
 
-/// The clipboard writer on macOS: pbcopy, where OSC 52 alone is not enough.
 #[cfg(target_os = "macos")]
 fn copy_via_tool(text: &str) {
     use std::io::Write as _;
@@ -28,7 +25,6 @@ fn copy_via_tool(text: &str) {
     }
 }
 
-/// The first clipboard writer that spawns wins; when none does, OSC 52 alone is fine.
 #[cfg(target_os = "linux")]
 fn copy_via_tool(text: &str) {
     use std::io::Write as _;
@@ -53,11 +49,9 @@ fn copy_via_tool(text: &str) {
     }
 }
 
-/// Elsewhere the terminal's OSC 52 is the only clipboard.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn copy_via_tool(_text: &str) {}
 
-/// Clipboard writers to try in order: Wayland's `wl-copy` first when on Wayland, then X11's.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn copy_candidates(wayland: bool) -> &'static [(&'static str, &'static [&'static str])] {
     const WAYLAND: &[(&str, &[&str])] = &[
@@ -72,7 +66,6 @@ fn copy_candidates(wayland: bool) -> &'static [(&'static str, &'static [&'static
     if wayland { WAYLAND } else { X11 }
 }
 
-/// Standard base64 with padding, as OSC 52 wants it.
 pub(super) fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -92,16 +85,12 @@ pub(super) fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// Whether [`notify`] and [`report`] write anything: `[agent] notify`, read once at startup.
-/// The scripts that drive killi in a pty turn it off.
 static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Turns every notification and status report on or off for the rest of the process.
 pub(super) fn set_enabled(on: bool) {
     ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Writes `sequence` to the terminal, unless notifications are off or a unit test runs.
 fn write_terminal(sequence: &str) {
     if cfg!(test) || !ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
         return;
@@ -111,13 +100,6 @@ fn write_terminal(sequence: &str) {
     let _ = out.flush();
 }
 
-/// A notification, `headline` over a line of `detail`, always written to the terminal: only
-/// a notification the terminal posts itself can bring a click back to the pane. Terminals
-/// that show OSC 9 (Kil, iTerm2, WezTerm, Ghostty, kitty) get it with the text; every other
-/// one gets a plain BEL, which it rings, bounces or badges as it does for any bell. A desktop
-/// notification killi posts itself (`osascript`, `notify-send`) can't find the pane, and on
-/// macOS belongs to Script Editor, so killi posts none. Kil's version is not consulted: a
-/// pane outlives the app, and its shell keeps the `TERM_PROGRAM_VERSION` it started with.
 pub(super) fn notify(headline: &str, detail: &str) {
     let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
     write_terminal(&notification_sequence(
@@ -128,7 +110,6 @@ pub(super) fn notify(headline: &str, detail: &str) {
     ));
 }
 
-/// What [`notify`] writes for the terminal named by `TERM_PROGRAM` (or kitty, by its window id).
 pub(super) fn notification_sequence(
     program: &str,
     kitty: bool,
@@ -142,13 +123,10 @@ pub(super) fn notification_sequence(
     }
 }
 
-/// Whether the terminal named by `TERM_PROGRAM` (or kitty, by its window id) shows OSC 9 itself.
 pub(super) fn shows_osc9(program: &str, kitty: bool) -> bool {
     kitty || ["kil", "iTerm.app", "WezTerm", "ghostty"].contains(&program)
 }
 
-/// The OSC 9 sequence showing `headline` over `detail`: both are sanitized, so model text
-/// in them can't end the sequence early with a BEL or an escape.
 pub(super) fn osc9_sequence(headline: &str, detail: &str) -> String {
     let headline = text::sanitize(headline);
     let detail = text::sanitize(detail);
@@ -160,30 +138,23 @@ pub(super) fn osc9_sequence(headline: &str, detail: &str) -> String {
     format!("\x1b]9;killi: {body}\x07")
 }
 
-/// What the session is doing, as the Program Status Protocol (OSC 7501) names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TermState {
-    /// A turn is running.
     Working,
-    /// A question waits for the user's answer.
+
     Asking,
-    /// The turn finished.
+
     Done,
-    /// The turn failed.
+
     Failed,
-    /// Nothing is running and nothing waits (the user ended the turn).
+
     Idle,
 }
 
-/// Reports the session's state to the terminal with OSC 7501. Terminals that read it (Orca)
-/// show it beside the pane and can notify as themselves, so a click comes back to the pane;
-/// the rest ignore an OSC they don't know.
 pub(super) fn report(status: TermState, msg: &str) {
     write_terminal(&status_sequence(status, msg));
 }
 
-/// The OSC 7501 report of `status` with `msg` as its text: base64, as the protocol wants,
-/// so no character of it can end the sequence, and cut to stay inside its 2048-byte cap.
 pub(super) fn status_sequence(status: TermState, msg: &str) -> String {
     let state = match status {
         TermState::Working => "working",
@@ -205,8 +176,6 @@ pub(super) fn status_sequence(status: TermState, msg: &str) -> String {
     format!("\x1b]7501;state={state}:app=killi{text}\x1b\\")
 }
 
-/// The first line of `text` that says something, markdown marks dropped, cut to `chars`:
-/// what a notification shows of a reply or a question.
 pub(super) fn first_line(text: &str, chars: usize) -> String {
     let mut fenced = false;
     let mut line = String::new();

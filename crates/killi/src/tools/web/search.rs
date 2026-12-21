@@ -50,18 +50,14 @@ pub(super) struct Hit {
     pub(super) snippet: String,
 }
 
-/// One way of searching, tried in `search`'s order until one returns results.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Source {
     Tavily(String),
-    /// Keenable: with a key its keyed endpoint, without one its public endpoint.
+
     Keenable(Option<String>),
     BraveApi(String),
     BravePage,
-    Searxng {
-        base: String,
-        key: Option<String>,
-    },
+    Searxng { base: String, key: Option<String> },
 }
 
 impl Source {
@@ -74,7 +70,6 @@ impl Source {
         }
     }
 
-    /// Whether the config gives this way a key; the public page and an instance need none.
     fn keyed(&self) -> bool {
         match self {
             Source::Tavily(_) | Source::BraveApi(_) => true,
@@ -84,11 +79,6 @@ impl Source {
     }
 }
 
-/// The sources to try, in order: the configured provider first, then any other source the
-/// config already makes usable — a key for another provider or a SearXNG instance — and
-/// Brave's public page last, which needs nothing. One `api_key` serves one provider, so a
-/// fallback with another service's key only exists when that service needs no key (SearXNG
-/// without auth) or is the public page.
 pub(super) fn sources(settings: &SearchSettings) -> Result<Vec<Source>, String> {
     let provider = if settings.provider.is_empty() {
         "brave"
@@ -118,8 +108,7 @@ pub(super) fn sources(settings: &SearchSettings) -> Result<Vec<Source>, String> 
         }
     };
     let mut chain = vec![primary];
-    // A SearXNG instance in `url` is usable beside a keyed provider when it asks for no key
-    // of its own — killi cannot know its key, so try it without one.
+
     if !matches!(chain[0], Source::Searxng { .. })
         && let Some(base) = instance
     {
@@ -142,9 +131,6 @@ pub(super) async fn search(
     search_chain(&sources(settings)?, query, limit).await
 }
 
-/// Tries each source in order, retrying a transient failure once, until one returns
-/// results; when none does, every failure is named so the model can say what it tried. Only
-/// a search no key backs is told to set one: with a key the failure is the service's.
 pub(super) async fn search_chain(
     chain: &[Source],
     query: &str,
@@ -179,9 +165,6 @@ pub(super) async fn search_chain(
     ))
 }
 
-/// A failure another attempt or another source may get past: rate limits, server errors
-/// (including the 529 Keenable sends when it is overloaded) and the network itself. A
-/// refusal (4xx other than 429) is final for that source.
 pub(super) fn retryable(error: &str) -> bool {
     [
         "429",
@@ -262,7 +245,7 @@ async fn search_once(
             }
             let json = match json_reply(request.send().await, "SearXNG").await {
                 Ok(json) => json,
-                // An instance without the json format in its settings answers 403.
+
                 Err(e) if e.contains("403") => {
                     return Err(format!(
                         "{e}. The instance must allow the json format (search.formats in its settings.yml)."
@@ -277,9 +260,6 @@ async fn search_once(
 
 const KEENABLE_API: &str = "https://api.keenable.ai";
 
-/// Keenable's search API under `base`: `/v1/search` with the key in `X-API-Key`, or
-/// `/v1/search/public` without one, which needs the `X-Keenable-Title` header and is
-/// rate limited per IP. Cards (answers Keenable writes at short-lived URLs) are left out.
 pub(super) async fn keenable(
     client: &reqwest::Client,
     base: &str,
@@ -349,7 +329,6 @@ pub(super) fn hits(
         .collect()
 }
 
-/// Results from Brave's public search page, for use without an API key.
 pub(super) fn brave_page(html: &str, limit: usize) -> Vec<Hit> {
     let (link, title, snippet) = (
         Regex::new(r#"<a href="(https?://[^"]+)""#).unwrap(),

@@ -1,15 +1,10 @@
-//! Xiaomi's MiMo models, served over the Chat Completions API.
-
 use super::*;
 use anyhow::Result;
 
-/// Where MiMo's models answer.
 pub const BASE_URL: &str = "https://token-plan-cn.xiaomimimo.com/v1";
 
-/// What `/provider mimo` writes, said before the key is asked.
 pub const ABOUT: &str = "Writes a `mimo` provider on the Chat Completions API at https://token-plan-cn.xiaomimimo.com/v1 with the key, or repairs the one the config has; a wrong one shows as HTTP 401 on the first request.";
 
-/// The configured provider that is MiMo: the one on Xiaomi's API.
 pub fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -17,14 +12,10 @@ pub fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with("https://token-plan-cn.xiaomimimo.com"))
 }
 
-/// `/provider mimo`: writes the provider and its models with `api_key`. A MiMo
-/// provider the config has already is repaired: it gets the preset's API and URL.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
 
-/// The provider and models the preset writes: the Chat Completions API on Xiaomi's
-/// URL and the MiMo models.
 fn additions(api_key: &str) -> Additions {
     let mut provider = toml::Table::new();
     provider.insert("type".into(), "openai".into());
@@ -57,7 +48,6 @@ fn mimo(id: &'static str, display: &'static str) -> NewModel {
 mod tests {
     use super::*;
 
-    /// The preset, rendered into an empty config the way `add_models` writes it.
     fn written() -> String {
         let (out, _, _, added) = models::with_models("", &additions("sk-1")).unwrap();
         assert_eq!(added, ["mimo/mimo-v2.6-pro"]);

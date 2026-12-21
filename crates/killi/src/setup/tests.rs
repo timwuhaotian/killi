@@ -232,7 +232,6 @@ fn search_settings_follow_web_search_config_and_reload() {
 
 #[test]
 fn eager_dedup_removes_non_adjacent_repeats() {
-    // Global `eager = ["godot", "blender"]` plus project `eager = ["godot"]`.
     let mut eager = vec![
         "godot".to_string(),
         "blender".to_string(),
@@ -359,7 +358,6 @@ fn every_session_gets_the_configured_backup_model() {
     let lines = [
         serde_json::json!({"type": "session", "model": "test/model"}),
         serde_json::json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
-        // A record from before the backup moved to the config: the config wins.
         serde_json::json!({"type": "backup", "model": "test/other"}),
     ];
     std::fs::write(
@@ -404,7 +402,6 @@ fn every_session_gets_the_configured_backup_model() {
     drop(agent);
     crate::test_temp::await_unlocked(&log);
 
-    // A backup the config no longer knows is dropped, not fatal.
     let mut setup = setup;
     setup.set_backup_model(Some("test/gone"));
     let agent = setup

@@ -1,18 +1,10 @@
-//! What killi holds itself and says again after a compaction. The summary is the model's own
-//! account of the conversation; the task list and the work still running in the background
-//! are state the harness keeps, exact only here, and the calls that told the model of them
-//! went with the old messages.
-
 use super::*;
 
 impl Agent {
-    /// The reminder that follows a compaction's summary: the task list while it has open
-    /// items, and the commands and subagents still running in the background. None when
-    /// killi holds nothing the summary would have to carry.
     pub(super) fn held_state_note(&self) -> Option<String> {
         let mut parts: Vec<String> = tasks_note(&self.todos).into_iter().collect();
         let mut running = self.ctx.tasks.borrow().running();
-        // Background subagents belong to the session; a subagent's own never outlive it.
+
         if self.depth == 0 {
             running.extend(
                 self.controls

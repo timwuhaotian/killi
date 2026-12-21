@@ -1,17 +1,7 @@
-//! A session's card: what it is, what it can be asked to do and what it is doing now.
-//! `killi card <pid>` prints it — as a few lines, or as JSON with `--json` — so the user, a
-//! script or another session can tell what a session is for before asking it anything. Like
-//! the rest of the live sessions it reaches no further than this machine's own sockets, and
-//! it says only what the session answers: `ask` and `tell`, and tasks (`killi send`) when the
-//! session's own status says it takes them.
-
 use serde_json::{Value, json};
 
 use super::{Entry, describe, tilde};
 
-/// The request shapes a session speaks on its socket: `killi-live/1` is status, ask and tell,
-/// and `killi-live/2` adds tasks and their event streams. A session's file carries no protocol
-/// of its own, so the card reads it off the session's status.
 fn protocol(tasks: bool) -> &'static str {
     if tasks {
         "killi-live/2"
@@ -20,15 +10,10 @@ fn protocol(tasks: bool) -> &'static str {
     }
 }
 
-/// Whether the session takes tasks: its status counts the ones it runs, which a release from
-/// before tasks never does, and a headless session answers no status at all. So a card never
-/// promises a task to a session that would answer `killi send` with an error.
 fn takes_tasks(status: Option<&Value>) -> bool {
     status.is_some_and(|status| status["tasks"].is_u64())
 }
 
-/// What a session can be asked to do, as its card says it. Fixed text: nothing derives these
-/// from the session, so a card never promises more than the session can answer.
 const SKILLS: &[(&str, &str, &str)] = &[
     (
         "code",
@@ -47,7 +32,6 @@ const SKILLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The card of `entry` as JSON, with what it is doing now from `status` when it answered.
 pub fn card(entry: &Entry, status: Option<&Value>) -> Value {
     let answers = entry.socket.is_some();
     let tasks = answers && takes_tasks(status);
@@ -65,7 +49,7 @@ pub fn card(entry: &Entry, status: Option<&Value>) -> Value {
             "ask": answers,
             "tell": answers,
             "tasks": tasks,
-            // A task's steps as they happen, with `killi task <id> --follow`.
+
             "streaming": tasks,
         },
         "defaultInputModes": ["text/plain"],
@@ -81,7 +65,6 @@ pub fn card(entry: &Entry, status: Option<&Value>) -> Value {
     card
 }
 
-/// The card of `entry` as a few lines for a terminal.
 pub fn card_text(entry: &Entry, status: Option<&Value>, now: u64) -> String {
     let tasks = entry.socket.is_some() && takes_tasks(status);
     let mut text = format!(
@@ -105,7 +88,6 @@ pub fn card_text(entry: &Entry, status: Option<&Value>, now: u64) -> String {
     text
 }
 
-/// What the session is working on, in one line: its prompt, or where it sits.
 fn about(entry: &Entry) -> String {
     let prompt = entry.prompt.trim();
     if prompt.is_empty() {
@@ -148,7 +130,7 @@ mod tests {
     fn the_card_says_what_a_session_is_and_what_it_can_be_asked_to_do() {
         let mut live = entry(41);
         live.socket = Some("/tmp/41.sock".into());
-        // The status of a release from before tasks: it counts none.
+
         let old = json!({"ok": true, "working": false});
         let shown = card(&live, Some(&old));
         assert_eq!(shown["name"], "killi 41");

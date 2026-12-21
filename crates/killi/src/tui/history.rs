@@ -1,27 +1,20 @@
-//! Fullscreen mode's conversation: everything printed so far, kept as what it says rather than
-//! as rows, so it is laid out again when the window changes width; and how far the view has
-//! scrolled back from the newest row.
-
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::fit;
 use super::text::{hanging_indent, wrap, wrap_words};
 
-/// Entries kept; the oldest are dropped past this, a few at a time.
 const KEPT: usize = 20_000;
 const DROPPED_AT_ONCE: usize = 2_000;
 
-/// A piece of the conversation and how it is laid out.
 #[derive(Clone)]
 pub enum Entry {
-    /// One line, wrapped at word breaks under its own indent.
     Row(String),
-    /// A line wrapped at word breaks, its later rows indented by the second field.
+
     Words(String, usize),
-    /// One row, cut where the window ends.
+
     Fit(String),
-    /// Anything else: the rows for a width.
+
     Block(Rc<dyn Fn(usize) -> Vec<String>>),
 }
 
@@ -30,7 +23,6 @@ impl Entry {
         Entry::Block(Rc::new(render))
     }
 
-    /// The screen rows of this entry in a window `width` columns wide.
     pub fn render(&self, width: usize) -> Vec<String> {
         match self {
             Entry::Row(line) => clean(line)
@@ -47,9 +39,6 @@ impl Entry {
     }
 }
 
-/// `text` without what moves the cursor on its own: tabs become spaces, and carriage returns and
-/// other control characters (not a line break or an escape sequence) go. Left in a row painted
-/// at a fixed place, they would run it over its neighbours.
 fn clean(text: &str) -> Cow<'_, str> {
     if !text
         .chars()
@@ -71,16 +60,15 @@ fn clean(text: &str) -> Cow<'_, str> {
 #[derive(Default)]
 pub struct History {
     entries: Vec<Entry>,
-    /// The width `rows` were laid out for.
+
     width: usize,
-    /// Every entry's rows, never two blank ones in a row.
+
     rows: Vec<String>,
-    /// Bumped whenever `rows` is laid out again: a row index taken before then names another row
-    /// or none, so a selection made on the old layout is dropped.
+
     epoch: u64,
-    /// How many rows the view is scrolled back from the newest; 0 follows the conversation.
+
     back: usize,
-    /// Where the banner starts in `entries` and how many entries it has, while they are kept.
+
     banner: Option<(usize, usize)>,
 }
 
@@ -92,7 +80,6 @@ impl History {
         }
     }
 
-    /// Adds an entry. A view scrolled back stays on what it shows.
     pub fn push(&mut self, entry: Entry) {
         let before = self.rows.len();
         self.add(entry);
@@ -117,7 +104,6 @@ impl History {
         self.entries.push(entry);
     }
 
-    /// Lays every entry out again for the current width.
     fn layout(&mut self) {
         self.rows.clear();
         self.epoch += 1;
@@ -131,7 +117,6 @@ impl History {
         self.back = self.back.min(self.rows.len());
     }
 
-    /// Lays the conversation out for a window `width` columns wide.
     pub fn set_width(&mut self, width: usize) {
         if width != self.width {
             self.width = width;
@@ -145,7 +130,6 @@ impl History {
         self.epoch = epoch;
     }
 
-    /// The layout's number; see `epoch`.
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -155,17 +139,14 @@ impl History {
         &self.rows
     }
 
-    /// The row at `index`, as laid out.
     pub fn row(&self, index: usize) -> Option<&str> {
         self.rows.get(index).map(String::as_str)
     }
 
-    /// Every row, for leaving the screen with the conversation printed above the prompt.
     pub fn all_rows(&self) -> &[String] {
         &self.rows
     }
 
-    /// Scrolls back by `rows`, at most to where the oldest row is the view's first.
     pub fn scroll_up(&mut self, rows: usize, height: usize) {
         self.back = (self.back + rows).min(self.rows.len().saturating_sub(height));
     }
@@ -178,47 +159,36 @@ impl History {
         self.back = 0;
     }
 
-    /// The rows a view `height` tall shows: the newest that fit, or those a scrolled-back view
-    /// ends on. Fewer than `height` when the conversation is shorter.
     pub fn view(&self, height: usize) -> &[String] {
         let (first, end) = self.span(height);
         &self.rows[first..end]
     }
 
-    /// The first row and the end of what `view(height)` shows, as indices into the rows.
     pub fn span(&self, height: usize) -> (usize, usize) {
         let end = self.rows.len() - self.below(height);
         (end.saturating_sub(height), end)
     }
 
-    /// Rows under a view `height` tall.
     pub fn below(&self, height: usize) -> usize {
         self.back.min(self.rows.len().saturating_sub(height))
     }
 
-    /// Marks that the banner starts with the next entry.
     pub fn banner_starts(&mut self) {
         self.banner = Some((self.entries.len(), 0));
     }
 
-    /// Marks that the banner ended with the last entry.
     pub fn banner_ends(&mut self) {
         if let Some((start, len)) = &mut self.banner {
             *len = self.entries.len() - *start;
         }
     }
 
-    /// Lays every entry out again while the banner is kept, so its block takes the colors in
-    /// use now, as a /theme preview moves. Rows printed as text keep the colors they were
-    /// printed in; only blocks are asked again.
     pub fn repaint_banner(&mut self) {
         if self.banner.is_some() {
             self.layout();
         }
     }
 
-    /// Removes the banner and what follows it, returning what followed; None when the banner
-    /// is no longer kept.
     pub fn cut_banner(&mut self) -> Option<Vec<Entry>> {
         let (start, len) = self.banner.take()?;
         let rest = self.entries.split_off(start + len);
@@ -227,7 +197,6 @@ impl History {
         Some(rest)
     }
 
-    /// Puts back the entries `cut_banner` returned.
     pub fn restore(&mut self, entries: Vec<Entry>) {
         for entry in entries {
             self.add(entry);

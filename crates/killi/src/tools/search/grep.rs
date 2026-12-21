@@ -10,7 +10,6 @@ enum Mode {
     Count,
 }
 
-/// Line ranges (first, last; 0-based) of every match in `text`.
 fn match_ranges(regex: &Regex, text: &str, lines: &[&str], multiline: bool) -> Vec<(usize, usize)> {
     if !multiline {
         return lines
@@ -36,8 +35,6 @@ fn match_ranges(regex: &Regex, text: &str, lines: &[&str], multiline: bool) -> V
         .collect()
 }
 
-/// Files `grep` didn't open because they were over [`MAX_FILE_SIZE`]; the note points at
-/// bash, like `read`'s too-large advice.
 #[derive(Default)]
 struct SkippedLarge {
     count: usize,
@@ -79,8 +76,6 @@ fn text_reader(path: &Path) -> io::Result<Option<BufReader<File>>> {
     Ok(Some(reader))
 }
 
-/// Reads lossily like `String::from_utf8_lossy(...).lines()`, without holding the whole file.
-/// Returns a borrowed view when the line is valid UTF-8 (the common case), avoiding allocation.
 fn next_line<'b>(
     reader: &mut impl BufRead,
     buf: &'b mut Vec<u8>,
@@ -125,8 +120,6 @@ struct Pending {
     block: Block,
 }
 
-/// One block of matches, as it is appended: its first line names the file, the rest only
-/// their line, so a block's lines are not padded with the name again.
 struct Block {
     text: String,
     named: bool,
@@ -157,8 +150,6 @@ impl Block {
 
     fn flush(&mut self, out: &mut String) -> Result<(), Stop> {
         if out.len() + self.text.len() > MAX_BYTES {
-            // The lines that still fit go out: a block of joined matches can pass the
-            // budget on its own, and dropping it whole would answer with nothing.
             for line in self.text.split_inclusive('\n') {
                 if out.len() + line.len() > MAX_BYTES {
                     break;
@@ -201,8 +192,7 @@ pub(super) fn stream_content(
             break;
         };
         let matched = regex.is_match(&text);
-        // A match at or before the block's `to` belongs to it; so does one within the
-        // context after it, since the lines between are context it would print anyway.
+
         let in_pending = pending.as_ref().is_some_and(|chunk| {
             (chunk.from..=chunk.to).contains(&number)
                 || (matched && number.saturating_sub(context) <= chunk.to)
@@ -223,9 +213,7 @@ pub(super) fn stream_content(
                     }
                 } else {
                     *matches += 1;
-                    // The new match joins the open block when its context reaches it:
-                    // its `from` is at or before the block's `to`, so the lines in
-                    // between are gap lines the previous deque still holds.
+
                     let joins = pending
                         .as_ref()
                         .is_some_and(|chunk| number.saturating_sub(context) <= chunk.to);
@@ -278,8 +266,7 @@ pub(super) fn stream_content(
                 }
             }
         }
-        // The block stays open while a later match could still join it; it closes on the
-        // first line past its `to` that isn't part of it.
+
         if pending
             .as_ref()
             .is_some_and(|chunk| !matched && number > chunk.to)

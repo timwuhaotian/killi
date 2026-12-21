@@ -1,50 +1,37 @@
-//! Colors that follow the terminal's own ground. A terminal that answers the background (OSC 11)
-//! and foreground (OSC 10) queries lets killi pick its grays, tints and stripes by their
-//! contrast with that ground, instead of assuming `#0b0f14`: a fixed teal band is a foreign slab
-//! on Kil's Ember (warm brown) or Dusk (violet), and SGR dim, which Kil and Alacritty apply as
-//! two thirds of each channel, makes secondary text darker than body text on a light theme.
-//!
-//! Without an answer nothing here applies and the fixed shades in `text.rs` stay.
-
 use std::fmt;
 use std::sync::OnceLock;
 
-/// A color as the terminal shows it.
 pub type Rgb = (u8, u8, u8);
 
-/// What the terminal said its ground is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ground {
     pub background: Rgb,
-    /// Its foreground, when it answered that query too.
+
     pub foreground: Option<Rgb>,
 }
 
-/// The roles whose shade is derived from the ground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Hairlines: the rules around the prompt.
     Rule,
-    /// Marks the eye may skip: hints, the empty part of a meter.
+
     Faint,
-    /// Secondary text: results, command output, notes.
+
     Muted,
-    /// The band behind your own messages.
+
     Tint,
-    /// The selected row of a list.
+
     Select,
-    /// The stripe behind an added line.
+
     Add,
-    /// The stripe behind a removed line.
+
     Del,
-    /// The chip behind inline code.
+
     Chip,
 }
 
 const ROLES: usize = 8;
 
 impl Role {
-    /// Whether the color is painted behind text rather than on it.
     fn is_ground(self) -> bool {
         matches!(
             self,
@@ -53,7 +40,6 @@ impl Role {
     }
 }
 
-/// The derived shade of every role.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     colors: [Rgb; ROLES],
@@ -61,20 +47,15 @@ pub struct Palette {
 
 static PALETTE: OnceLock<Option<Palette>> = OnceLock::new();
 
-/// Fixes the palette for the session; `None` keeps the fixed shades.
 pub fn init(ground: Option<Ground>) {
     let _ = PALETTE.set(ground.map(derive));
 }
 
-/// The session's palette, if the terminal described its ground.
 pub fn get() -> Option<&'static Palette> {
     PALETTE.get().and_then(Option::as_ref)
 }
 
 impl Palette {
-    /// The escape for `role`: a foreground, or a background for the grounds. In a terminal
-    /// without 24-bit color only text roles have a shade (the nearest of the 256), since a
-    /// tint that subtle would land on the ground's own color; None for the rest.
     pub fn write(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -97,10 +78,6 @@ impl Palette {
     }
 }
 
-/// The palette for a ground. Text roles are steps from the background toward the foreground
-/// that reach a contrast target, scaled down when the theme's own foreground has little
-/// contrast, so secondary text is never brighter than body text. The grounds are small lifts of
-/// the background with a cast of lagoon, the stripes with a cast of green and red.
 pub fn derive(ground: Ground) -> Palette {
     let background = to_lab(ground.background);
     let light = background[0] > 0.6;
@@ -113,28 +90,21 @@ pub fn derive(ground: Ground) -> Palette {
         |share: f64, floor: f64, ceiling: f64| (1.0 + share * (full - 1.0)).clamp(floor, ceiling);
     let step = |goal: f64| from_lab(reach(background, toward, ground.background, goal));
     let lift = |amount: f64| mix(background, toward, amount);
-    let lagoon = to_lab(if light {
-        (10, 110, 101)
-    } else {
-        (79, 209, 197)
-    });
+    let lagoon = to_lab(if light { (38, 105, 96) } else { (91, 176, 166) });
     let cast = |amount: f64, of: Lab| mix(background, of, amount);
     let mut colors = [(0, 0, 0); ROLES];
-    colors[Role::Rule as usize] = step(target(0.04, 1.25, 1.42));
-    colors[Role::Faint as usize] = step(target(0.2, 2.2, 3.0));
-    colors[Role::Muted as usize] = step(target(0.5, 3.2, 5.8));
-    colors[Role::Tint as usize] = from_lab(mix(lift(0.075), cast(0.12, lagoon), 0.35));
-    colors[Role::Select as usize] = from_lab(mix(lift(0.10), cast(0.20, lagoon), 0.55));
-    // The stripes cast further than the other grounds: at a tint's depth green and red
-    // read as the same mud on a warm ground.
-    colors[Role::Add as usize] = from_lab(cast(0.28, lch(0.72, 0.11, 172.0)));
-    colors[Role::Del as usize] = from_lab(cast(0.30, lch(0.72, 0.15, 18.0)));
-    colors[Role::Chip as usize] = from_lab(lift(0.11));
+    colors[Role::Rule as usize] = step(target(0.025, 1.18, 1.32));
+    colors[Role::Faint as usize] = step(target(0.16, 1.95, 2.65));
+    colors[Role::Muted as usize] = step(target(0.42, 2.8, 5.2));
+    colors[Role::Tint as usize] = from_lab(mix(lift(0.05), cast(0.08, lagoon), 0.30));
+    colors[Role::Select as usize] = from_lab(mix(lift(0.065), cast(0.13, lagoon), 0.45));
+
+    colors[Role::Add as usize] = from_lab(cast(0.22, lch(0.68, 0.075, 172.0)));
+    colors[Role::Del as usize] = from_lab(cast(0.24, lch(0.68, 0.10, 18.0)));
+    colors[Role::Chip as usize] = from_lab(lift(0.07));
     Palette { colors }
 }
 
-/// The step from `from` toward `toward` that first reaches `goal` contrast against `ground`,
-/// or `toward` itself when it can't.
 fn reach(from: Lab, toward: Lab, ground: Rgb, goal: f64) -> Lab {
     let (mut low, mut high) = (0.0, 1.0);
     for _ in 0..24 {
@@ -148,7 +118,6 @@ fn reach(from: Lab, toward: Lab, ground: Rgb, goal: f64) -> Lab {
     mix(from, toward, high)
 }
 
-/// OKLab: `[lightness, a, b]`.
 type Lab = [f64; 3];
 
 fn linear(channel: u8) -> f64 {
@@ -193,7 +162,6 @@ fn from_lab([lightness, a, b]: Lab) -> Rgb {
     )
 }
 
-/// A color from lightness, chroma and hue in degrees.
 fn lch(lightness: f64, chroma: f64, hue: f64) -> Lab {
     let radians = hue.to_radians();
     [lightness, chroma * radians.cos(), chroma * radians.sin()]
@@ -207,13 +175,11 @@ fn luminance((r, g, b): Rgb) -> f64 {
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
-/// WCAG contrast ratio of two colors, from 1 to 21.
 pub fn contrast(a: Rgb, b: Rgb) -> f64 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// The index of the nearest color in the 256-color palette's cube or gray ramp.
 fn nearest_256((r, g, b): Rgb) -> u8 {
     const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
     let level = |c: u8| (0..6).min_by_key(|&i| LEVELS[i].abs_diff(c)).unwrap_or(0);
@@ -248,7 +214,7 @@ mod tests {
         background: (0xfb, 0xfa, 0xf7),
         foreground: Some((0x2e, 0x31, 0x38)),
     };
-    /// Solarized dark: a foreground with little contrast.
+
     const SOLARIZED: Ground = Ground {
         background: (0x00, 0x2b, 0x36),
         foreground: Some((0x83, 0x94, 0x96)),
@@ -262,9 +228,9 @@ mod tests {
     fn text_roles_reach_their_contrast_on_dark_and_light_grounds() {
         for ground in [NIGHT, EMBER, PAPER] {
             let palette = derive(ground);
-            near(contrast(palette.rgb(Role::Rule), ground.background), 1.42);
-            near(contrast(palette.rgb(Role::Faint), ground.background), 3.0);
-            near(contrast(palette.rgb(Role::Muted), ground.background), 5.8);
+            near(contrast(palette.rgb(Role::Rule), ground.background), 1.32);
+            near(contrast(palette.rgb(Role::Faint), ground.background), 2.65);
+            near(contrast(palette.rgb(Role::Muted), ground.background), 5.2);
         }
     }
 
@@ -321,10 +287,10 @@ mod tests {
             let palette = derive(ground);
             for role in [Role::Tint, Role::Select, Role::Add, Role::Del, Role::Chip] {
                 let against = contrast(palette.rgb(role), ground.background);
-                // The diff stripes lift further than the tints so their hues separate.
+
                 let ceiling = match role {
-                    Role::Add | Role::Del => 1.75,
-                    _ => 1.45,
+                    Role::Add | Role::Del => 1.55,
+                    _ => 1.35,
                 };
                 assert!(
                     (1.02..ceiling).contains(&against),
@@ -369,7 +335,7 @@ mod tests {
             ..NIGHT
         };
         let palette = derive(night);
-        near(contrast(palette.rgb(Role::Muted), night.background), 5.8);
+        near(contrast(palette.rgb(Role::Muted), night.background), 5.2);
         let paper = derive(Ground {
             foreground: None,
             ..PAPER

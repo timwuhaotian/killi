@@ -2,9 +2,6 @@ use super::*;
 use tasks::{answer, refuse};
 
 impl App {
-    /// Answers another session: what this one is doing at once, a question from this
-    /// conversation through a side request that keeps nothing, a message by queueing it for the
-    /// model's next step, and a task by running it to a report while the session goes on.
     pub(super) fn on_peer(&mut self, incoming: live::Incoming) {
         let live::Incoming { request, reply } = incoming;
         let working = self.live.as_ref().is_some_and(|l| l.entry.working);
@@ -16,8 +13,7 @@ impl App {
                     .map(|t| json!({"content": t.content, "status": t.status}))
                     .collect();
                 let waiting = self.controls.aside.borrow().waiting();
-                // `tasks` also tells a card that this session takes tasks at all: a release
-                // that doesn't never says it.
+
                 answer(
                     reply,
                     json!({"ok": true, "working": working, "plan": self.controls.plan.get(), "todos": todos, "waiting": waiting, "tasks": self.tasks_running()}),
@@ -113,7 +109,6 @@ impl App {
         }
     }
 
-    /// Sends another session the answer to its question and shows both here.
     pub(super) fn on_peer_answer(&mut self, answered: PeerAnswer) {
         let PeerAnswer {
             id,
@@ -149,7 +144,6 @@ impl App {
         }
     }
 
-    /// The live area's rows for questions from other sessions being answered.
     pub(super) fn peer_rows(&self, frame: char, width: usize) -> Vec<String> {
         self.peer_asking
             .iter()
@@ -160,8 +154,6 @@ impl App {
             .collect()
     }
 
-    /// Brings this session's file up to date with its model, log and branch. A resumed
-    /// conversation's last prompt stands in until a turn runs, so peers know it has worked here.
     pub(super) fn live_sync(&mut self, agent: &Agent) {
         let branch = self
             .status
@@ -186,7 +178,6 @@ impl App {
         }
     }
 
-    /// Says in this session's file that a turn started on `prompt`, or that it ended.
     pub(super) fn live_turn(&mut self, prompt: Option<&str>) {
         if let Some(live) = &mut self.live {
             live.update(|e| {
@@ -199,7 +190,6 @@ impl App {
         }
     }
 
-    /// Lists the other live sessions, those in this repository first.
     pub(super) fn show_sessions(&mut self) {
         let tree = live::work_tree(&self.cwd);
         let me = std::process::id();

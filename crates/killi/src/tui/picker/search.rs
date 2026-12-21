@@ -1,22 +1,15 @@
-//! The /web-search-config flow: the service picked, what it needs, and the answers given.
-
 use super::super::*;
 use super::search_options;
 
-/// The /web-search-config flow under way: the service picked (none while its list is open),
-/// whether killi starts a local SearXNG with Docker or the user points at their own, the
-/// instance URL once answered, and the `[search]` the flow started from, for prefilling.
 pub(in crate::tui) struct SearchFlow {
     pub(in crate::tui) provider: Option<String>,
-    /// `None` while the Docker offer waits; `Some(true)` while its start runs.
+
     pub(in crate::tui) docker: Option<bool>,
     pub(in crate::tui) url: Option<String>,
     pub(in crate::tui) current: crate::config::SearchConfig,
 }
 
 impl App {
-    /// /web-search-config: pick what `web_search` asks, then answer for what that service
-    /// needs; the pick is written to the config and applies at once.
     pub(in crate::tui) fn open_search_picker(&mut self, config: &Config) {
         let in_use = config.search.provider.as_deref().unwrap_or("brave");
         let selected = ["brave", "tavily", "keenable", "searxng"]
@@ -36,8 +29,6 @@ impl App {
         ));
     }
 
-    /// A service picked from that list or named by `/web-search-config <service>`: ask for
-    /// what it needs, prefilled with what the config already has for it.
     pub(in crate::tui) fn search_pick(&mut self, provider: &str) {
         let Some(mut flow) = self.search.take() else {
             return;
@@ -48,7 +39,6 @@ impl App {
         let key = same.then(|| current.api_key.clone()).flatten();
         let fresh = provider == "searxng" && !same;
         if provider == "searxng" && !fresh {
-            // An instance is already configured: edit its URL and key, not the offer.
             flow.docker = Some(false);
         }
         self.search = Some(flow);
@@ -82,8 +72,6 @@ impl App {
         }
     }
 
-    /// What picking SearXNG asks of the user: it is self-hosted, so say what killi calls,
-    /// where its settings live, and that Docker is one answer.
     fn search_note(&mut self) {
         self.begin(Kind::Note);
         self.emit(Line::Words(
@@ -92,8 +80,6 @@ impl App {
         ));
     }
 
-    /// One question of the flow, shown as the ask tool's questions are, with the answer typed
-    /// into the prompt. Nobody waits on the reply: `answer` routes it back into the flow.
     pub(in crate::tui) fn search_ask(&mut self, text: &str, prefill: Option<&str>, secret: bool) {
         self.search_question(text, Vec::new());
         if secret {
@@ -124,8 +110,6 @@ impl App {
         });
     }
 
-    /// One answer of the flow: the Docker offer, the instance URL (validated), or the key;
-    /// once all are in, the pick goes to the config file and this session as `Input::Search`.
     pub(in crate::tui) fn search_answer(&mut self, answer: &str, secret: bool) {
         let Some(mut flow) = self.search.take() else {
             return;

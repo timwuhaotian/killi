@@ -1,26 +1,17 @@
-//! Takes up the background work a resumed session's log left open. Each subagent goes on from
-//! its own log, where its whole conversation is, with a note that the session stopped under
-//! it; one whose log already ends on its report just delivers it.
-
 use super::*;
 
 use crate::agent::subagent::{Child, Crew, Job, swarm_work, tag};
 use crate::session::BgRecord;
 
-/// Told to a subagent that goes on after its session stopped and resumed.
 const RESUMED: &str = "<system-reminder>The session you work for stopped while you were working and has now resumed. Your last tool calls may not have finished: check the state of what you were doing, then finish your task and end with your report as you were asked.</system-reminder>";
 
-/// A paused subagent, as its log left it.
 enum Paused {
-    /// Its log ends on its report.
     Reported(tools::Output),
-    /// It goes on from where it stopped.
+
     Child(Box<Child>),
 }
 
 impl Agent {
-    /// Continues the background work this session's log left open, under the ids the model
-    /// knows, and tells the model at its next prompt. Gives how many tasks went on.
     pub fn resume_background(&mut self) -> usize {
         if !self.background_ready() || self.paused.is_empty() {
             return 0;
@@ -111,8 +102,6 @@ impl Agent {
         }
     }
 
-    /// The subagent whose log is `log` in this session's folder, ready to go on: sent what
-    /// it was first sent if it never got that, else told the session resumed.
     fn paused_child(&self, log: &str, label: &str, sent: &str) -> Result<Paused> {
         if log.is_empty() {
             bail!("it never started");
@@ -142,9 +131,7 @@ impl Agent {
             context,
             len,
         );
-        // Calls it made as the session stopped get their results first, or the note below
-        // would wait behind them. Those results read as interrupted; the note right after says
-        // why, so the interruption's own note, which speaks of the user, stays unsaid.
+
         agent.recover()?;
         agent.interrupted = false;
         Ok(Paused::Child(Box::new(Child {
@@ -159,9 +146,6 @@ impl Agent {
     }
 }
 
-/// Whether the subagent whose log is at `log` was ever sent `sent`, its first prompt. Read
-/// from the log's own lines, not from the history it loads to: a subagent that compacted no
-/// longer has the prompt there, and would be sent it, and do its task, a second time.
 fn was_sent(log: &Path, sent: &str) -> bool {
     if sent.is_empty() {
         return false;

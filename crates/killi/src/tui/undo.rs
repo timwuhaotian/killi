@@ -1,12 +1,9 @@
 use super::*;
 
-/// Whether /undo has nothing to go back to: no snapshot was ever taken, and snapshots
-/// aren't off. That reads as a notice, not an error.
 pub(super) fn undo_empty(snapshots: &Snapshots) -> bool {
     snapshots.last_taken().is_none() && snapshots.disabled.is_none()
 }
 
-/// Paths from `git diff --name-status` lines: the path after the status.
 pub(super) fn undo_paths(changes: &[String]) -> Vec<String> {
     changes
         .iter()
@@ -30,9 +27,6 @@ pub(super) fn undo_paths(changes: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// What the model hears after /undo instead of the interruption note: what was restored,
-/// so it reads the files again instead of relying on what it saw. `before` names the turn
-/// taken back.
 pub(super) fn undo_note(before: &str, paths: &[String]) -> String {
     const MAX_PATHS: usize = 30;
     let listed = if paths.len() > MAX_PATHS {
@@ -50,17 +44,12 @@ pub(super) fn undo_note(before: &str, paths: &[String]) -> String {
 }
 
 impl App {
-    /// Prints the held prompt into the conversation, once something of its turn is printed.
     pub(super) fn release_prompt(&mut self) {
         if let Some((prompt, _)) = self.held_prompt.take() {
             self.commit_prompt(&prompt);
         }
     }
 
-    /// Esc before anything of the turn was printed and before the reply began: the prompt goes
-    /// back into the editor ahead of what was queued and typed meanwhile, and the agent forgets
-    /// it, as if it was never sent. A thought in progress goes with it. False, changing nothing,
-    /// when something showed or the agent can no longer take the prompt back.
     pub(super) fn take_back(&mut self, agent: &mut Agent) -> Result<bool> {
         if self.held_prompt.is_none()
             || self.send_now
@@ -96,11 +85,6 @@ impl App {
         Ok(true)
     }
 
-    /// After a busy spell that ran no agent turn — /btw, /recap, /compact, /schedule,
-    /// /provider — nothing took the messages typed meanwhile, so they go back into the prompt
-    /// ahead of what was typed since, to send when the user chooses. Esc drops them, as it
-    /// does a turn's queue, and says the command was cancelled; Ctrl+S leaves them for
-    /// `read_input` to send at once.
     pub(super) fn restore_queued(&mut self, ended: &Ended) {
         if matches!(ended, Ended::Interrupted) {
             if self.send_now {
@@ -129,8 +113,6 @@ impl App {
     }
 }
 
-/// Puts messages typed during a finished turn back into the prompt, blank-line separated,
-/// with their images where they were pasted.
 pub(super) fn restore_steered(editor: &mut Editor, steered: Vec<Steered>) {
     let mut first = editor.is_empty();
     for (text, images) in steered {
@@ -142,8 +124,6 @@ pub(super) fn restore_steered(editor: &mut Editor, steered: Vec<Steered>) {
     }
 }
 
-/// Inserts `text`, re-attaching each image where its placeholder stood so the editor holds
-/// the image itself, not just its old label. Images whose placeholders are gone attach last.
 fn insert_with_images(editor: &mut Editor, text: &str, images: &[Image]) {
     let mut rest = text;
     let mut placed = vec![false; images.len()];

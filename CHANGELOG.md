@@ -5,6 +5,12 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.12.7 — 2026-12-21
+
+- Recap content now sits below its heading instead of sharing the heading row.
+- The default terminal UI is quieter: muted accents, softer bands and rules, a less bright banner, and reduced ember and mark lighting. Warning and error states remain distinct.
+- Removed non-critical source comments while preserving safety and task markers.
+
 ## 0.12.6 — 2026-12-03
 
 Fixes from a review of the newest 50 sessions (0.9.33–0.12.5).

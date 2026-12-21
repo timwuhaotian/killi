@@ -1,6 +1,4 @@
 #!/bin/sh
-# Installs the latest killi into ~/.local/bin:
-#   curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh
 set -eu
 
 base="${KILLI_RELEASES_URL:-https://raw.githubusercontent.com/timwuhaotian/killi/main/releases}"
@@ -14,7 +12,6 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 mkdir -p "$dest"
-# Stage beside the target so the last step is a same-directory atomic rename.
 tmp=$(mktemp "$dest/.killi.tmp.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --retry-delay 1 --connect-timeout 10 --max-time 300 "$base/$binary" -o "$tmp"
@@ -36,7 +33,6 @@ else
 fi
 [ -n "$expected" ] && [ "$expected" = "$actual" ] || { echo "checksum mismatch; not installing" >&2; exit 1; }
 
-# Skill and MCP installers (npx skills, add-mcp) detect killi by this folder.
 mkdir -p "$HOME/.killi"
 chmod 755 "$tmp"
 mv "$tmp" "$dest/killi"

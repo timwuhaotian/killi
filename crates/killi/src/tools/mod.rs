@@ -1,6 +1,3 @@
-//! The model's tools. Definitions are built once per session and never change, so the
-//! cached prompt prefix survives.
-
 mod bash;
 mod edit;
 pub(crate) mod files;
@@ -23,33 +20,28 @@ pub use web::{CONTAINER, start_searxng};
 pub const MAX_LINES: usize = 2000;
 pub const MAX_BYTES: usize = 50 * 1024;
 
-/// Which service `web_search` asks, from `[search]` in the config.
 #[derive(Clone, Default)]
 pub struct SearchSettings {
-    /// "brave" (the default), "tavily", "keenable" or "searxng".
     pub provider: String,
     pub api_key: Option<String>,
-    /// The SearXNG instance; only "searxng" reads it.
+
     pub url: Option<String>,
 }
 
 pub struct Context {
     pub cwd: PathBuf,
-    /// Where full outputs go when a result is truncated.
+
     pub spill_dir: PathBuf,
     pub tasks: RefCell<Tasks>,
-    /// The calls waiting on a command now, this agent's and its subagents': `/btw` says what
-    /// the work waits on.
+
     pub running: Rc<RefCell<Running>>,
-    /// Whether the model can see images.
+
     pub images: Cell<bool>,
-    /// Which service `web_search` asks; /web-search-config swaps it while the session runs.
+
     pub search: RefCell<SearchSettings>,
-    /// Whether the next `bash` call runs under plan mode: its git can't run code from a
-    /// repository's own config. The agent sets it before each call.
+
     pub read_only: Cell<bool>,
-    /// Test-only scratch folder removed when the context drops, so `cargo test` leaves
-    /// no `killi-*` folders behind in the temporary folder.
+
     #[cfg(test)]
     pub temp: Option<crate::test_temp::TempDir>,
 }
@@ -69,10 +61,6 @@ impl Context {
         }
     }
 
-    /// A context for a subagent that runs beside the agent that started it: the same folder,
-    /// spill folder, image support, search service and list of waiting calls, with background
-    /// tasks of its own, so the parent's end-of-turn reminder never lists, and never stops, a
-    /// command the subagent still uses.
     pub fn detached(&self) -> Self {
         Self {
             cwd: self.cwd.clone(),
@@ -91,11 +79,11 @@ impl Context {
 pub struct Output {
     pub text: String,
     pub is_error: bool,
-    /// A few words for the terminal, such as "42 lines" or "exit 1". Never sent to the model.
+
     pub brief: String,
-    /// Extra lines for the terminal, such as an edit's diff. Never sent to the model.
+
     pub display: Option<String>,
-    /// An image for the model, as a data URL, sent after the tool results.
+
     pub image: Option<String>,
 }
 
@@ -133,8 +121,6 @@ impl Output {
     }
 }
 
-/// Runs the tools that need nothing but the working directory; the agent handles the rest.
-/// The route says which tool a name is, so every name reaches exactly one of them.
 pub async fn run(ctx: &Context, name: &str, args: Value, wake: bash::Wake<'_>) -> Output {
     match route::route(name, false) {
         route::Route::Read => files::read(ctx, &args).await,
@@ -151,7 +137,6 @@ pub async fn run(ctx: &Context, name: &str, args: Value, wake: bash::Wake<'_>) -
     }
 }
 
-/// A `u64` tool argument, whether the model sent a number or a string holding one.
 pub fn uint(args: &Value, key: &str) -> Option<u64> {
     match args.get(key) {
         Some(Value::Number(n)) => n.as_u64(),
@@ -160,9 +145,6 @@ pub fn uint(args: &Value, key: &str) -> Option<u64> {
     }
 }
 
-/// One line for the terminal: what the call touches, with paths relative to `cwd` and a
-/// leading `cd <cwd> &&` left out.
-/// `n` and `noun`, the noun made plural unless `n` is 1: "1 file", "3 files".
 pub fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
@@ -217,8 +199,6 @@ pub fn summary(name: &str, args: &Value, cwd: &Path) -> String {
         .to_string()
 }
 
-/// `cwd` out of a summary, only as a path prefix at a `/` boundary, so `/x/killi-old`
-/// survives intact next to `/x/killi`, and a `/` root leaves `etc/hosts`, not `.etc.hosts`.
 fn strip_cwd(detail: &str, cwd: &str) -> String {
     if detail == cwd {
         return ".".to_string();
@@ -236,8 +216,6 @@ fn tool(name: &str, description: &str, parameters: Value) -> Value {
     json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}})
 }
 
-/// The `advisor` tool, which a session has when it starts with an advisor model set. It takes
-/// no arguments: the advisor reads the whole conversation.
 pub fn advisor_definition() -> Value {
     tool(
         route::ADVISOR,
@@ -246,8 +224,6 @@ pub fn advisor_definition() -> Value {
     )
 }
 
-/// Every tool the model always has. The optional `skill`, `mcp` and `advisor` tools are added
-/// when the session starts with skills, MCP servers or an advisor model.
 pub fn definitions() -> Vec<Value> {
     vec![
         tool(
@@ -426,8 +402,6 @@ pub fn is_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(8000)].contains(&0)
 }
 
-/// Writes `text` to a new file in the spill directory and returns its path. Both are private
-/// to this user: a full output can hold secrets.
 pub fn spill(ctx: &Context, stem: &str, text: &str) -> Option<PathBuf> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;

@@ -1,5 +1,3 @@
-//! The lists killi offers: sessions, models, themes, MCP servers and the rest.
-
 use super::super::*;
 use super::{prune_choices, session_prompts};
 
@@ -44,7 +42,6 @@ impl App {
         self.picker = Some(Picker::new("Resume a session".into(), options, 0));
     }
 
-    /// Offers how many of the newest sessions to keep, each choice saying how many it removes.
     pub(in crate::tui) fn open_prune_picker(&mut self, current: &Path) {
         let others = crate::session::list_all()
             .iter()
@@ -152,9 +149,6 @@ impl App {
         ));
     }
 
-    /// The /theme list: every color theme, what it looks like, and a mark on the one in use.
-    /// Moving the selection previews the highlighted theme until a pick saves it or the
-    /// picker closes, which restores the theme this one opened on.
     pub(in crate::tui) fn open_theme_picker(&mut self) {
         let current = text::skin_name();
         self.theme_before_preview = Some(current.to_string());
@@ -176,7 +170,6 @@ impl App {
         self.picker = Some(Picker::new("Color theme".into(), options, selected));
     }
 
-    /// The /mode list: every working mode, with a mark on the one in use.
     pub(in crate::tui) fn open_mode_picker(&mut self) {
         let current = self.controls.mode.get();
         let options = Mode::ALL
@@ -194,7 +187,6 @@ impl App {
         self.picker = Some(Picker::new("Working mode".into(), options, selected));
     }
 
-    /// The /verbosity list: every reply length, with a mark on the one in use.
     pub(in crate::tui) fn open_verbosity_picker(&mut self) {
         let current = self.controls.verbosity.get();
         let options = Verbosity::ALL
@@ -219,7 +211,6 @@ impl App {
         self.picker = Some(Picker::new("Verbosity".into(), options, selected));
     }
 
-    /// A /pair setup's model list for a role, preselected on the remembered pick.
     pub(in crate::tui) fn open_pair_model_picker(
         &mut self,
         config: &Config,
@@ -249,7 +240,6 @@ impl App {
         self.picker = Some(Picker::new(title.into(), options, selected));
     }
 
-    /// A /pair setup's effort list for a role's picked model.
     pub(in crate::tui) fn open_pair_effort_picker(
         &mut self,
         config: &Config,

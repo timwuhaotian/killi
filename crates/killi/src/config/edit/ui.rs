@@ -6,9 +6,6 @@ use anyhow::{Context, Result};
 use super::text::{table_of, table_spans};
 use crate::config::Config;
 
-/// Writes the `[ui]` table's `theme` line `/theme` picked: replaced in place (a dotted
-/// `ui.theme` line before the tables counts too), or the table is added at the end. The
-/// rest of the file, comments included, is left as it is.
 pub fn set_ui_theme(path: &Path, theme: &str) -> Result<()> {
     let text =
         fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
@@ -46,9 +43,6 @@ pub fn set_ui_theme(path: &Path, theme: &str) -> Result<()> {
         .with_context(|| format!("could not write {}", path.display()))
 }
 
-/// Writes the `[image]` table `/image`'s setup answered: its `base_url`, `model`, `api_key`,
-/// `api_key_env` and `size` lines are replaced in place, or the table is added at the end. A
-/// key or size of `None` drops those lines. The rest of the file is left as it is.
 pub fn set_image(
     path: &Path,
     base_url: &str,
@@ -107,10 +101,6 @@ pub fn set_image(
         .with_context(|| format!("could not write {}", path.display()))
 }
 
-/// Writes the `[search]` table `/web-search-config` picked: its `provider`, `url`, `api_key`
-/// and `api_key_env` lines are replaced in place, or the table is added at the end. A key of
-/// `None` drops the key lines, so one set for another provider is never reused. The rest of
-/// the file, comments included, is left as it is.
 pub fn set_search(path: &Path, provider: &str, url: Option<&str>, key: Option<&str>) -> Result<()> {
     let text =
         fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;

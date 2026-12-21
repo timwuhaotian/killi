@@ -66,8 +66,7 @@ impl Setup {
         }
         if let Some(gateway) = mcp.definition() {
             tools.push(gateway);
-            // A global eager name whose definition the project's `.mcp.json` replaced is a
-            // project server, not a user one: it needs the trust check below, not a free start.
+
             let mut eager: Vec<String> = config
                 .mcp
                 .eager
@@ -139,13 +138,10 @@ impl Setup {
         &self.config
     }
 
-    /// A new session: on the -m model, else the last /model pick, else the default; its
-    /// effort is the model's own `default_effort`, where `/effort` keeps the last pick.
     pub fn start(&self, controls: Controls, sink: Sink) -> Result<Agent> {
         self.start_on(self.client(&self.last)?, controls, sink)
     }
 
-    /// A new session on `client`, as /new keeps the model and effort in use.
     pub fn start_on(&self, client: Client, controls: Controls, sink: Sink) -> Result<Agent> {
         let mut agent = Agent::new(
             client,
@@ -163,15 +159,11 @@ impl Setup {
         Ok(agent)
     }
 
-    /// Continues a logged session, on the model and effort it last used unless -m chose one.
-    /// The log parses once: the choice comes from the same load the agent replays.
     pub fn resume(&self, log: &Path, controls: Controls, sink: Sink) -> Result<Agent> {
         let (session, report) = session::Session::resume(log)?;
         self.resume_loaded(session, report, controls, sink)
     }
 
-    /// `resume` from the log's load, so callers that already show it don't parse it again:
-    /// replay the conversation from `report.loaded` first, then move the report here.
     pub fn resume_loaded(
         &self,
         session: session::Session,
@@ -195,7 +187,6 @@ impl Setup {
         Ok(agent)
     }
 
-    /// Gives `agent` the advisor the config names, when its tools have the `advisor` tool.
     fn arm_advisor(&self, agent: &mut Agent) {
         if agent.has_advisor_tool()
             && let Some(advisor) = advisor_client(&self.config)
@@ -204,8 +195,6 @@ impl Setup {
         }
     }
 
-    /// The backup client the config's `backup_model` names, if it resolves: every session —
-    /// new or resumed — starts on it. An unknown or filtered backup is dropped.
     fn backup_client(&self) -> Option<Client> {
         self.config
             .backup_model
@@ -214,9 +203,6 @@ impl Setup {
             .and_then(|alias| self.config.resolve(Some(alias)).and_then(Client::new).ok())
     }
 
-    /// The -m model at its default effort, else `choice` when the config still has that model,
-    /// at the effort the session log last recorded for it when the model offers it, else the
-    /// default model.
     fn client(&self, choice: &Choice) -> Result<Client> {
         let chosen = known(&self.config, choice).filter(|_| self.model.is_none());
         let requested = self.model.as_deref().or(chosen);
@@ -232,9 +218,6 @@ impl Setup {
             None => match self.config.resolve(None) {
                 Ok(model) => model,
                 Err(_) if self.defer_key => {
-                    // Only a missing key may open unconfigured: a `default_model` that
-                    // doesn't resolve at all is a config error, and the user needs its
-                    // reason, not an empty session.
                     if self.config.default_model.is_some()
                         && let Err(broken) = self.config.resolve_without_key(None)
                     {

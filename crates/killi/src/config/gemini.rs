@@ -1,18 +1,10 @@
-//! Google's Gemini models on the Gemini API's OpenAI-compatible endpoint
-//! (ai.google.dev/gemini-api/docs/openai), with an API key from Google AI Studio. Google
-//! supports only an API key for third-party agents: signing in with Gemini CLI's Google
-//! login from another tool breaks its terms, so killi has no `killi login` for Gemini.
-
 use super::*;
 use anyhow::Result;
 
-/// Where Gemini's OpenAI-compatible endpoint answers.
 pub const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 
-/// What `/provider gemini` writes, said before the key is asked.
 pub const ABOUT: &str = "Writes a `gemini` provider on Gemini's OpenAI-compatible API at https://generativelanguage.googleapis.com/v1beta/openai with the key from https://aistudio.google.com/apikey, or repairs the one the config has; a wrong one shows as HTTP 400 on the first request.";
 
-/// The configured provider that is Gemini: the one on the Gemini API.
 pub fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -20,8 +12,6 @@ pub fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with("https://generativelanguage.googleapis.com"))
 }
 
-/// `/provider gemini`: writes the provider and its models with `api_key`. A Gemini provider
-/// the config has already is repaired: it gets the preset's API and URL.
 pub fn add(api_key: &str) -> Result<Added> {
     add_models(&additions(api_key))
 }
@@ -45,8 +35,6 @@ fn additions(api_key: &str) -> Additions {
     }
 }
 
-/// A Gemini 4 model as ai.google.dev/gemini-api/docs/models lists it: 1M tokens in, 64K out,
-/// reasoning that can't be switched off, and `xhigh` on the models that take it.
 fn gemini(id: &str, display: &'static str, xhigh: bool) -> NewModel {
     let mut efforts: Vec<String> = ["low", "medium", "high"].map(Into::into).into();
     if xhigh {

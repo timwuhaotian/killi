@@ -87,8 +87,6 @@ pub(super) fn glob_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
     }
     let count = found.len();
     if shown < count {
-        // The cap and the byte stop say different things: with the walk done, `count` is the
-        // real total; stopped at the cap, only the first `MAX_FILES` are known.
         let total = if capped {
             format!("the first {count}")
         } else {

@@ -1,17 +1,12 @@
-//! Z.ai's coding API: Chat Completions on its PaaS endpoint, serving GLM coding models.
-
 use std::time::Duration;
 
 use super::*;
 use anyhow::{Context, Result, bail};
 
-/// Where Z.ai's models answer.
 pub const BASE_URL: &str = "https://api.z.ai/api/coding/paas/v4";
 
-/// What `/provider zai` writes, said before the key is asked.
 pub const ABOUT: &str = "Queries Z.ai's model list at https://api.z.ai/api/coding/paas/v4/models and writes a `zai` provider on the Chat Completions API with every model it lists, or repairs the one the config has. The key is Z.ai's API key; a wrong one shows as HTTP 401 on the first request.";
 
-/// The configured provider that is Z.ai: the one on Z.ai's API.
 pub fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -19,16 +14,10 @@ pub fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.trim_end_matches('/') == BASE_URL)
 }
 
-/// `/provider zai`: writes the provider and the models its list endpoint names with
-/// `api_key`. A Z.ai provider the config has already is repaired: it gets the preset's API
-/// and URL. A failed list call falls back to GLM-5.3, so a network hiccup doesn't cost the
-/// provider.
 pub async fn add(api_key: &str) -> Result<Added> {
     add_with(("api_key", api_key), api_key).await
 }
 
-/// The same, for a provider whose key is kept in `api_key_env` rather than inline: the
-/// list is fetched with the resolved key, but the provider keeps the variable's name.
 pub async fn add_env(env: &str, api_key: &str) -> Result<Added> {
     add_with(("api_key_env", env), api_key).await
 }
@@ -52,7 +41,6 @@ async fn add_with(key_field: (&str, &str), api_key: &str) -> Result<Added> {
     Ok(added)
 }
 
-/// The model ids the coding API lists for `api_key`: `GET /models`.
 async fn served(api_key: &str) -> Result<Vec<String>> {
     let http = reqwest::Client::builder()
         .user_agent(crate::llm::USER_AGENT)
@@ -91,8 +79,6 @@ async fn served(api_key: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-/// The provider and models the preset writes: the Chat Completions API on Z.ai's URL and
-/// every model the list endpoint named.
 fn additions(key_field: (&str, &str), ids: Vec<String>) -> Additions {
     let (field, value) = key_field;
     let mut provider = toml::Table::new();
@@ -114,9 +100,7 @@ fn glm(id: &str) -> NewModel {
     } else {
         128_000
     };
-    // Z.ai's /models returns ids only, so efforts are per family from the docs:
-    // 5.3 always thinks at low/high/max (default max), 5.2 at high/max, older
-    // models take thinking on/off only.
+
     let (efforts, default_effort) = if id.starts_with("glm-5.3") {
         (["low", "high", "max"].to_vec(), Some("max"))
     } else if id.starts_with("glm-5.2") {
@@ -140,12 +124,10 @@ fn glm(id: &str) -> NewModel {
 mod tests {
     use super::*;
 
-    /// The one model the preset wrote before it read the list endpoint.
     fn sample() -> Vec<String> {
         vec!["glm-5.3".to_string()]
     }
 
-    /// The preset, rendered into an empty config the way `add_models` writes it.
     fn written() -> String {
         let (out, _, _, added) =
             models::with_models("", &additions(("api_key", "sk-zai"), sample())).unwrap();

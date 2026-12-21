@@ -1,9 +1,3 @@
-//! Command Code: the subscription behind the commandcode CLI. `killi login command-code`
-//! signs in the way the CLI does: it opens the studio's CLI login page in the browser, the
-//! page posts the fresh API key back to a loopback callback, and killi checks the key and
-//! writes the provider with the subscription's models. A paste fallback covers a browser
-//! that can't open or come back, and `/provider` uses it too.
-
 use std::io::IsTerminal;
 use std::time::Duration;
 
@@ -17,21 +11,19 @@ use tokio::net::TcpListener;
 
 use crate::config::{Additions, Config, NewModel, Provider, killi_home};
 
-/// Where the CLI's gateway answers.
 pub const BASE_URL: &str = "https://api.commandcode.ai";
-/// Where the account behind the subscription lives.
+
 const STUDIO: &str = "https://commandcode.ai";
 const WHOAMI_PATH: &str = "/alpha/whoami";
-/// The subscription's model catalog, readable without a key.
+
 const CATALOG_PATH: &str = "/provider/v1/models?view=client";
 const CALLBACK_PATH: &str = "/callback";
 const COMPLETE_PATH: &str = "/callback/complete";
-/// How long the login waits for the browser to come back.
+
 const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
-/// The largest callback body, mirroring the CLI's cap.
+
 const MAX_CALLBACK_BODY: usize = 10_000;
 
-/// The configured provider that is Command Code: the one on its gateway.
 fn ours(provider: &Provider) -> bool {
     provider
         .base_url
@@ -39,19 +31,15 @@ fn ours(provider: &Provider) -> bool {
         .is_some_and(|url| url.starts_with(BASE_URL))
 }
 
-/// Whether the config has Command Code with a key.
 pub(crate) fn signed_in() -> bool {
     Config::load().is_ok_and(|config| config.find_provider(ours).is_some_and(|(_, key)| key))
 }
 
-/// What adding Command Code wrote: the models now in the config, and notes besides them.
 pub(crate) struct Outcome {
     pub added: crate::config::Added,
     pub notes: Vec<String>,
 }
 
-/// Adds Command Code's provider and the models the subscription serves, after checking the
-/// key names an account.
 pub(crate) async fn add(api_key: &str) -> Result<Outcome> {
     let http = super::http_client()?;
     whoami(&http, api_key).await?;
@@ -79,7 +67,6 @@ pub(crate) async fn add(api_key: &str) -> Result<Outcome> {
     })
 }
 
-/// Before an interactive start on a Command Code model, offers to sign in when killi isn't.
 pub(crate) async fn offer(model: Option<&str>) -> Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() || signed_in() {
         return Ok(());
@@ -98,8 +85,6 @@ pub(crate) async fn offer(model: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// `killi login command-code`: signs in with the account in the browser, checks the key the
-/// studio posts back, and adds the subscription's models to the config.
 pub(super) async fn login() -> Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         bail!("`killi login command-code` needs a terminal: it opens the browser to sign in");
@@ -164,8 +149,6 @@ pub(super) async fn login() -> Result<()> {
     Ok(())
 }
 
-/// `killi logout command-code`: takes the key out of the config. The key itself works until
-/// it is revoked in the account; the commandcode CLI's own sign-in is untouched.
 pub(super) fn logout() -> Result<()> {
     let path = killi_home().join("config.toml");
     let name = Config::load()
@@ -183,7 +166,6 @@ pub(super) fn logout() -> Result<()> {
     Ok(())
 }
 
-/// The sign-in page: the callback and state the studio posts the key back with.
 fn auth_url(port: u16, state: &str) -> Result<reqwest::Url> {
     let callback = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
     Ok(reqwest::Url::parse_with_params(
@@ -196,7 +178,6 @@ fn auth_url(port: u16, state: &str) -> Result<reqwest::Url> {
     )?)
 }
 
-/// 32 random bytes in base64url, as the CLI's state token.
 fn random_token() -> Result<String> {
     let mut bytes = [0u8; 32];
     ring::rand::SystemRandom::new()
@@ -205,15 +186,12 @@ fn random_token() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// What the browser brings back from a sign-in that went through.
 #[derive(Debug, PartialEq)]
 struct Callback {
     api_key: String,
     user_name: String,
 }
 
-/// Answers the loopback server until a request carries this attempt's callback: the key as
-/// JSON, or as a form that lands on the completion page.
 async fn wait_for_callback(listener: &TcpListener, state: &str) -> Result<Callback> {
     let mut pending: Option<Callback> = None;
     loop {
@@ -289,12 +267,10 @@ async fn wait_for_callback(listener: &TcpListener, state: &str) -> Result<Callba
     }
 }
 
-/// Whether the bytes hold a complete head: headers closed by a blank line.
 fn has_head(request: &[u8]) -> bool {
     request.windows(4).any(|end| end == b"\r\n\r\n")
 }
 
-/// One callback answer: status, body, and where a form lands next.
 struct Reply {
     status: u16,
     content_type: &'static str,
@@ -321,7 +297,6 @@ impl Reply {
         }
     }
 
-    /// The head with the CORS headers the studio page needs to post here.
     fn head(&self, origin: &str, private: bool) -> String {
         let reason = match self.status {
             200 => "OK",
@@ -365,7 +340,6 @@ impl Reply {
     }
 }
 
-/// Routes one callback request. `Ok(None)` keeps listening; otherwise the attempt ends.
 #[allow(clippy::too_many_arguments)]
 fn route(
     method: &str,
@@ -462,7 +436,6 @@ fn route(
     )
 }
 
-/// A JSON post: the key, or the denial.
 fn json_callback(body: &[u8], state: &str) -> (Reply, Option<Result<Callback, String>>) {
     let posted: Value = serde_json::from_slice(body).unwrap_or_default();
     if posted.get("error").is_some() {
@@ -510,7 +483,6 @@ fn json_callback(body: &[u8], state: &str) -> (Reply, Option<Result<Callback, St
     )
 }
 
-/// A form post: the key lands on the completion page, which ends the attempt.
 fn form_callback(
     body: &str,
     state: &str,
@@ -580,7 +552,6 @@ fn form_callback(
     )
 }
 
-/// A denial post: 403 on a foreign state, else the attempt ends with its reason.
 fn denied(
     here: &str,
     error: &str,
@@ -600,7 +571,6 @@ fn denied(
     (Reply::json(200, r#"{"success":true}"#), Some(Err(message)))
 }
 
-/// The account `key` names, or why it names none.
 async fn whoami(http: &reqwest::Client, key: &str) -> Result<Value> {
     let response = http
         .get(format!("{BASE_URL}{WHOAMI_PATH}"))
@@ -624,7 +594,6 @@ async fn whoami(http: &reqwest::Client, key: &str) -> Result<Value> {
     Ok(body)
 }
 
-/// The subscription's model catalog entries, in the server's order.
 async fn catalog(http: &reqwest::Client) -> Result<Vec<Value>> {
     let body = http
         .get(format!("{BASE_URL}{CATALOG_PATH}"))
@@ -641,7 +610,6 @@ async fn catalog(http: &reqwest::Client) -> Result<Vec<Value>> {
         .ok_or_else(|| anyhow!("Command Code's catalog has no models"))
 }
 
-/// The catalog entries as models to add: every entry answers on the subscription API.
 fn cmd_models(entries: &[Value]) -> Vec<NewModel> {
     entries
         .iter()
@@ -674,7 +642,6 @@ fn cmd_models(entries: &[Value]) -> Vec<NewModel> {
         .collect()
 }
 
-/// A query string's decoded pairs: the form posts are encoded the same way.
 fn url_query_pairs_raw(query: &str) -> Vec<(String, String)> {
     reqwest::Url::parse(&format!("http://127.0.0.1/x?{query}"))
         .map(|url| {

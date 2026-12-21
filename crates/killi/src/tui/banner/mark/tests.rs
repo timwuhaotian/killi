@@ -1,7 +1,6 @@
 use super::*;
 use crate::tui::text::width;
 
-/// Cells holding a drawn braille character.
 fn drawn(canvas: &[String]) -> usize {
     canvas
         .iter()
@@ -35,7 +34,7 @@ fn the_whole_mark_stays_inside_the_grid_as_it_turns_melts_and_is_pushed() {
     for tenth in 0..(2.0 * BREATH * 10.0) as usize {
         moments.push(pose(tenth as f32 / 10.0, None));
     }
-    // Pushed on either side while it turns and while it rests.
+
     for since in [0.1, 0.15, 0.2, 0.4] {
         for side in [-1.0, 1.0] {
             for seconds in [0.3, BREATH * TURNING + 0.2] {
@@ -67,7 +66,7 @@ fn each_turn_eases_rests_and_melts_between_the_k_and_the_cube() {
             (at_b.turn, at_b.melted),
             "resting"
         );
-        // At rest it only breathes in, toward full.
+
         assert!(
             at_a.swell < at_b.swell
                 && at_a.lit < at_b.lit
@@ -151,7 +150,7 @@ fn the_mark_breathes_once_a_turn_full_and_bright_facing_the_viewer() {
         assert!(at.swell.abs() < 1e-5 || (0.0..=SWELL).contains(&at.swell));
         assert!(at.lit >= 1.0 - DIM - 1e-5);
     }
-    // The rows it takes stay the same however far it swells.
+
     assert_eq!(
         place(20, 80),
         Some(Place {

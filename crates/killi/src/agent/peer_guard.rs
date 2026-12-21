@@ -1,14 +1,3 @@
-//! Refuses tree-moving git commands while another session works in this tree.
-//!
-//! Best effort, stated plainly: only a literal `git` command in the `bash` tool is
-//! inspected. `bash -c "…"`, `xargs git`, scripts and aliases get through. The peer
-//! reminder stays as the backstop.
-
-/// The tree-moving git verb `command` runs, if any. Each segment between `|`, `;`, `&` and
-/// newlines outside quotes is checked on its own; leading `VAR=x` assignments and `cd <dir>`
-/// prefixes are skipped, and git's global options before the subcommand are accepted.
-/// Each line is then read again on its own, so a quote or heredoc the split misreads can't
-/// hide a later line; a line of a quoted message that starts with `git stash` is refused too.
 pub fn moving_verb(command: &str) -> Option<&'static str> {
     let verb = |segment: &str| segment_verb(&words(segment));
     crate::plan::segments(command)
@@ -22,9 +11,6 @@ pub fn moving_verb(command: &str) -> Option<&'static str> {
         })
 }
 
-/// A literal directory `command` points at (`cd <dir>`, `git -C <dir>`,
-/// `--work-tree[=]<dir>`, `--git-dir[=]<dir>`), for resolving which tree it acts on.
-/// The last one wins.
 pub fn command_dir(command: &str) -> Option<String> {
     let mut found = None;
     for segment in crate::plan::segments(command) {
@@ -35,9 +21,6 @@ pub fn command_dir(command: &str) -> Option<String> {
     found
 }
 
-/// The words of a segment with quotes removed, or split at whitespace and parentheses when
-/// bash would do more with it (`$(…)`, a redirect, a subshell), so a verb is still seen.
-/// Braces are not expanded: this runs on every `bash` call, and its cost stays linear.
 fn words(segment: &str) -> Vec<String> {
     crate::plan::words::unquote_words(segment).unwrap_or_else(|| {
         segment
@@ -149,7 +132,6 @@ fn segment_dir(words: &[String]) -> Option<String> {
     found
 }
 
-/// A leading `VAR=x` assignment, not a flag: `FOO=1 git restore`.
 fn is_env_assign(word: &str) -> bool {
     if word.starts_with('-') {
         return false;
@@ -270,7 +252,7 @@ mod tests {
             assert_eq!(moving_verb(input), None);
             command_dir(input);
         }
-        // A few ms each in a release build; brace expansion here took seconds.
+
         let limit = if cfg!(debug_assertions) { 3000 } else { 300 };
         assert!(
             started.elapsed() < std::time::Duration::from_millis(limit),

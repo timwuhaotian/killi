@@ -1,12 +1,6 @@
-//! Writing the history: appending messages in an order every provider accepts, answering the
-//! calls an interruption left open, and the notes and steered messages that wait for the next
-//! prompt.
-
 use super::*;
 
 impl Agent {
-    /// After an interrupted turn, answers every tool call left without a result so the
-    /// history stays valid, and notes the interruption for the next prompt.
     pub fn recover(&mut self) -> Result<()> {
         let missing = unanswered(&self.messages);
         let partial = self.partial_swarm.take();
@@ -68,36 +62,24 @@ impl Agent {
         Ok(())
     }
 
-    /// `recover` after a turn that stopped on `error` rather than by the user, so the next
-    /// prompt's note names the error instead of an interruption nobody made.
     pub fn recover_failed(&mut self, error: &str) -> Result<()> {
         self.recover()?;
         self.failed_on = self.interrupted.then(|| error.to_string());
         Ok(())
     }
 
-    /// Queues a note for the model's next prompt, through the same channel as the
-    /// interruption note. After /undo the terminal calls this with what changed instead of
-    /// `mark_interrupted`, so the model hears what was restored.
-    /// For the terminal, which owns that call.
     pub fn note_for_next_prompt(&mut self, note: String) {
         self.next_notes.push(note);
     }
 
-    /// Messages typed during the last turn that never reached the model. The terminal drains
-    /// these back into the prompt at any turn end other than Esc, which discards them by design.
-    /// For the terminal, which owns that call.
     pub fn take_steered(&mut self) -> Vec<Steered> {
         self.controls.steer.borrow_mut().drain(..).collect()
     }
 
-    /// Whether messages typed during the last turn still wait for the next step.
     pub fn pending_steer(&self) -> bool {
         !self.controls.steer.borrow().is_empty()
     }
 
-    /// Keeps the first 4096 and last 1024 bytes, each cut at a character boundary, and saves
-    /// the whole result to a file.
     pub(super) fn shorten(&self, text: &str) -> String {
         let head = truncate(text, 4096);
         let mut tail_start = text.len() - 1024;
@@ -118,9 +100,6 @@ impl Agent {
         )
     }
 
-    /// A tool-call ID unique in the session, kept exactly as the provider sent it: some carry
-    /// state in it that must come back intact, and an adapter whose API restricts IDs maps
-    /// them on the way out (`llm::history::wire_id`). Only an empty or repeated ID is renamed.
     pub(super) fn unique_id(&mut self, raw: &str) -> String {
         let mut id = if raw.is_empty() {
             format!("call_{}", self.ids.len() + 1)
@@ -140,10 +119,6 @@ impl Agent {
         self.push_meta(message, None)
     }
 
-    /// Appends a message. The log keeps `meta` beside a tool result, outside the message itself:
-    /// how it ended and how long it took, which a resumed session shows again. A user message
-    /// pushed while the last reply's calls still await results waits until the last result is
-    /// recorded: between a call and its result it reads as a missing result to providers.
     pub(super) fn push_meta(&mut self, message: Value, meta: Option<Value>) -> Result<()> {
         if message["role"] == "user" && !unanswered(&self.messages).is_empty() {
             self.deferred_messages.push((message, meta));
@@ -171,9 +146,6 @@ impl Agent {
     }
 }
 
-/// Whether a loaded history ends in work no reply answered: a tool result, or a prompt the
-/// user typed. Trailing user messages that hold no typed prompt (reminders, a compaction's
-/// summary and the note after it) are looked past, since killi adds those while idle too.
 pub(super) fn ends_unanswered(messages: &[Value]) -> bool {
     for message in messages.iter().rev() {
         if message["role"] != "user" {
@@ -182,7 +154,7 @@ pub(super) fn ends_unanswered(messages: &[Value]) -> bool {
         let summary = message["content"]
             .as_str()
             .is_some_and(|text| text.starts_with(crate::session::COMPACTED_MARK));
-        // A message in parts carries an image, which only a typed prompt does.
+
         if message["content"].is_array()
             || (!summary && !crate::session::user_prompts(std::slice::from_ref(message)).is_empty())
         {

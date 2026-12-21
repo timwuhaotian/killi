@@ -1,11 +1,7 @@
-//! The color themes `/theme` offers, and the shades each of them takes.
-
 use std::sync::{OnceLock, RwLock};
 
 use super::super::palette::{self, Ground};
 
-/// Which shades each color takes: the default theme on a dark or light terminal, or one of
-/// the named skins `/theme` offers, each made for a dark terminal.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Theme {
     Dark,
@@ -22,7 +18,6 @@ pub(super) enum Theme {
 }
 
 impl Theme {
-    /// The skin a (normalized) theme name picks, when it picks one.
     pub(super) fn skin_named(name: &str) -> Option<Theme> {
         match name {
             "batman" => Some(Theme::Batman),
@@ -38,7 +33,6 @@ impl Theme {
         }
     }
 
-    /// This theme's row in an `Sgr`'s skin shades, when it is a skin.
     pub(super) fn skin(self) -> Option<usize> {
         match self {
             Theme::Batman => Some(0),
@@ -55,8 +49,6 @@ impl Theme {
     }
 }
 
-/// The color themes `/theme` offers, each with what it looks like. All but the default are
-/// made for a dark terminal; the default follows the terminal's own dark or light ground.
 pub const THEMES: &[(&str, &str)] = &[
     ("default", "killi's colors, dark or light with the terminal"),
     ("batman", "signal yellow and olive on slate and black"),
@@ -73,14 +65,10 @@ pub const THEMES: &[(&str, &str)] = &[
     ("snow-and-ice", "white and ice cyan on dark"),
 ];
 
-/// A theme name as the lookup takes it: lowercase, with spaces and underscores as dashes,
-/// so "iced coffee" names `iced-coffee`.
 fn normalized(name: &str) -> String {
     name.trim().to_lowercase().replace([' ', '_'], "-")
 }
 
-/// Whether `setting` leaves the terminal's ground to decide the shades: anything but a
-/// pinned `"dark"`/`"light"` or a skin's name.
 pub fn reads_ground(setting: Option<&str>) -> bool {
     let Some(name) = setting.map(normalized) else {
         return true;
@@ -89,7 +77,7 @@ pub fn reads_ground(setting: Option<&str>) -> bool {
 }
 
 static THEME: RwLock<Option<Theme>> = RwLock::new(None);
-/// The default theme this session resolved at its start, which `/theme default` goes back to.
+
 static BASE: OnceLock<Theme> = OnceLock::new();
 
 pub(super) fn current_theme() -> Theme {
@@ -101,11 +89,6 @@ pub(super) fn current_theme() -> Theme {
     theme
 }
 
-/// Fixes the theme for the session: `"dark"` or `"light"` pins the default's shades, a
-/// skin's name takes that skin, anything else goes by the terminal's `ground` when it answered
-/// the color queries, else by `COLORFGBG`, which most terminals that have a light background
-/// set. A ground also gives the grays, tints and stripes their shades (see `palette`); a
-/// pinned theme has none, and keeps the fixed shades.
 pub fn init_theme(setting: Option<&str>, ground: Option<Ground>) {
     let ground = ground.filter(|_| reads_ground(setting));
     let name = setting.map(normalized);
@@ -121,7 +104,6 @@ pub fn init_theme(setting: Option<&str>, ground: Option<Ground>) {
     palette::init(ground);
 }
 
-/// The name of the theme in use, as `/theme` writes it.
 pub fn skin_name() -> &'static str {
     match current_theme() {
         Theme::Batman => "batman",
@@ -137,8 +119,6 @@ pub fn skin_name() -> &'static str {
     }
 }
 
-/// Switches to the theme `name` picks from `THEMES`, for everything printed from here on.
-/// False when no theme goes by that name.
 pub fn set_theme(name: &str) -> bool {
     let name = normalized(name);
     let theme = match name.as_str() {
@@ -152,7 +132,6 @@ pub fn set_theme(name: &str) -> bool {
     true
 }
 
-/// The theme for a background color: light when it reflects more than half the light.
 pub(super) fn theme_for((r, g, b): (u8, u8, u8)) -> Theme {
     let luminance = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
     if luminance > 127.5 {
@@ -172,12 +151,10 @@ fn detect_theme() -> Theme {
     }
 }
 
-/// Whether the session runs on a light terminal.
 pub fn is_light() -> bool {
     current_theme() == Theme::Light
 }
 
-/// Whether the terminal takes 24-bit colors, as `COLORTERM` announces.
 pub fn truecolor() -> bool {
     static TRUECOLOR: OnceLock<bool> = OnceLock::new();
     *TRUECOLOR

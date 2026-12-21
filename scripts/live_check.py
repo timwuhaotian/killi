@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 """Checks live sessions end to end: two real killi sessions in one repository, each in a
 pseudo-terminal under a scratch HOME, a scripted provider that logs every request, and the
 `killi sessions`, `killi ask` and `killi tell` commands between them.
@@ -68,7 +69,6 @@ def prompt_of(message):
             break
         text = text[end + len("</system-reminder>"):].lstrip()
     return text
-
 
 
 def provider(log):
@@ -229,9 +229,7 @@ recap = false
     def requests():
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-    # The notes killi's own side requests end with: the next-prompt suggestion, a question from
-    # another session and the recap, and the reminder that sends a short reply back once. Each
-    # carries the conversation and a note of its own.
+
     SIDE_NOTES = (
         "The user's turn is over.",
         "A question about your work from",
@@ -289,7 +287,7 @@ recap = false
               and shown["capabilities"]["streaming"] is True and shown["state"] in ("idle", "working")
               and len(shown["skills"]) == 3 and shown["endpoint"] and shown["description"], shown)
 
-        # A session still at its first prompt has changed nothing: no peer to the other one.
+
         b.type("warm up\r", 0.5)
         b.until("Done: warm up")
         check("a session still at its first prompt isn't announced",
@@ -320,7 +318,7 @@ recap = false
         check("the question wasn't kept", not any("which files are you changing" in json.dumps(m) for m in turn_request()))
         check("a session can't ask itself", "is this session" in cli("ask", str(a.pid), "hi", pid=a.pid))
 
-        # Plan mode on and announced, then a compaction summarizes every reminder away.
+
         a.type("\x1b[Z", 0.5)
         a.type("plan it\r", 0.5)
         a.until("Done: plan it")
@@ -366,7 +364,7 @@ recap = false
         b.type("/sessions\r", 1.0)
         check("/sessions lists the other session", f"● {a.pid} · idle" in b.text(), b.text()[-600:])
 
-        # Tasks: one session hands another a task, which runs it on an agent of its own.
+
         b.type("before the tasks\r", 0.5)
         b.until("Done: before the tasks")
         report = cli("send", str(b.pid), "count the sessions in live/", pid=a.pid)

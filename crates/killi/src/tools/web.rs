@@ -34,9 +34,9 @@ use readable::readable;
 use search::{Source, brave_page, hits, keenable, retryable, search, search_chain, sources};
 
 const MAX_DOWNLOAD: usize = 10 * 1024 * 1024;
-/// Readable text shorter than this suggests a page built by JavaScript.
+
 const MIN_READABLE: usize = 200;
-/// Some sites turn away clients that don't look like a browser.
+
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 
 #[cfg(test)]

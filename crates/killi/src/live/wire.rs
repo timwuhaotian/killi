@@ -1,6 +1,3 @@
-//! The socket a session answers on: what one session asks of another, one JSON line each way,
-//! and for a task's events one line per event until it ends.
-
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -15,41 +12,31 @@ use tokio::sync::{mpsc, oneshot};
 use super::{Entry, MAX_TASK_TIMEOUT, TASK_TIMEOUT};
 use crate::broker::{check_socket, ensure_socket_dir, own_user};
 
-/// The longest request line a session reads: room for the longest text a sender accepts
-/// (`MAX_TEXT`) when JSON writes every character of it as a six-byte escape.
 const MAX_REQUEST: u64 = 64 * 1024;
 
-/// How long `killi ask` waits: the other session's model reads its whole conversation first.
 const ASK_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// How long a status or a message waits for the other session to take it.
 const QUICK_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Seconds a client waits past a task's own limit, so the session's answer that the task ran
-/// out of time arrives instead of the client giving up first.
 const TASK_SLACK: u64 = 30;
 
-/// What one session asks of another.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Request {
-    /// What it is doing, answered without the model.
     Status,
-    /// A question its model answers from its conversation, without keeping it.
+
     Ask {
         #[serde(default)]
         from: Option<u32>,
         text: String,
     },
-    /// A message for its model's next step, or its user's next prompt.
+
     Tell {
         #[serde(default)]
         from: Option<u32>,
         text: String,
     },
-    /// A task to run to a final report. Without `quick` the reply waits for that report;
-    /// with it, the reply only takes the task's id. `after` names a task this one continues,
-    /// and `timeout` is how long it may run, in seconds.
+
     Send {
         #[serde(default)]
         from: Option<u32>,
@@ -61,14 +48,20 @@ pub enum Request {
         #[serde(default, rename = "async")]
         quick: bool,
     },
-    /// What a task stands on now, and its report once it ends.
-    Get { id: String },
-    /// Every task this session has taken, oldest first.
+
+    Get {
+        id: String,
+    },
+
     List,
-    /// Stop a task that is still running.
-    Cancel { id: String },
-    /// A task's events as they happen, one JSON object per line, until it ends.
-    Follow { id: String },
+
+    Cancel {
+        id: String,
+    },
+
+    Follow {
+        id: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,24 +72,16 @@ pub(super) struct Envelope {
     pub(super) request: Request,
 }
 
-/// Where a session's answer goes: one JSON object, or one line per event until a task
-/// ends, which is what a `Follow` reads.
 pub enum Reply {
     Once(oneshot::Sender<Value>),
     Stream(mpsc::UnboundedSender<String>),
 }
 
-/// A request from another session and where its reply goes: `{"ok": true, …}`, or
-/// `{"error": "…"}` to say why not.
 pub struct Incoming {
     pub request: Request,
     pub reply: Reply,
 }
 
-/// Listens on `socket` for other sessions of this user and hands each request to the
-/// receiver; the connection waits for the reply. The folder and any socket already at that
-/// path must be this user's own, or a fake one could take a real session's place, so another
-/// user's are refused.
 pub fn listen(socket: &Path) -> Result<mpsc::UnboundedReceiver<Incoming>> {
     ensure_socket_dir(socket, "session socket")?;
     check_socket(socket, "session socket")?;
@@ -133,8 +118,7 @@ async fn serve(stream: UnixStream, session: mpsc::UnboundedSender<Incoming>) -> 
             return Ok(());
         }
     };
-    // A `Follow` answers with the task's events as they happen, so the connection stays open
-    // and ends with the task; every other request takes one reply.
+
     if matches!(envelope.request, Request::Follow { .. }) {
         let (events, mut lines) = mpsc::unbounded_channel::<String>();
         if session
@@ -173,7 +157,6 @@ async fn serve(stream: UnixStream, session: mpsc::UnboundedSender<Incoming>) -> 
     Ok(())
 }
 
-/// Sends `request` to the session `to` and gives back its reply.
 pub async fn send(to: &Entry, request: Request) -> Result<Value> {
     let socket = to.socket.as_ref().ok_or_else(|| {
         anyhow!(
@@ -184,8 +167,7 @@ pub async fn send(to: &Entry, request: Request) -> Result<Value> {
     check_socket(socket, "session socket")?;
     let wait = match &request {
         Request::Ask { .. } => ASK_TIMEOUT,
-        // A task answers once it ends, so its own limit plus the slack the session needs to
-        // say it ran out of time.
+
         Request::Send {
             quick: false,
             timeout,
@@ -228,8 +210,6 @@ pub async fn send(to: &Entry, request: Request) -> Result<Value> {
     Ok(reply)
 }
 
-/// Sends `request` to the session `to` and gives back the event lines its reply streams, for a
-/// `Follow`: the connection stays open until the task ends, and the channel closes with it.
 pub async fn follow(to: &Entry, request: Request) -> Result<mpsc::UnboundedReceiver<String>> {
     let socket = to
         .socket
@@ -263,7 +243,6 @@ pub async fn follow(to: &Entry, request: Request) -> Result<mpsc::UnboundedRecei
     Ok(read)
 }
 
-/// What `entry` says it is doing now, or none when it runs headless and can't be asked.
 pub(super) async fn status_of(entry: &Entry) -> Result<Option<Value>> {
     if entry.socket.is_none() {
         return Ok(None);

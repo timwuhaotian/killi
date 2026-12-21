@@ -1,12 +1,3 @@
-//! What undo leaves in place. A file that is in the tree now but not in the snapshot is
-//! usually one the turn created, which undo deletes. Two other kinds look the same and
-//! predate the turn: a file the snapshot's ignore rules ignored, which the turn un-ignored
-//! (a `.gitignore` rewritten without `.env`), and a file left out of the snapshot for its
-//! size. Undo can't tell when those were made, so it keeps them. The snapshot's ignore rules
-//! include the `.gitignore` files that ignore themselves (`*` in `secrets/.gitignore`, or a
-//! root one listing `.gitignore`), which the tree can't hold, so each snapshot hashes those
-//! on the side.
-
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -17,9 +8,6 @@ use anyhow::{Context, Result, bail};
 
 use super::{BIG_FILE, TakeWork, Taken, base, deadline, git_bytes, paths};
 
-/// The `.gitignore` files the snapshot left out because ignore rules, maybe their own, ignore
-/// them, written into the snapshot repo as blobs: each path with its blob id. An ignored
-/// folder is listed as itself, not walked, and the `.gitignore` files in one never apply.
 pub(super) fn self_ignored(work: &TakeWork) -> Result<Vec<(Vec<u8>, String)>> {
     let listed = git_bytes(
         work,
@@ -69,7 +57,6 @@ pub(super) fn self_ignored(work: &TakeWork) -> Result<Vec<(Vec<u8>, String)>> {
     Ok(rules.into_iter().map(<[u8]>::to_vec).zip(ids).collect())
 }
 
-/// The paths in tree `now` but not in `snapshot` that undo must leave where they are.
 pub(super) fn kept(work: &TakeWork, snapshot: &Taken, now: &str) -> Result<Vec<Vec<u8>>> {
     let added = git_bytes(
         work,
@@ -99,9 +86,6 @@ pub(super) fn kept(work: &TakeWork, snapshot: &Taken, now: &str) -> Result<Vec<V
     Ok(kept)
 }
 
-/// Which of `listed` (NUL-separated) the snapshot's `.gitignore` files ignore. Those files
-/// are written into a scratch folder in the snapshot repo, where `git check-ignore` reads
-/// them; the user's tree is not touched.
 fn ignored_by(work: &TakeWork, snapshot: &Taken, listed: &[u8]) -> Result<Vec<u8>> {
     let scratch = work.git_dir.join(format!("undo-{}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
@@ -110,9 +94,6 @@ fn ignored_by(work: &TakeWork, snapshot: &Taken, listed: &[u8]) -> Result<Vec<u8
     ignored
 }
 
-/// Writes the snapshot's `.gitignore` files that can bear on `listed` into `scratch` and asks
-/// `git check-ignore` there. Only those in a folder above a listed path can, and they are
-/// read in one `git cat-file`.
 fn check_in(work: &TakeWork, snapshot: &Taken, listed: &[u8], scratch: &Path) -> Result<Vec<u8>> {
     fs::create_dir_all(scratch)
         .with_context(|| format!("could not create {}", scratch.display()))?;
@@ -127,7 +108,6 @@ fn check_in(work: &TakeWork, snapshot: &Taken, listed: &[u8], scratch: &Path) ->
     let entries = git_bytes(work, &["ls-tree", "-r", "-z", &snapshot.tree], None)?;
     let mut rules: Vec<(&Path, &str)> = Vec::new();
     for entry in paths(&entries) {
-        // `<mode> <type> <object>\t<path>`
         let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
             continue;
         };
@@ -167,7 +147,7 @@ fn check_in(work: &TakeWork, snapshot: &Taken, listed: &[u8], scratch: &Path) ->
         &work.cancel.0,
     )
     .context("git check-ignore")?;
-    // 1 means none of them is ignored.
+
     match output.status.code() {
         Some(0 | 1) => Ok(output.stdout),
         _ => bail!(
@@ -177,7 +157,6 @@ fn check_in(work: &TakeWork, snapshot: &Taken, listed: &[u8], scratch: &Path) ->
     }
 }
 
-/// The contents of these blobs, in order, through one `git cat-file --batch`.
 fn blobs(work: &TakeWork, objects: &[&str]) -> Result<Vec<Vec<u8>>> {
     if objects.is_empty() {
         return Ok(Vec::new());
@@ -188,7 +167,6 @@ fn blobs(work: &TakeWork, objects: &[&str]) -> Result<Vec<Vec<u8>>> {
     let mut rest = printed.as_slice();
     let mut blobs = Vec::with_capacity(objects.len());
     for object in objects {
-        // `<object> blob <size>\n<contents>\n`, or `<object> missing\n`
         let end = rest
             .iter()
             .position(|b| *b == b'\n')

@@ -1,6 +1,3 @@
-//! The runtime defaults live once in `config.rs`; these check that the numbers the docs
-//! and the config template quote are the ones the code reads.
-
 use crate::config::{
     DEFAULT_COMPACT_AT, DEFAULT_MAX_STEPS, DEFAULT_NOTIFY_AFTER_SECONDS, DEFAULT_RECAP,
     DEFAULT_SUBAGENT_TIMEOUT_MINUTES, DEFAULT_SWARM_PARALLEL,

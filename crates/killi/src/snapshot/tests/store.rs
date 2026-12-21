@@ -23,7 +23,6 @@ fn a_session_removes_its_index_and_sweeps_those_of_ended_ones() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// A snapshot repo in `store` for `tree`, as `write_tree` leaves it.
 fn store_repo(store: &Path, name: &str, tree: &Path) -> PathBuf {
     let repo = store.join(format!("{name}.git"));
     fs::create_dir_all(repo.join("objects")).unwrap();

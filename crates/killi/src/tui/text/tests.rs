@@ -68,7 +68,7 @@ fn sanitize_takes_out_escape_sequences_and_controls() {
         "other C0 controls go, line breaks stay"
     );
     assert_eq!(&*sanitize("a\nb"), "a\nb");
-    // A tab that would eat the line break neither eats it nor the text after it.
+
     assert_eq!(&*sanitize("a\x1b[\nb"), "a\nb");
     assert_eq!(&*sanitize("\x1b]0;still open\nb"), "\nb");
 }
@@ -147,7 +147,6 @@ fn the_256_color_light_shades_read_at_four_point_five_to_one() {
     }
 }
 
-/// The RGB of a 256-color palette index.
 fn palette_256(index: u8) -> (u8, u8, u8) {
     match index {
         16..=231 => {
@@ -163,7 +162,6 @@ fn palette_256(index: u8) -> (u8, u8, u8) {
     }
 }
 
-/// The WCAG contrast ratio of a palette index on a background color.
 fn contrast_256(index: u8, background: (u8, u8, u8)) -> f64 {
     let luminance = |(r, g, b): (u8, u8, u8)| {
         let linear = |c: u8| {
@@ -311,7 +309,7 @@ fn rust_and_typescript_get_types_calls_and_their_own_corners() {
     assert!(ts.contains(&format!("{TYPE}number{RESET}")), "{ts}");
     assert!(ts.contains(&format!("{CALL}add{RESET}")), "{ts}");
     assert!(ts.contains(&format!("{STRING}`x${{y}}`{RESET}")), "{ts}");
-    // Not rich: the same words stay plain, keywords aside.
+
     let py = highlight_code(Lang::Py, "x = Option(foo(1))");
     assert!(!py.contains(&TYPE.to_string()) && !py.contains(&CALL.to_string()));
 }
@@ -370,13 +368,16 @@ fn a_background_picks_the_theme_by_its_brightness() {
 
 #[test]
 fn roles_print_their_tokens_exactly_on_truecolor_terminals() {
-    assert_eq!(LAGOON.shade(Theme::Dark, true), "\x1b[38;2;79;209;197m");
+    assert_eq!(LAGOON.shade(Theme::Dark, true), "\x1b[38;2;91;176;166m");
     assert_eq!(LAGOON.shade(Theme::Dark, false), "\x1b[38;5;80m");
-    assert_eq!(TINT.shade(Theme::Light, true), "\x1b[48;2;223;229;226m");
+    assert_eq!(TINT.shade(Theme::Light, true), "\x1b[48;2;231;235;232m");
     assert_eq!(TINT.shade(Theme::Light, false), "\x1b[48;5;254m");
-    assert_eq!(EFFORT.shade(Theme::Dark, true), "\x1b[38;2;170;169;235m");
-    assert_eq!(TOKENS.shade(Theme::Dark, true), "\x1b[38;2;129;188;229m");
-    assert_eq!(BRANCH.shade(Theme::Dark, true), "\x1b[38;2;215;160;202m");
+    assert_eq!(EFFORT.shade(Theme::Dark, true), "\x1b[38;2;163;157;205m");
+    assert_eq!(TOKENS.shade(Theme::Dark, true), "\x1b[38;2;119;163;196m");
+    assert_eq!(BRANCH.shade(Theme::Dark, true), "\x1b[38;2;189;151;181m");
+    assert_eq!(FIN.shade(Theme::Dark, true), "\x1b[38;2;210;146;114m");
+    assert_eq!(WARN.shade(Theme::Light, true), "\x1b[38;2;132;95;39m");
+    assert_eq!(DANGER.shade(Theme::Dark, true), "\x1b[38;2;210;123;130m");
     for role in [
         LAGOON, FIN, WARN, DANGER, FAINT, RULE, EFFORT, TOKENS, BRANCH,
     ] {
@@ -440,8 +441,8 @@ fn skins_paint_their_palettes_own_colors() {
     );
     assert_eq!(
         DANGER.shade(Theme::Creamery, true),
-        DANGER.shade(Theme::Dark, true),
-        "a skin with no red of its own keeps the default's"
+        "\x1b[38;2;255;111;125m",
+        "a skin with no red of its own keeps the skin's fixed red"
     );
     assert_eq!(
         LAGOON.shade(Theme::Pastel, true),
@@ -476,8 +477,8 @@ fn skins_paint_their_palettes_own_colors() {
     for skin in [Theme::Pastel, Theme::Gray, Theme::OffWhite, Theme::SnowIce] {
         assert_eq!(
             DANGER.shade(skin, true),
-            DANGER.shade(Theme::Dark, true),
-            "a skin with no red of its own keeps the default's"
+            "\x1b[38;2;255;111;125m",
+            "a skin with no red of its own keeps the skin's fixed red"
         );
     }
     for role in [
@@ -643,7 +644,7 @@ fn wrap_words_breaks_chinese_between_characters() {
         wrap_words("• 这是一个很长的中文句子没有空格", 12, 2),
         vec!["• 这是一个很", "  长的中文句", "  子没有空格"]
     );
-    // Closing punctuation stays with the character before it.
+
     assert_eq!(
         wrap_words("一二三四五，六七", 10, 0),
         vec!["一二三四", "五，六七"]

@@ -1,8 +1,3 @@
-//! `killi login` and `killi logout`: the services killi signs in to, named on the command line
-//! or picked from a list. ChatGPT, Command Code and Grok sign in through the browser; OpenCode
-//! Go takes the API key from its console, and Muse Code the muse CLI's. Gemini has no sign-in
-//! here: Google allows third-party agents only an API key (`/provider gemini`).
-
 pub mod chatgpt;
 mod commandcode;
 pub mod grok;
@@ -26,7 +21,6 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 
-/// A service `killi login` signs in to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Service {
     ChatGpt,
@@ -55,7 +49,6 @@ impl Service {
         }
     }
 
-    /// Its line in the list `killi login` shows.
     fn about(self) -> &'static str {
         match self {
             Service::ChatGpt => "ChatGPT: your Plus or Pro plan, signed in in the browser",
@@ -83,7 +76,6 @@ impl Service {
     }
 }
 
-/// `killi login [name]`: signs in to the named service, or to one picked from the list.
 pub async fn login(name: Option<&str>) -> Result<()> {
     match pick(name, &Service::ALL, "Sign in to")? {
         Service::ChatGpt => chatgpt::login().await,
@@ -94,8 +86,6 @@ pub async fn login(name: Option<&str>) -> Result<()> {
     }
 }
 
-/// `killi logout [name]`: signs out of the named service, or of one picked from those killi is
-/// signed in to.
 pub async fn logout(name: Option<&str>) -> Result<()> {
     let signed: Vec<Service> = Service::ALL
         .into_iter()
@@ -114,8 +104,6 @@ pub async fn logout(name: Option<&str>) -> Result<()> {
     }
 }
 
-/// The service `name` names, or the one picked with the arrow keys from `listed`. Without a
-/// terminal to ask on, the name has to be given.
 fn pick(name: Option<&str>, listed: &[Service], question: &str) -> Result<Service> {
     let names = Service::ALL.map(Service::name).join(", ");
     if let Some(name) = name {
@@ -140,7 +128,6 @@ fn pick(name: Option<&str>, listed: &[Service], question: &str) -> Result<Servic
     Ok(chosen)
 }
 
-/// The service in `listed` with this name, case-insensitively.
 fn choose(answer: &str, listed: &[Service]) -> Option<Service> {
     let answer = answer.trim();
     listed
@@ -149,7 +136,6 @@ fn choose(answer: &str, listed: &[Service]) -> Option<Service> {
         .find(|service| service.name().eq_ignore_ascii_case(answer))
 }
 
-/// Opens `url` in the system browser; the printed link is there when it can't.
 pub(crate) fn open_browser(url: &str) {
     let opener = if cfg!(target_os = "macos") {
         "open"
@@ -164,24 +150,18 @@ pub(crate) fn open_browser(url: &str) {
         .status();
 }
 
-/// Why a request on a plan has no token: signing in again fixes `SignIn`, waiting may fix
-/// `Transient`.
 #[derive(Debug)]
 pub enum TokenError {
     SignIn(String),
     Transient(String),
 }
 
-/// An exclusive `flock` on a file beside a plan's credentials, held while one killi changes
-/// them: refresh tokens rotate, so one killi refreshes at a time and the others take its result.
 pub(crate) struct Lock {
     _file: fs::File,
 }
 
 impl Lock {
-    /// Waits up to 30 s for the lock beside `credentials`; `plan` names it in the error.
     pub(crate) async fn acquire(credentials: &Path, plan: &str) -> std::io::Result<Self> {
-        // A first sign-in locks before anything has made `~/.killi`.
         if let Some(dir) = credentials.parent() {
             fs::DirBuilder::new()
                 .recursive(true)

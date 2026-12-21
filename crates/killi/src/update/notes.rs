@@ -1,17 +1,11 @@
-//! The changelog's sections for the releases a session would update across.
-
 use super::parse;
 
-/// One release's part of `CHANGELOG.md`: its heading (`0.6.63 — 2026-11-08`) and its notes,
-/// each list item on one line so a narrow screen can wrap it again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub heading: String,
     pub body: String,
 }
 
-/// The sections of `changelog` for versions after `current` up to `latest`, newest first as
-/// the file has them. `## Unreleased` and anything without a version are left out.
 pub fn between(changelog: &str, current: &str, latest: &str) -> Vec<Section> {
     let (current, latest) = (parse(current), parse(latest));
     let mut sections: Vec<Section> = Vec::new();

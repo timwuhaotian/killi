@@ -1,6 +1,3 @@
-//! pi-tui's fuzzy matcher: how the menu ranks commands, skills and paths.
-
-/// pi-tui's `fuzzyFilter`: tokens split on whitespace and `/` must all match; best first.
 pub fn fuzzy_filter<'a, T: Clone>(
     items: &'a [T],
     query: &str,
@@ -25,10 +22,6 @@ pub(super) fn score_tokens(tokens: &[&str], text: &str) -> Option<f64> {
     tokens.iter().map(|token| fuzzy_match(token, text)).sum()
 }
 
-/// pi-tui's `fuzzyMatch`: every character of `query` appears in `text` in order. Lower is
-/// better: consecutive runs and word starts score well, gaps and late matches cost. A query
-/// like `v2` also matches with its letters and digits swapped, and a longer one with its two
-/// halves swapped (`resolvere` finds `review-resolve`), both after the in-order matches.
 pub fn fuzzy_match(query: &str, text: &str) -> Option<f64> {
     let query: Vec<char> = query.to_lowercase().chars().collect();
     let text: Vec<char> = text.to_lowercase().chars().collect();
@@ -56,7 +49,6 @@ pub fn fuzzy_match(query: &str, text: &str) -> Option<f64> {
         .map(|score| score + 20.0)
 }
 
-/// The shortest half of a query that may be matched out of order.
 const MIN_HALF: usize = 2;
 
 fn match_chars(query: &[char], text: &[char]) -> Option<f64> {

@@ -1,5 +1,3 @@
-//! The prompt editor: multi-line text with a cursor, readline-style keys and history.
-
 use super::text::{self, FAINT, LAGOON, RESET, REVERSE};
 use crate::agent::Image;
 use unicode_width::UnicodeWidthChar;
@@ -10,19 +8,18 @@ mod selection;
 #[derive(Default)]
 pub struct Editor {
     text: String,
-    /// Byte offset of the cursor in `text`.
+
     cursor: usize,
-    /// The selection's other end, the cursor being one; none, or the cursor itself, when
-    /// nothing is selected.
+
     anchor: Option<usize>,
     history: Vec<String>,
-    /// Position while browsing history, and the unsent text to come back to.
+
     browsing: Option<(usize, String)>,
-    /// Images pasted into the text, each standing there as its placeholder.
+
     images: Vec<Image>,
-    /// Images pasted this session, so a placeholder's number is never used twice.
+
     pasted: usize,
-    /// Text columns from the most recent `render`; 0 before any render, meaning unbounded.
+
     room: std::cell::Cell<usize>,
 }
 
@@ -42,7 +39,6 @@ impl Editor {
         self.text.is_empty()
     }
 
-    /// The cursor is at the end of the text and nothing is selected: where typing adds on.
     pub fn at_end(&self) -> bool {
         self.cursor == self.text.len() && self.selection().is_none()
     }
@@ -51,7 +47,6 @@ impl Editor {
         &self.text[..self.cursor]
     }
 
-    /// Replaces the text from byte `start` to the cursor with `with`, leaving the cursor after it.
     pub fn replace_before(&mut self, start: usize, with: &str) {
         self.text.replace_range(start..self.cursor, with);
         self.cursor = start + with.len();
@@ -59,25 +54,20 @@ impl Editor {
         self.browsing = None;
     }
 
-    /// The text is a history entry that hasn't been typed into.
     pub fn browsing(&self) -> bool {
         self.browsing.is_some()
     }
 
-    /// Inserts `s` at the cursor, in place of the selection when there is one.
     pub fn insert(&mut self, s: &str) {
         self.delete_selection();
         let mut s = s.replace("\r\n", "\n").replace('\r', "\n");
-        // A pasted escape or other control character would reach the terminal raw from the
-        // prompt and throw the cursor's column off.
+
         s.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
         self.browsing = None;
     }
 
-    /// Inserts `word` at the cursor as a word of its own: a space before it when the cursor
-    /// follows one, and a space after.
     pub fn insert_word(&mut self, word: &str) {
         let lead = if self.before_cursor().ends_with(|c: char| !c.is_whitespace()) {
             " "
@@ -87,7 +77,6 @@ impl Editor {
         self.insert(&format!("{lead}{word} "));
     }
 
-    /// Puts an image in at the cursor as an `[Image #N]` placeholder, set off by spaces.
     pub fn attach(&mut self, url: String) {
         self.pasted += 1;
         let label = format!("[Image #{}]", self.pasted);
@@ -95,15 +84,12 @@ impl Editor {
         self.images.push(Image { label, url });
     }
 
-    /// Takes the text out like `take`, with the images whose placeholders are still in it.
     pub fn take_with_images(&mut self) -> (String, Vec<Image>) {
         let (text, images) = self.take_draft();
         self.remember(&text);
         (text, images)
     }
 
-    /// Takes the text out with its images like `take_with_images`, without adding it to
-    /// history: a draft set aside to be put back.
     pub fn take_draft(&mut self) -> (String, Vec<Image>) {
         let images = std::mem::take(&mut self.images);
         let text = self.take_quiet();
@@ -114,7 +100,6 @@ impl Editor {
         (text, images)
     }
 
-    /// Takes the text out, adding it to history; pasted images are dropped.
     pub fn take(&mut self) -> String {
         let text = self.take_quiet();
         self.remember(&text);
@@ -127,7 +112,6 @@ impl Editor {
         }
     }
 
-    /// Takes the text out without adding it to history, for answers that must not be recalled.
     pub fn take_quiet(&mut self) -> String {
         let text = std::mem::take(&mut self.text);
         self.cursor = 0;
@@ -164,7 +148,6 @@ impl Editor {
         }
     }
 
-    /// Moves left a character, or to the selection's start, ending it.
     pub fn left(&mut self) {
         if let Some((start, _)) = self.take_selection() {
             self.cursor = start;
@@ -175,7 +158,6 @@ impl Editor {
         }
     }
 
-    /// Moves right a character, or to the selection's end, ending it.
     pub fn right(&mut self) {
         if let Some((_, end)) = self.take_selection() {
             self.cursor = end;
@@ -221,7 +203,6 @@ impl Editor {
         self.cursor += end;
     }
 
-    /// Deletes the word before the cursor, or the selection when there is one.
     pub fn delete_word(&mut self) {
         if self.delete_selection() {
             return;
@@ -256,7 +237,6 @@ impl Editor {
         self.text.replace_range(self.cursor..end, "");
     }
 
-    /// Moves up a visual row, or to the previous history entry from the first row.
     pub fn up(&mut self) {
         self.anchor = None;
         if !self.row_up() {
@@ -264,8 +244,6 @@ impl Editor {
         }
     }
 
-    /// Moves up a visual row; false on the first row, where it stays. Before any render the
-    /// room is unbounded, so this is the old logical-line movement.
     fn row_up(&mut self) -> bool {
         if self.room.get() != 0 {
             let rows = self.visual_rows();
@@ -303,7 +281,6 @@ impl Editor {
         }
     }
 
-    /// Moves down a visual row, or to the next history entry from the last row.
     pub fn down(&mut self) {
         self.anchor = None;
         if !self.row_down() {
@@ -311,8 +288,6 @@ impl Editor {
         }
     }
 
-    /// Moves down a visual row; false on the last row, where it stays. Before any render the
-    /// room is unbounded, so this is the old logical-line movement.
     fn row_down(&mut self) -> bool {
         if self.room.get() != 0 {
             let rows = self.visual_rows();
@@ -360,8 +335,6 @@ impl Editor {
             .map_or(line_end, |(i, _)| line_start + i)
     }
 
-    /// The visual rows at the room from the last render, laid out as `render` lays them
-    /// out: tabs expand to the next 4-column stop and `row_starts` splits each line.
     fn visual_rows(&self) -> Vec<VisualRow> {
         let room = match self.room.get() {
             0 => usize::MAX,
@@ -414,10 +387,6 @@ impl Editor {
         rows
     }
 
-    /// The cursor's visual row and its display column in that row. A cursor at a logical
-    /// line's end is on that line's last row; otherwise the last row holding its byte
-    /// holds it, so a byte starting a wrapped row is on that row and a tab byte is at
-    /// the tab's first column in its row.
     fn visual_cursor(&self, rows: &[VisualRow]) -> Option<(usize, usize)> {
         if let Some(row) = rows
             .iter()
@@ -438,8 +407,6 @@ impl Editor {
         found
     }
 
-    /// The closest byte in `row` whose display column is at most `goal`, or the row's
-    /// end when `goal` is past it.
     fn byte_at_column(row: &VisualRow, goal: usize) -> usize {
         let mut at = row.positions.first().map_or(row.end.0, |&(byte, _)| byte);
         for &(byte, column) in &row.positions {
@@ -463,21 +430,14 @@ impl Editor {
     }
 }
 
-/// One visual row: the first display column of each byte in it, its end byte and
-/// column, and whether it is its logical line's last row.
 struct VisualRow {
     positions: Vec<(usize, usize)>,
     end: (usize, usize),
     last: bool,
 }
 
-/// The column a tab in the editor lays out to next.
 const TAB: usize = 4;
 
-/// Where each row of a line after the first begins, as indexes into `chars` (byte offset, char,
-/// width): at the start of the word that would pass `room` columns, or at the character itself
-/// when the row is a single word. A wide character starts a word of its own, as Chinese is
-/// written without spaces. Spaces never start a row; one that doesn't fit hangs.
 fn row_starts(chars: &[(usize, char, usize)], room: usize) -> Vec<usize> {
     let mut starts = Vec::new();
     let (mut row_start, mut word_start, mut width) = (0, 0, 0);

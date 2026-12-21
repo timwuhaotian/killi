@@ -1,6 +1,3 @@
-//! The `killi` commands that reach the live sessions — `sessions`, `card`, `ask`, `tell`,
-//! `send`, `tasks`, `task` and `cancel` — and the text they print.
-
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -14,15 +11,12 @@ use super::{
     now, send, span, status_of, task_owner,
 };
 
-/// `killi sessions [<pid>] [--json]`, `killi card <pid> [--json]`, `killi ask <pid> <question>`
-/// and `killi tell <pid> <message>`.
 pub async fn command(args: &[String]) -> Result<ExitCode> {
     let me = std::env::var(PID_VAR)
         .ok()
         .and_then(|pid| pid.parse::<u32>().ok());
     let sessions = list();
-    // The session with `pid`, without the check that refuses a session asking itself: a task
-    // id names the session holding it, and reading your own task is not talking to yourself.
+
     let locate = |pid: u32| -> Result<Entry> {
         sessions
             .iter()
@@ -148,8 +142,7 @@ pub async fn command(args: &[String]) -> Result<ExitCode> {
         "tasks" => {
             let json_mode = args.iter().any(|a| a == "--json");
             let named = args.iter().skip(1).find(|a| !a.starts_with('-'));
-            // Reading a session's tasks is not talking to it, so this session's own are read
-            // like any other's.
+
             let asked: Vec<Entry> = match named {
                 Some(pid) => vec![locate(
                     pid.parse()
@@ -163,8 +156,7 @@ pub async fn command(args: &[String]) -> Result<ExitCode> {
                     Ok(reply) => {
                         tasks.extend(reply["tasks"].as_array().cloned().unwrap_or_default())
                     }
-                    // A session of another release takes no tasks, or one that ended between
-                    // the list and the ask: it simply has nothing to say.
+
                     Err(e) => {
                         if named.is_some() {
                             return Err(e);
@@ -198,8 +190,7 @@ pub async fn command(args: &[String]) -> Result<ExitCode> {
                     }
                     state = event["state"].as_str().unwrap_or_default().to_string();
                 }
-                // The stream ends with the task, so its last event says how it ended; like
-                // `killi send`, anything but a finished task is a failure.
+
                 match state.as_str() {
                     "completed" => {}
                     "submitted" | "working" | "" => {
@@ -236,8 +227,6 @@ pub async fn command(args: &[String]) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `killi send`'s own words: the task's text with its flags taken out, whether it only takes the
-/// task's id back, how long the task may run, and the task it continues.
 pub(super) fn send_args(args: &[String]) -> Result<(String, bool, Option<u64>, Option<String>)> {
     let mut words = args.iter().skip(2);
     let mut text: Vec<&str> = Vec::new();
@@ -278,10 +267,6 @@ pub(super) fn send_args(args: &[String]) -> Result<(String, bool, Option<u64>, O
     Ok((text, quick, timeout, after))
 }
 
-/// The next event of a task's stream, or none once it ended: the session closes the connection
-/// with the task. It waits as long as the task takes between two steps — the session ends the
-/// task when its time is up, and the connection closes if the session goes. A session that
-/// can't follow tasks answers with an error instead of an event.
 pub(super) async fn next_event(
     lines: &mut mpsc::UnboundedReceiver<String>,
 ) -> Result<Option<Value>> {
@@ -296,8 +281,6 @@ pub(super) async fn next_event(
     Ok(Some(event))
 }
 
-/// One event of a task's stream: its state and what it says about the step it is on or why it
-/// ended, then its report once it ended.
 pub(super) fn event_text(event: &Value) -> String {
     let state = event["state"].as_str().unwrap_or_default();
     let mut text = match event["message"].as_str() {
@@ -311,7 +294,6 @@ pub(super) fn event_text(event: &Value) -> String {
     text
 }
 
-/// `killi tasks`: one line per task, oldest first.
 fn tasks_text(tasks: &[Value], now: u64) -> String {
     if tasks.is_empty() {
         return "No killi session has taken a task.".into();
@@ -323,7 +305,6 @@ fn tasks_text(tasks: &[Value], now: u64) -> String {
         .join("\n")
 }
 
-/// A task in a line: its id, state, who sent it, how long ago, and what it asked for.
 fn task_line(task: &Value, now: u64) -> String {
     let from = match task["from"].as_u64() {
         Some(pid) => format!("session {pid}"),
@@ -338,7 +319,6 @@ fn task_line(task: &Value, now: u64) -> String {
     )
 }
 
-/// `killi task <id>`: the line from the list, then its report or what went wrong.
 fn task_detail(task: &Value, now: u64) -> String {
     let mut text = task_line(task, now);
     for key in ["report", "message"] {
@@ -352,7 +332,6 @@ fn task_detail(task: &Value, now: u64) -> String {
     text
 }
 
-/// `killi sessions`: one line for each session, this one marked.
 pub(super) fn list_text(sessions: &[Entry], me: Option<u32>, now: u64) -> String {
     if sessions.is_empty() {
         return "No killi session is running.".into();
@@ -373,7 +352,6 @@ pub(super) fn list_text(sessions: &[Entry], me: Option<u32>, now: u64) -> String
         .join("\n")
 }
 
-/// `killi sessions <pid>`: the line from the list, then what it is doing now.
 pub(super) fn status_text(entry: &Entry, status: Option<&Value>, now: u64) -> String {
     let mut text = format!(
         "{} · {} · killi {}",

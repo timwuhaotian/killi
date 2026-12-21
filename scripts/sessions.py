@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 """Reads killi's session logs and flags what is worth fixing or optimizing.
 
   python3 scripts/sessions.py [--home DIR] [--project TEXT] [--since YYYY-MM-DD] [--all] [--json]
@@ -29,34 +30,34 @@ import statistics
 from datetime import datetime
 from pathlib import Path
 
-REPEATED = 3  # identical tool calls in one session before it is reported
-SLEPT = 120  # seconds in commands with a `sleep N` before a session is reported
-LOW_CACHE = 0.5  # share of input tokens from the cache below which a model is flagged
-UNREPORTED = 5  # turns with no cache field before a model is reported
-STALLED = 30  # seconds a dropped request waited with no first token before it is reported
-FIXED_SLEEP = re.compile(r"(?<![\w.-])sleep\s+(\d+(?:\.\d+)?)")  # a `sleep N` anywhere in a command
-PACING = "pacing"  # how the reason of a wait for a request's turn after rate limits starts
-MEASURING = re.compile(r"-T-(bench|eval-)")  # where bench.py and eval.py run killi: a temporary folder
-IDLE_GAP = 300_000  # ms without a log line that end a stretch of activity
-# Commands that move or rewrite a work tree another session may be working in.
-# `git stash list`/`show` only read, so they don't count.
+REPEATED = 3
+SLEPT = 120
+LOW_CACHE = 0.5
+UNREPORTED = 5
+STALLED = 30
+FIXED_SLEEP = re.compile(r"(?<![\w.-])sleep\s+(\d+(?:\.\d+)?)")
+PACING = "pacing"
+MEASURING = re.compile(r"-T-(bench|eval-)")
+IDLE_GAP = 300_000
+
+
 TREE_MOVING = re.compile(r"\bgit\s+(checkout|switch|stash(?!\s+(list|show)\b)|reset\s+--hard|clean|restore)\b")
-# The refusal the peer guard (0.6.8) answers a tree-moving command with.
+
 PEER_REFUSAL = "Not run: another killi session"
-# A directory a command points at: `cd <dir>`, `git -C <dir>`, `--work-tree[=]<dir>`; the last one wins.
+
 TARGET_DIR = re.compile(r"""(?:\bcd\s+|\s-C\s*|--work-tree[=\s]\s*)(["']?)([^\s"';&|]+)\1""")
-MISS_STREAK = 3  # consecutive uncached requests on a growing prompt before it is reported
-# The notes killi appends when the other sessions in a repository change (live.rs, tree_note).
+MISS_STREAK = 3
+
 PEERS_ON = ("<system-reminder>Another killi session works", "<system-reminder>Other killi sessions work")
 PEERS_OFF = "<system-reminder>No other killi session works"
-# A user message is stored as killi's notes, each a reminder block, a blank line, then what the
-# user typed (session/replay.rs, `typed`). The oldest logs hold reminders with an escaped tag.
+
+
 REMINDER, REMINDER_END = "<system-reminder>", "</system-reminder>"
 LEGACY_TAG, LEGACY_END = "&lt;system-reminder>", "&lt;/system-reminder>"
 LEGACY_STARTS = ("Session goal:", "The session goal is over", "You are a subagent")
 LEGACY_REMINDERS = tuple(LEGACY_TAG + start for start in LEGACY_STARTS)
-# A reminder that follows the prompt after a blank line: the current tag, or the escaped tag
-# before a legacy reminder.
+
+
 TRAILING = re.compile("\n\n(?:" + re.escape(REMINDER) + "|" + re.escape(LEGACY_TAG) + "(?:" + "|".join(map(re.escape, LEGACY_STARTS)) + "))")
 
 
@@ -103,7 +104,7 @@ def strip_reminders(text):
             end, tag = rest.find(LEGACY_END), LEGACY_END
         else:
             break
-        if end < 0:  # left open, as a compaction can cut a reminder
+        if end < 0:
             return None
         rest = rest[end + len(tag):].lstrip()
     return rest or None
@@ -133,8 +134,8 @@ def analyze(path, child=False):
     cwd, moving = None, {}
     streak, grew_from = 0, None
     seen_models = set()
-    waiting = None  # a typed prompt no request has answered yet
-    waited = 0  # ms of retry backoffs since the previous usage, error or abort entry
+    waiting = None
+    waited = 0
     for entry in read(path):
         kind = entry.get("type")
         if isinstance(entry.get("ts"), int):
@@ -154,8 +155,8 @@ def analyze(path, child=False):
             role = message.get("role")
             if role == "user" and isinstance(message.get("content"), str):
                 content = message["content"]
-                # What the user typed follows killi's reminders; a message that is only reminders
-                # (a mode note, a task that exited) is no prompt.
+
+
                 if prompt := typed(content):
                     s["prompts"] += 1
                     waiting = prompt
@@ -163,7 +164,7 @@ def analyze(path, child=False):
             if role == "assistant":
                 kept = bool(message.get("reasoning_content") or message.get("reasoning") or message.get("reasoning_details")
                             or message.get("reasoning_items"))
-                if isinstance(awaiting, str):  # logs without `reasoning_kept`: pair with this reply
+                if isinstance(awaiting, str):
                     s["per_model"][awaiting]["reasoning_lost"] += not kept
                     awaiting = None
                 for call in message.get("tool_calls") or []:
@@ -178,7 +179,7 @@ def analyze(path, child=False):
                             if not elsewhere(command, base if isinstance(base, str) else None, cwd):
                                 moving[call["id"]] = command[:120]
                     s["tools"][name] += 1
-                    if name != "task_output":  # asking again is how a wait on a task works
+                    if name != "task_output":
                         s["repeats"][(name, call["function"]["arguments"])] += 1
             if role == "tool":
                 answered.add(message.get("tool_call_id"))
@@ -203,23 +204,21 @@ def analyze(path, child=False):
             s["cached"] += cached or 0
             s["completion"] += entry.get("completion", 0)
             s["max_context"] = max(s["max_context"], entry.get("prompt", 0))
-            # `cached: null` means the provider sent no cache field: whether the request read
-            # from the cache is unknown, so it is neither a hit nor a miss. It counts as an
-            # unreported turn, and the share of input from the cache covers the rest.
+
+
             unreported = cached is None
             if unreported:
                 s["unreported"][0] += 1
                 s["unreported"][1] += entry.get("prompt", 0)
             else:
-                # A cache-miss streak: uncached requests on a prompt that keeps growing, the shape
-                # of a provider that bills every request in full. A model switch or a compaction
-                # rewrites history, so both start the count over.
+
+
                 grew = grew_from is not None and entry.get("prompt", 0) > grew_from
                 streak = streak + 1 if cached == 0 and grew else 0
                 if streak >= MISS_STREAK:
                     s["miss_streak"].append((streak, entry.get("prompt", 0)))
                 grew_from = entry.get("prompt", 0)
-            # The request's own time: the retries' backoffs are taken out of both.
+
             ms, first = net(entry.get("ms"), waited), net(entry.get("first_token_ms"), waited)
             waited = 0
             if ms is not None:
@@ -235,8 +234,8 @@ def analyze(path, child=False):
             if unreported:
                 stats["turns_unreported"] += 1
                 stats["prompt_unreported"] += entry.get("prompt", 0)
-            # A model's first request in a session is a cache miss by construction, so the
-            # share that judges a provider's cache counts only the requests after it.
+
+
             elif current in seen_models:
                 stats["turns_after_first"] += 1
                 stats["prompt_after_first"] += entry.get("prompt", 0)
@@ -246,15 +245,12 @@ def analyze(path, child=False):
             awaiting = None
             if entry.get("reasoning", 0) > 0:
                 stats["billed_reasoning"] += 1
-                # `reasoning_hidden` (since 0.9.33) is the verdict; `reasoning_kept` alone
-                # (since 0.4.12) only says whether reasoning arrived. Older logs exclude the
-                # whole-output billing shape here, the same exclusion the agent now records.
-                # `reasoning_seen` (since 0.6.8) says what the stream carried on a lost turn:
-                # which field the provider used, and fields killi doesn't read.
+
+
                 if "reasoning_kept" in entry:
                     lost = not entry["reasoning_kept"]
-                    # New logs carry the verdict. Old logs use the same whole-output
-                    # exclusion: reasoning == completion - 1 is unreliable billing metadata.
+
+
                     hidden = entry.get("reasoning_hidden")
                     all_output = (
                         not entry["reasoning_kept"]
@@ -279,9 +275,8 @@ def analyze(path, child=False):
                     awaiting = current
         elif kind == "compaction":
             streak, grew_from = 0, None
-            # A subagent's log opens with its starting history as a cause-free compaction;
-            # only a real one (from compact_with) carries `cause`. A prompt taken back with Esc
-            # is recorded the same way and is no compaction.
+
+
             if entry.get("cause") and "retracted" not in entry["cause"]:
                 s["compactions"].append(entry["cause"])
             if "retracted" in (entry.get("cause") or {}):
@@ -291,13 +286,13 @@ def analyze(path, child=False):
             s["errors"].append(str(entry.get("message"))[:160])
             s["ended"] = "error"
         elif kind == "retry":
-            # A backoff of the request in flight; the waits are taken out of the times of the
-            # usage, error or abort entry that follows.
+
+
             s["retries"].append(entry)
             waited += entry.get("wait_ms") or 0
         elif kind == "abort":
-            # A request dropped before it settled (since 0.8.2): Esc, or a turn abandoned.
-            # `ms` without the backoffs, so a request that waited on its provider isn't a stall.
+
+
             s["aborts"].append({**entry, "ms": net(entry.get("ms"), waited)})
             waited = 0
             s["ended"] = "aborted request"
@@ -306,8 +301,8 @@ def analyze(path, child=False):
     if any(i not in answered for i in calls):
         s["ended"] = "unanswered tool call"
     s["repeats"] = {f"{n} {a[:90]}": c for (n, a), c in s["repeats"].items() if c >= REPEATED}
-    # The last prompt typed got no request at all: an abort entry (since 0.8.2) or nothing says
-    # what happened to it. A session still waiting on its first token reads the same.
+
+
     s["unanswered"] = waiting[:80] if waiting and not child else None
     s["children"] = []
     if child:

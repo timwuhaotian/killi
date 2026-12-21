@@ -1,5 +1,3 @@
-//! The sessions a folder and this machine hold, newest first, read without a full load.
-
 use super::*;
 
 use std::io::{BufRead, BufReader};
@@ -8,13 +6,11 @@ pub struct Listed {
     pub path: PathBuf,
     pub modified: SystemTime,
     pub first_prompt: String,
-    /// The newest typed prompt: where the conversation left off.
+
     pub last_prompt: String,
     pub prompts: usize,
 }
 
-/// This folder's sessions, newest first. The list streams each log and parses only the
-/// lines that may hold a user message, so tool results and usage lines are never touched.
 pub fn list(cwd: &Path) -> Vec<Listed> {
     let Ok(entries) = fs::read_dir(project_dir(cwd)) else {
         return Vec::new();
@@ -39,18 +35,10 @@ pub fn list(cwd: &Path) -> Vec<Listed> {
     sessions
 }
 
-/// Whether `line` holds `needle` as raw bytes, without decoding it.
 fn contains(line: &[u8], needle: &[u8]) -> bool {
     line.windows(needle.len()).any(|w| w == needle)
 }
 
-/// A log's typed prompts without parsing it whole: only lines that may hold a user
-/// message or a compaction are parsed as entries, and the rest are skipped as bytes —
-/// tool results and usage lines are never touched. A compaction's summary replaces the
-/// prompts before it, the way `load` replays them, and a log whose first replayed
-/// message isn't the system prompt stays out, the way `load` refuses it. `None` when
-/// the log holds no typed prompt, or can't be read. Returns the first and last prompts'
-/// first lines and the count.
 pub(super) fn scan_prompts(path: &Path) -> Option<(String, String, usize)> {
     let file = File::open(path).ok()?;
     let mut prompts: Vec<String> = Vec::new();
@@ -114,8 +102,6 @@ pub(super) fn scan_prompts(path: &Path) -> Option<(String, String, usize)> {
     ))
 }
 
-/// Every session's log on this machine, newest first, with the folder beside it that holds
-/// its saved outputs and subagent logs.
 pub fn list_all() -> Vec<(PathBuf, SystemTime)> {
     list_all_in(&killi_home().join("sessions"))
 }

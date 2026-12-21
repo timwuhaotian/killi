@@ -1,13 +1,6 @@
-//! Pastes and images: text that comes in, and the images that go with it.
-
 use super::super::*;
 
 impl App {
-    /// A paste goes in as text, except an empty one, which Kil sends for Cmd+V when the
-    /// clipboard holds only an image: that attaches the image. A paste of file paths is a
-    /// drop on the terminal: an image is attached like a pasted one, any other file is
-    /// named with `@` so its contents go with the message. Images load off the runtime
-    /// thread, so a slow shrinker doesn't freeze the screen.
     pub(in crate::tui) async fn paste(&mut self, text: &str) {
         if text.is_empty() {
             return self.paste_clipboard_image().await;
@@ -40,14 +33,10 @@ impl App {
         }
     }
 
-    /// Ctrl+V: attaches the clipboard's image to the prompt as an `[Image #N]` placeholder.
     pub(in crate::tui) async fn paste_clipboard_image(&mut self) {
         self.attach_image(paste::clipboard_image()).await;
     }
 
-    /// Attaches the image `read` gives to the prompt as an `[Image #N]` placeholder, when the
-    /// model can see it and the prompt is not an answer to a question. The image is read only
-    /// when it will be attached.
     async fn attach_image(&mut self, read: impl Future<Output = Result<String, String>>) {
         if !self.sees_images {
             return self.notice(&format!(

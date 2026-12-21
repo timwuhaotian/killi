@@ -1,6 +1,3 @@
-//! Files named in the prompt with `@`: the workspace listing the `@` menu searches, and the
-//! contents of the files a sent prompt names, which go to the model with it.
-
 use std::borrow::Cow;
 use std::fs;
 use std::io::Read;
@@ -9,11 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::agent::neutralize_reminder_tags;
 use crate::tools::{MAX_BYTES, is_binary};
 
-/// Entries the listing holds at most, so a huge tree can't stall a keystroke.
 const MAX_LISTED: usize = 20_000;
 
-/// The workspace's files and folders under `cwd` as relative paths, folders ending in `/`,
-/// honoring .gitignore (in a git repository or not) and leaving out `.git`; sorted.
 pub fn list(cwd: &Path) -> Vec<String> {
     let mut paths: Vec<String> = ignore::WalkBuilder::new(cwd)
         .hidden(false)
@@ -41,8 +35,6 @@ pub fn list(cwd: &Path) -> Vec<String> {
     paths
 }
 
-/// `text` with the contents of the files it names with `@` after it, in a system reminder,
-/// or `text` as it is when it names none that can be read.
 pub fn expand(cwd: &Path, text: &str) -> String {
     match attachment(cwd, text) {
         Some(block) => format!("{text}\n\n{block}"),
@@ -50,10 +42,6 @@ pub fn expand(cwd: &Path, text: &str) -> String {
     }
 }
 
-/// A system reminder holding the files `text` names with `@`, each once, in the order named;
-/// None when it names no readable file. Folders and missing paths are left to the model, which
-/// has the text; a binary file is named without its bytes; a long one is cut at the `read`
-/// tool's limit.
 pub fn attachment(cwd: &Path, text: &str) -> Option<String> {
     let mut parts = Vec::new();
     let mut seen = Vec::new();
@@ -90,8 +78,6 @@ pub fn attachment(cwd: &Path, text: &str) -> Option<String> {
     (!parts.is_empty()).then(|| format!("<system-reminder>The files the user named with @, as they are now:\n\n{}</system-reminder>", parts.join("\n\n")))
 }
 
-/// The first `limit` bytes of `path` and its whole length, so a huge file is named without
-/// being read in full: one byte past the limit tells a cut file from one that ends there.
 fn read_head(path: &Path, limit: usize) -> Option<(Vec<u8>, u64)> {
     let file = fs::File::open(path).ok()?;
     let total = file.metadata().ok()?.len();
@@ -100,9 +86,6 @@ fn read_head(path: &Path, limit: usize) -> Option<(Vec<u8>, u64)> {
     Some((bytes, total))
 }
 
-/// Untrusted file text as it sits inside a `<file>` block: tag openers that would close the
-/// block or the reminder around it, or open a new reminder with killi's authority, read as
-/// text instead. Deterministic, so the cached prefix never changes for the same files.
 fn neutralize(text: &str) -> Cow<'_, str> {
     let text = neutralize_reminder_tags(text);
     if !(text.contains("<file") || text.contains("</file")) {
@@ -114,8 +97,6 @@ fn neutralize(text: &str) -> Cow<'_, str> {
     )
 }
 
-/// The `@path` words of `text`, as typed and resolved against `cwd`. Punctuation that ends a
-/// sentence after the path is left out unless the path exists with it.
 fn mentions(cwd: &Path, text: &str) -> Vec<(String, PathBuf)> {
     words(text)
         .into_iter()
@@ -132,11 +113,6 @@ fn mentions(cwd: &Path, text: &str) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// The words of `text`, split at whitespace the way a shell does: a backslash keeps the next
-/// character, and quotes keep the spaces between them. This is how a path with spaces is
-/// written after `@`, and how a terminal pastes a dropped file. A quote only groups at a
-/// word's start, or right after `@` for `@'my file'`; anywhere else an apostrophe is text,
-/// so `what's wrong in @main.rs` still names its file.
 pub fn words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
@@ -165,7 +141,6 @@ pub fn words(text: &str) -> Vec<String> {
     words
 }
 
-/// `path` written as one word: a backslash before each space, so `words` reads it back whole.
 pub fn escape(path: &str) -> String {
     path.chars()
         .flat_map(|c| {

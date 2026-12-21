@@ -8,14 +8,10 @@ pub(in crate::tui) fn first_sentence(text: &str) -> String {
     crate::llm::truncate(&text[..end], 100).to_string()
 }
 
-/// A banner label, dimmed and padded so the values beside it line up.
 pub(in crate::tui) fn label(name: &str) -> String {
     format!("{DIM}{name:<6}{RESET} ")
 }
 
-/// The banner's rows under the model and folder, in the same column: the instruction files and
-/// what they cost, saved memory, skills, MCP servers, a custom prompt and what is noted for
-/// later.
 pub(in crate::tui) fn overview_rows(overview: &Overview) -> Vec<String> {
     let mut rows = Vec::new();
     if !overview.instructions.is_empty() {
@@ -60,8 +56,6 @@ pub(in crate::tui) fn overview_rows(overview: &Overview) -> Vec<String> {
     rows
 }
 
-/// The keys worth knowing, each in lagoon with what it does dimmed beside it. Shift+Enter
-/// starts a new line only when the terminal speaks the kitty keyboard protocol; Ctrl+J does.
 pub(in crate::tui) fn key_hints(enhanced: bool) -> Vec<String> {
     let newline = if enhanced { "Shift+Enter" } else { "Ctrl+J" };
     [
@@ -76,8 +70,6 @@ pub(in crate::tui) fn key_hints(enhanced: bool) -> Vec<String> {
     .collect()
 }
 
-/// `path` cut from the left to fit `room` columns, at a folder boundary where there is one:
-/// `…/code/killi`, not `…hnet.com.sg/code/killi`.
 pub(in crate::tui) fn shorten_path(path: &str, room: usize) -> String {
     if text::width(path) <= room {
         return path.to_string();
@@ -96,7 +88,6 @@ pub(in crate::tui) fn shorten_path(path: &str, room: usize) -> String {
     }
 }
 
-/// `path` with the home folder as `~`.
 pub(in crate::tui) fn tilde(path: &Path) -> String {
     match path.strip_prefix(crate::config::home()) {
         Ok(rest) => format!("~/{}", rest.display()),
@@ -104,8 +95,6 @@ pub(in crate::tui) fn tilde(path: &Path) -> String {
     }
 }
 
-/// The text `/session` copies: enough for another agent to find the log and know how to
-/// read it, with the session's numbers and prompts so the reader knows what it is looking at.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::tui) fn handoff(
     id: &str,

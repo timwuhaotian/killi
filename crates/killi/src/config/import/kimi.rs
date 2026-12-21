@@ -3,9 +3,6 @@ use std::fs;
 
 use anyhow::{Context, Result, bail};
 
-/// Copies providers, models, `default_model` and thinking from Kimi Code's config: its
-/// `[thinking] enabled` comes over as is, and its effort becomes the default model's
-/// `default_effort`. Providers that sign in through Kimi's account login are skipped.
 pub fn import_kimi(force: bool) -> Result<()> {
     let src = home().join(".kimi-code/config.toml");
     let dir = killi_home();

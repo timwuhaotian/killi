@@ -418,8 +418,7 @@ fn plan_errors_mid_stream_retry_only_when_temporary() {
 fn a_spent_plan_error_mid_stream_is_not_retried() {
     let mut sink = |_: Delta| {};
     let mut reply = Reply::default();
-    // The code sits under `error`, not beside the type: read from the wrong place it is
-    // an empty code, which reads as "try again" and spends ten attempts on a dead plan.
+
     let event = json!({
         "type": "error",
         "sequence_number": 3,
@@ -575,8 +574,6 @@ fn reasoning_beside_a_tool_call_is_still_replayed() {
     assert_eq!(input[1]["type"], "function_call");
 }
 
-/// The body a fixed history goes out as, written out in full: the provider's own tool
-/// names, the image the model cannot see turned into text, and the same bytes every time.
 #[test]
 fn the_prepared_body_is_the_same_every_time() {
     let model = ResolvedModel {

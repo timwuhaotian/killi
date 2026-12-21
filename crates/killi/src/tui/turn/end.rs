@@ -1,16 +1,13 @@
-//! The turn itself: how it starts, how it ends and what it leaves behind.
-
 use super::super::*;
 use super::leaves_something_for_later;
 
 impl App {
-    /// Starts a turn on `prompt`, held in the live area until something of the turn is printed.
     pub(in crate::tui) fn begin_turn(&mut self, prompt: &str, images: &[Image]) {
         self.held_prompt = Some((prompt.to_string(), images.to_vec()));
         self.ask_past.clear();
         self.ask_view = None;
         self.ask_corrections.clear();
-        // The suggestion belongs to the turn that just ended.
+
         self.drop_suggestion();
         self.begin_busy();
         report(TermState::Working, "");
@@ -54,11 +51,10 @@ impl App {
         self.ask_past.clear();
         self.ask_view = None;
         self.ask_corrections.clear();
-        // The typed copies of queued messages: Ctrl+S still sends them from here, and a
-        // turn that ends without consuming them puts them (not their `@`-expansions) back.
+
         let typed = std::mem::take(&mut self.queued);
         let interrupted = matches!(ended, Ended::Interrupted);
-        // The one line of the outcome worth putting in the notification, when there is one.
+
         let mut notice_line = String::new();
         match ended {
             Ended::Interrupted => {
@@ -167,14 +163,11 @@ impl App {
         self.status.completion += usage.completion;
         if main {
             self.status.context = usage.prompt;
-            // The request's real count replaces the streamed estimate.
+
             self.streamed_bytes = 0;
         }
     }
 
-    /// This busy spell's output so far, for the working island: the settled usage since it
-    /// began plus a four-bytes-per-token estimate of what the request in flight has
-    /// streamed, marked `~` while any of it is still an estimate.
     pub(in crate::tui) fn turn_out(&self) -> String {
         let settled = self.status.completion.saturating_sub(self.turn_out_base);
         match self.streamed_bytes {
@@ -190,11 +183,7 @@ impl App {
         self.status.context = 0;
     }
 
-    /// Starts the next conversation with a clean slate: the queue, the todos, the totals, the
-    /// details, other sessions' notes, the snapshots and the context meter go, used by /new
-    /// and /resume alike.
     pub(in crate::tui) fn reset_conversation(&mut self, snapshots: &mut Snapshots, cwd: &Path) {
-        // Messages from other sessions were about the conversation being left.
         self.controls.steer.borrow_mut().clear();
         self.schedules = Schedule::default();
         self.queued.clear();
@@ -208,13 +197,11 @@ impl App {
         self.detail_back = 0;
         self.controls.peer_notes.borrow_mut().clear();
         self.peer_tells = 0;
-        // The suggestion and any recap belong to the conversation that was left: a pending
-        // recap answers the old history, and an unsaved one is dropped rather than kept
-        // in the wrong log (the switch flushes it first).
+
         self.drop_suggestion();
         self.recap = None;
         self.recap_unsaved = None;
-        // The pair belonged to the conversation being left; its remembered models stay.
+
         self.pair_ctl = None;
         self.pair_setup = None;
         self.pair_driving = false;
@@ -222,8 +209,6 @@ impl App {
         *snapshots = Snapshots::new(cwd);
     }
 
-    /// Whether the turn just ended earns a desktop notification: a failure always does, a
-    /// completed turn only when it ran long; not one the user ended with Esc or Ctrl+S.
     pub(in crate::tui) fn wants_notify(&self, elapsed: Duration) -> bool {
         !self.send_now
             && (matches!(self.last_end, Some(LastEnd::Failed))

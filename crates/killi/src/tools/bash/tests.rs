@@ -219,7 +219,7 @@ async fn a_trailing_search_that_found_nothing_answers_instead_of_failing() {
             false,
             "(no output)\n[Command exited with code 1 (`pgrep` found none)]".to_string(),
         ),
-        // A 1 from `!` means the program did find what it was asked about.
+
         ("! grep a f", true, "a\n[Command exited with code 1]".to_string()),
         ("! grep x /dev/null", false, "(no output, exit code 0)".to_string()),
         (
@@ -238,10 +238,14 @@ async fn a_trailing_search_that_found_nothing_answers_instead_of_failing() {
         assert_eq!(out.is_error, is_error, "{command}: {}", out.text);
         assert_eq!(out.text, text, "{command}");
     }
-    let out = bash(&ctx, &json!({"command": "which no-such-binary-xyz"}), &never).await;
+    let out = bash(
+        &ctx,
+        &json!({"command": "which no-such-binary-xyz"}),
+        &never,
+    )
+    .await;
     assert_eq!(out.brief, "exited with code 1 (`which` found none)");
-    // A failure elsewhere is still one: a command before it whose `&&` kept the answer from
-    // running, or an earlier stage of its pipeline when the last stage isn't the answer.
+
     for command in [
         "cd no-such-dir && which no-such-binary-xyz",
         "false | grep nomatch | tail -1",
@@ -256,7 +260,11 @@ async fn a_trailing_search_that_found_nothing_answers_instead_of_failing() {
         let out = bash(&ctx, &json!({"command": command}), &never).await;
         assert!(!out.is_error, "{command}: {}", out.text);
         let said = format!("exited with code 1 (`{program}` found a difference)");
-        assert!(out.text.ends_with(&format!("[Command {said}]")), "{command}: {}", out.text);
+        assert!(
+            out.text.ends_with(&format!("[Command {said}]")),
+            "{command}: {}",
+            out.text
+        );
         assert_eq!(out.brief, said, "{command}");
     }
     bash(
@@ -362,9 +370,6 @@ async fn a_message_from_the_user_ends_the_wait_and_keeps_the_command_running() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_command_that_ends_first_is_not_moved_when_a_message_waits() {
-    // Either the command wins the wait (the usual case: the select prefers its exit
-    // when both are ready) or, under load, the wake poll fires first and the finished
-    // command is reported as a background task. Both report the output.
     let out = bash(&ctx(), &json!({"command": "echo quick"}), &|| true).await;
     assert!(
         out.text == "quick" || out.text.contains("moved to background task"),
@@ -728,17 +733,40 @@ async fn a_long_line_is_cut_and_spilled_whole() {
         )
         .await;
         assert!(!out.is_error, "{}", &out.text[..200]);
-        assert!(out.text.starts_with("[Showing lines 1-1 of 1. Full output: "), "{}", &out.text[..120]);
-        let path = out.text.split_once("Full output: ").unwrap().1.split_once("]\n").unwrap().0;
-        assert_eq!(fs::read_to_string(path).unwrap(), line, "the spill keeps the whole line");
+        assert!(
+            out.text
+                .starts_with("[Showing lines 1-1 of 1. Full output: "),
+            "{}",
+            &out.text[..120]
+        );
+        let path = out
+            .text
+            .split_once("Full output: ")
+            .unwrap()
+            .1
+            .split_once("]\n")
+            .unwrap()
+            .0;
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            line,
+            "the spill keeps the whole line"
+        );
         let body = out.text.split_once('\n').unwrap().1;
         let kept: String = line.chars().take(MAX_LINE_CHARS).collect();
         assert!(body.starts_with(&kept), "{}", &body[..40]);
         assert!(
-            body.ends_with(&format!("… [line truncated: {} chars]", line.chars().count())),
+            body.ends_with(&format!(
+                "… [line truncated: {} chars]",
+                line.chars().count()
+            )),
             "{body}"
         );
-        assert!(body.chars().count() <= MAX_LINE_CHARS + 40, "{}", body.chars().count());
+        assert!(
+            body.chars().count() <= MAX_LINE_CHARS + 40,
+            "{}",
+            body.chars().count()
+        );
 
         let out = bash(
             &ctx,
@@ -748,7 +776,8 @@ async fn a_long_line_is_cut_and_spilled_whole() {
         .await;
         assert!(out.is_error);
         assert!(
-            out.text.starts_with("[Showing the first 1 and last 1 lines of 1. Full output: "),
+            out.text
+                .starts_with("[Showing the first 1 and last 1 lines of 1. Full output: "),
             "{}",
             &out.text[..140]
         );
@@ -757,8 +786,19 @@ async fn a_long_line_is_cut_and_spilled_whole() {
             "{}",
             &out.text[..200]
         );
-        let path = out.text.split_once("Full output: ").unwrap().1.split_once("]\n").unwrap().0;
-        assert_eq!(fs::read_to_string(path).unwrap(), line, "the spill keeps the whole line");
+        let path = out
+            .text
+            .split_once("Full output: ")
+            .unwrap()
+            .1
+            .split_once("]\n")
+            .unwrap()
+            .0;
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            line,
+            "the spill keeps the whole line"
+        );
         let _ = fs::remove_dir_all(&ctx.spill_dir);
     }
 }
@@ -771,7 +811,7 @@ fn a_failed_command_cuts_a_long_line_at_both_ends() {
         .collect();
     let first: String = long.chars().take(MAX_LINE_CHARS).collect();
     let last: String = long.chars().skip(5_000 - MAX_LINE_CHARS).collect();
-    // What fits once cut is shown once, each line from its start.
+
     assert_eq!(
         failed_tail(&ctx, &format!("short\n{long}\nlast"), 0)
             .split_once('\n')
@@ -779,16 +819,25 @@ fn a_failed_command_cuts_a_long_line_at_both_ends() {
             .1,
         format!("short\n{first}… [line truncated: 5000 chars]\nlast")
     );
-    // A single line is shown from both ends.
+
     let single = failed_tail(&ctx, &long, 0);
-    assert!(single.starts_with("[Showing the first 1 and last 1 lines of 1. Full output: "), "{single}");
+    assert!(
+        single.starts_with("[Showing the first 1 and last 1 lines of 1. Full output: "),
+        "{single}"
+    );
     assert!(
         single.ends_with(&format!(
             "{first}… [line truncated: 5000 chars]\n[... output omitted ...]\n[line truncated: 5000 chars] …{last}"
         )),
         "{single}"
     );
-    let path = single.split_once("Full output: ").unwrap().1.split_once("]\n").unwrap().0;
+    let path = single
+        .split_once("Full output: ")
+        .unwrap()
+        .1
+        .split_once("]\n")
+        .unwrap()
+        .0;
     assert_eq!(fs::read_to_string(path).unwrap(), long);
     let _ = fs::remove_dir_all(&ctx.spill_dir);
 }
@@ -916,7 +965,7 @@ async fn a_subagents_running_commands_move_to_its_parent_under_new_ids() {
     .await;
     let mut done = child.tasks.borrow().list[&2].process.exit.clone();
     done.wait_for(Option::is_some).await.unwrap();
-    // Only what still runs moves, numbered after the parent's own ids.
+
     let adopted = parent
         .tasks
         .borrow_mut()

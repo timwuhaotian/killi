@@ -1,22 +1,11 @@
-//! The `advisor` tool: the session's model asks a stronger one, the config's `advisor_model`,
-//! for advice. The advisor reads the conversation exactly as sent, with a note after it that
-//! makes it the advisor, and answers in text; that answer is the call's result. Nothing else
-//! reaches the history, so the cached prefix stays as sent, and the advisor's request is billed
-//! and logged on its own, never as the session's context.
-
 use super::*;
 
-/// What the advisor is told after the conversation it reads.
 pub(super) const ADVISOR_NOTE: &str = "<system-reminder>You are now the advisor, not the agent: a stronger model that the agent working in this conversation consulted with its `advisor` call. You can't run tools, so answer in text only. Read the whole conversation, then advise the agent on what to do next: anything it misread or missed in the request, a better approach if there is one, risks and edge cases, and what to check before calling the work done. Be concrete, rank your points by importance and keep them brief. If the current approach is sound, say so in a line. Address the agent, not the user.</system-reminder>";
 
-/// The result the advisor sees for the call that consults it.
 const ASKING: &str = "This is the call consulting you; your reply becomes its result.";
 
-/// The result the advisor sees for a call in the same reply that hasn't run yet.
 const NOT_RUN: &str = "Not run yet: it comes after the advisor call.";
 
-/// The advisor's request: the history as sent, a placeholder result for each call of the last
-/// reply still open (providers reject a message between a call and its result), then the note.
 pub(super) fn advisor_request(history: &[Value]) -> Vec<Value> {
     let mut request = history.to_vec();
     let names: HashMap<&str, &str> = history
@@ -40,7 +29,6 @@ pub(super) fn advisor_request(history: &[Value]) -> Vec<Value> {
     request
 }
 
-/// The call's result from the advisor's reply: its text as advice, or why there is none.
 pub(super) fn advice_output(alias: &str, text: &str) -> tools::Output {
     let advice = text.trim();
     if advice.is_empty() {
@@ -60,26 +48,20 @@ pub(super) fn advice_output(alias: &str, text: &str) -> tools::Output {
 }
 
 impl Agent {
-    /// Sets the model the `advisor` tool asks.
     pub fn set_advisor(&mut self, client: Client) {
         self.advisor = Some(Rc::new(client));
     }
 
-    /// Drops the advisor: the session keeps its tool, whose calls now say none is set.
     pub fn clear_advisor(&mut self) {
         self.advisor = None;
     }
 
-    /// Whether this session started with the `advisor` tool; only such a session can use an
-    /// advisor, since its tools are fixed when it starts.
     pub fn has_advisor_tool(&self) -> bool {
         self.tools
             .iter()
             .any(|tool| tool["function"]["name"] == "advisor")
     }
 
-    /// Runs an `advisor` call. Every failure is the call's error result, never the turn's: the
-    /// model carries on without advice.
     pub(super) async fn consult_advisor(&mut self) -> tools::Output {
         if self.depth > 0 {
             return tools::Output::error(
@@ -140,9 +122,6 @@ impl Agent {
         }
     }
 
-    /// Counts the advisor's tokens in the session's totals and logs them as an `advisor`
-    /// entry, not a `usage` one: a resume takes its context from the last `usage`, and the
-    /// advisor's prompt size says nothing about this session's.
     fn account_advisor(
         &mut self,
         alias: &str,
@@ -186,22 +165,18 @@ mod tests {
     use super::*;
     use crate::agent::tests::{idle_agent, ok, recording_stub, sse, test_client_at};
 
-    /// One finished SSE reply with `text` that bills `prompt` input tokens.
     fn billed(text: &str, prompt: u64) -> String {
         format!(
             "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":{prompt},\"completion_tokens\":5}}}}\n\ndata: [DONE]\n\n"
         )
     }
 
-    /// One SSE reply that calls `advisor` as `id`.
     fn advisor_call(id: &str) -> String {
         format!(
             "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"{id}\",\"function\":{{\"name\":\"advisor\",\"arguments\":\"{{}}\"}}}}]}}}}]}}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
         )
     }
 
-    /// An agent on the main stub `main`, with the advisor tool and, when `advisor` is given,
-    /// an advisor on that stub.
     fn advised_agent(name: &str, main: &str, advisor: Option<&str>) -> Agent {
         let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
         Rc::get_mut(&mut agent.client).unwrap().model.base_url = main.to_string();
@@ -375,8 +350,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_failing_or_silent_advisor_is_an_error_result_and_the_turn_goes_on() {
         let refused = "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"model overloaded\"}}".to_string();
-        // The 400 is an invalid request, so the client resends it once before it fails.
-        // A cut at the output limit sends no advice: the advisor answers with nothing.
+
         let (strong, _) =
             recording_stub(vec![refused.clone(), refused, ok(&sse("", "length"))]).await;
         let (main, _) = recording_stub(vec![

@@ -3,9 +3,6 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-/// Copies providers, models, the default model and MCP servers from opencode's config
-/// (`~/.config/opencode/opencode.json`, with keys from `~/.local/share/opencode/auth.json`).
-/// Providers opencode signs into with OAuth have no key to copy and are skipped.
 pub fn import_opencode(force: bool) -> Result<()> {
     import_opencode_from(
         &home().join(".config/opencode/opencode.json"),
@@ -133,8 +130,6 @@ pub(crate) fn import_opencode_from(
     Ok(())
 }
 
-/// The key opencode keeps for a provider: the config's `options.apiKey`, else the API key
-/// `/connect` stored in `auth.json`. An OAuth sign-in has no key to copy.
 fn opencode_key(
     provider: &serde_json::Value,
     auth: &serde_json::Value,
@@ -151,7 +146,6 @@ fn opencode_key(
         .then(|| json_str(entry, "key"))?
 }
 
-/// The npm package opencode names for a provider, as killi's provider type.
 fn opencode_protocol(npm: Option<&str>) -> &'static str {
     match npm {
         Some("@ai-sdk/anthropic") => "anthropic",
@@ -160,8 +154,6 @@ fn opencode_protocol(npm: Option<&str>) -> &'static str {
     }
 }
 
-/// Writes opencode's MCP servers in killi's `mcpServers` shape: a local server's command
-/// array becomes the command and its args, a remote one its URL. Disabled ones are left out.
 fn copy_opencode_mcp(config: &serde_json::Value, dst_dir: &Path, force: bool) -> Result<()> {
     let Some(all) = config
         .get("mcp")

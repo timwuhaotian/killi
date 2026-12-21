@@ -2,10 +2,6 @@ use super::*;
 
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(45);
 
-/// The headless renderer: `KILLI_MOLI` first, then `~/.local/bin/moli` (the installer's
-/// default spot), then `moli` on `PATH`. killi bundles no browser: moli does the headless
-/// work when it is around, and the Chrome-family shell-out below stays as the fallback,
-/// so a machine without moli keeps working.
 fn moli() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("KILLI_MOLI")
         .map(PathBuf::from)
@@ -26,7 +22,6 @@ fn moli() -> Option<PathBuf> {
     })
 }
 
-/// The browser killi can drive for pages that need JavaScript and for screenshots.
 fn chrome() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("KILLI_CHROME")
         .map(PathBuf::from)
@@ -78,8 +73,6 @@ fn chrome() -> Option<PathBuf> {
     .find(|path| path.exists())
 }
 
-/// Headless Chrome on `url` with a throwaway profile, so a running Chrome is left alone, and
-/// in its own session so the helpers it starts can be killed with it.
 fn browser(url: &str, extra: &[String]) -> Result<(Command, PathBuf), String> {
     let Some(chrome) = chrome() else {
         return Err("No Chrome, Chromium, Edge or Brave found on PATH (or KILLI_CHROME).".into());
@@ -113,10 +106,6 @@ fn browser(url: &str, extra: &[String]) -> Result<(Command, PathBuf), String> {
     Ok((command, profile))
 }
 
-/// A running browser, and its throwaway profile folder when the command needs one.
-/// Dropping it, also when the call is interrupted and its future dropped, kills the browser
-/// and the helpers it started and removes the profile. The group is tracked while it runs,
-/// so quitting on a signal ends it too.
 pub(super) struct Running {
     pub(super) child: tokio::process::Child,
     profile: Option<PathBuf>,
@@ -149,8 +138,6 @@ impl Drop for Running {
     }
 }
 
-/// The page's DOM after its scripts have run. Moli renders it when it is around, headless
-/// Chrome otherwise.
 pub(super) async fn render(url: &str) -> Result<String, String> {
     if let Some(moli) = moli() {
         return moli_render(&moli, url).await;
@@ -158,10 +145,6 @@ pub(super) async fn render(url: &str) -> Result<String, String> {
     chrome_render(url).await
 }
 
-/// One-shot `moli fetch` with `extra`, on `url`, from the binary `moli()` found: moli exits on
-/// its own, so unlike the Chrome shell-out below there is nothing to stop early. Returns stdout
-/// with stderr beside it, which only names a failure. The whole run shares one deadline with moli's own
-/// `--timeout`, which sits inside it.
 async fn moli_fetch(
     moli: &std::path::Path,
     extra: &[&str],
@@ -207,7 +190,6 @@ async fn moli_fetch(
     Ok(output)
 }
 
-/// Moli's stderr, trimmed and capped, as a sentence hung on a failure — or nothing.
 fn moli_said(said: &[u8]) -> String {
     let said = String::from_utf8_lossy(said);
     let said = truncate(&said, 300).trim();
@@ -218,7 +200,6 @@ fn moli_said(said: &[u8]) -> String {
     }
 }
 
-/// `moli fetch` runs the page's JavaScript and prints the live DOM as HTML.
 async fn moli_render(moli: &std::path::Path, url: &str) -> Result<String, String> {
     let (out, said) = moli_fetch(moli, &["--dump", "html"], url).await?;
     let dom = String::from_utf8_lossy(&out).into_owned();
@@ -231,8 +212,6 @@ async fn moli_render(moli: &std::path::Path, url: &str) -> Result<String, String
     Ok(dom)
 }
 
-/// Chrome prints the DOM but often doesn't exit afterwards, so this stops reading at the
-/// closing `</html>`.
 async fn chrome_render(url: &str) -> Result<String, String> {
     use tokio::io::AsyncReadExt;
     let (mut command, profile) = browser(url, &["--dump-dom".to_string()])?;
@@ -264,8 +243,6 @@ async fn chrome_render(url: &str) -> Result<String, String> {
     }
 }
 
-/// Takes a screenshot into `file`. Moli prints a viewport PNG when it is around, headless
-/// Chrome otherwise.
 async fn capture(url: &str, file: &std::path::Path) -> Result<(), String> {
     if let Some(moli) = moli() {
         return moli_capture(&moli, url, file).await;
@@ -273,7 +250,6 @@ async fn capture(url: &str, file: &std::path::Path) -> Result<(), String> {
     chrome_capture(url, file).await
 }
 
-/// `moli fetch --layout --dump screenshot` prints a viewport PNG.
 async fn moli_capture(
     moli: &std::path::Path,
     url: &str,
@@ -290,8 +266,6 @@ async fn moli_capture(
     ))
 }
 
-/// Chrome writes the file but then often doesn't exit, so this waits for the file to stop
-/// growing and kills the browser.
 async fn chrome_capture(url: &str, file: &std::path::Path) -> Result<(), String> {
     let extra = [
         format!("--screenshot={}", file.display()),
@@ -328,7 +302,6 @@ async fn chrome_capture(url: &str, file: &std::path::Path) -> Result<(), String>
     }
 }
 
-/// A file removed when it goes out of scope, also if the call that made it is interrupted.
 pub(super) struct Temp(pub(super) PathBuf);
 
 impl Drop for Temp {

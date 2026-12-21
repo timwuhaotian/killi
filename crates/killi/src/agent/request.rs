@@ -2,19 +2,13 @@ use super::*;
 
 impl Agent {
     pub(super) async fn request(&mut self) -> Result<Reply> {
-        // Every retry a provider answer demands is kept in the session log as it happens, so
-        // a session that seemed to hang on a rate limit can be traced from its log: when a
-        // retry eventually succeeds, the backoff would otherwise leave no trace at all.
-        // Entries are buffered in `unsettled` and recorded when the request settles, before
-        // the usage or error entry that follows it, or before the `abort` entry if it is
-        // dropped first.
         let mut unsettled = Unsettled::new(&self.session, None);
         let messages = self.messages.clone();
         let reply = self
             .complete_with_fallback(&messages, true, &mut unsettled)
             .await;
         drop(messages);
-        // The backup's attempt, when there was one: the timings are its own.
+
         let started = unsettled.started;
         self.settle(&mut unsettled)?;
         let reply = match reply {
@@ -38,14 +32,6 @@ impl Agent {
         Ok(reply)
     }
 
-    /// Asks the session's model for `request`. When the primary spends its retries on a
-    /// failure that is about it, not the request, the session switches to the backup it was
-    /// given and asks it once; the switch is the one `switch_model` makes, so the backup
-    /// becomes the model the session runs on and the log notes it. Text, reasoning and tool
-    /// progress reach the sink only with `stream_text`; retries always do, and are buffered
-    /// in `unsettled` for the caller to settle. A failed attempt that streamed part of a reply
-    /// is followed by `Event::Discard`, before the backup starts or the error returns, and the
-    /// backup's timings start over in `unsettled`.
     pub(super) async fn complete_with_fallback(
         &mut self,
         request: &[Value],
@@ -56,7 +42,7 @@ impl Agent {
         let logged = unsettled.retries.clone();
         let seen = unsettled.first_token.clone();
         let started = Cell::new(unsettled.started);
-        // Whether the attempt in flight showed anything; a retry discards that on its own.
+
         let shown = Cell::new(false);
         let discard = |reason: &str| {
             if shown.replace(false) {
@@ -117,16 +103,14 @@ impl Agent {
             discard("the attempt failed");
             return Err(error);
         };
-        // The primary's attempt is over here, whatever it streamed: the backup answers the
-        // request from the start.
+
         discard("the backup model answers instead");
         started.set(Instant::now());
         unsettled.started = started.get();
         seen.set(None);
         let from = self.client.model.alias.clone();
         self.switch_client((*backup).clone())?;
-        // A subagent that falls back keeps the session on its own model, so it says what it
-        // did itself.
+
         let note = if self.depth == 0 {
             format!(
                 "{from} {reason}, so this session switched to its backup {}.",
@@ -149,9 +133,6 @@ impl Agent {
         reply
     }
 
-    /// Writes the retry backoffs this request's attempts answered, beside the message and
-    /// usage records — never into the history. Old logs have no `retry` entries and read
-    /// unchanged. The request settled, so `unsettled` writes nothing when it drops.
     pub(super) fn settle(&mut self, unsettled: &mut Unsettled) -> Result<()> {
         unsettled.disarm();
         for retry in unsettled.retries.borrow().iter() {
@@ -160,8 +141,6 @@ impl Agent {
         Ok(())
     }
 
-    /// Whether the conversation holds an image to strip; without one a media rejection has
-    /// nothing to retry without, and rewriting history would only cost the cache.
     pub(super) fn has_images(&self) -> bool {
         self.messages.iter().any(|message| {
             message["content"]
@@ -170,9 +149,6 @@ impl Agent {
         })
     }
 
-    /// The provider rejected the conversation's media: replace every image part with a
-    /// placeholder and retry once, recording the rewrite as a compaction-kind entry so a
-    /// resumed session replays the stripped conversation.
     pub(super) fn strip_images(&mut self, error: &anyhow::Error) -> Result<()> {
         let mut messages = (*self.messages).clone();
         let stripped = strip_images_from(&mut messages);
@@ -195,14 +171,10 @@ impl Agent {
         Ok(())
     }
 
-    /// Some providers count reasoning tokens but don't send the reasoning on their chat API, so
-    /// it can't be kept or replayed and the model starts each step without its own thinking.
-    /// The log says so once, to explain a model that forgets what it just did.
     pub(super) fn note_hidden_reasoning(&mut self, reply: &Reply) -> Result<()> {
         if hides_reasoning(reply) && !std::mem::replace(&mut self.reasoning_noted, true) {
             let counted = reply.usage.reasoning;
-            // The Responses switch exists only on the OpenAI chat dialect; on another API
-            // the advice would send the user to break a working provider entry.
+
             let advice = if self.client.model.protocol == crate::config::Protocol::OpenAi {
                 " If it offers the Responses API, set `type = \"openai_responses\"` on its provider in config.toml."
             } else {
@@ -237,9 +209,6 @@ impl Agent {
         Ok(())
     }
 
-    /// `reasoning_kept` says whether this reply's reasoning came back in a form the log holds;
-    /// `reasoning_hidden` says whether billing proves it was withheld. `reasoning_seen` carries
-    /// the evidence beside the message (history stays byte-identical).
     pub(super) fn account(
         &mut self,
         usage: &Usage,
@@ -250,8 +219,7 @@ impl Agent {
         reasoning_seen: Option<Value>,
     ) -> Result<()> {
         self.stats.first_prompt.get_or_insert(usage.prompt);
-        // A provider that reports no usage says nothing about the context: the estimate
-        // keeps its last billed size and goes on counting the messages since.
+
         if usage.prompt > 0 {
             self.stats.context = usage.prompt;
             self.accounted_messages = self.messages.len();
@@ -284,7 +252,6 @@ impl Agent {
         self.session.record(&record)
     }
 
-    /// Appends the assistant message and returns its tool calls under their final IDs.
     pub(super) fn record_reply(&mut self, reply: &Reply) -> Result<Vec<(String, ToolCall)>> {
         self.pending_prompt = None;
         let calls: Vec<_> = reply
@@ -300,9 +267,6 @@ impl Agent {
     }
 }
 
-/// The assistant message the history keeps for `reply`, its calls under the IDs in `calls`:
-/// reasoning, its items and each call's `extra_content` exactly as the provider sent them,
-/// never re-sequenced.
 pub(super) fn assistant_message(reply: &Reply, calls: &[(String, ToolCall)]) -> Value {
     let mut message = json!({"role": "assistant"});
     if !reply.text.is_empty() || calls.is_empty() {
@@ -329,14 +293,10 @@ pub(super) fn assistant_message(reply: &Reply, calls: &[(String, ToolCall)]) -> 
     message
 }
 
-/// Whether a reply was billed for reasoning that never came back, on either channel. A count
-/// that covers the whole output is unreliable billing metadata, not evidence of hidden reasoning.
 pub(super) fn hides_reasoning(reply: &Reply) -> bool {
     reply.usage.reasoning > 0 && !reply.reasoning_kept() && !all_output_counted_as_reasoning(reply)
 }
 
-/// Some providers count every output token as reasoning, plus one framing token. With no
-/// reasoning returned, that says nothing about whether reasoning was hidden.
 pub(super) fn all_output_counted_as_reasoning(reply: &Reply) -> bool {
     all_output_count(reply.usage.reasoning, reply.usage.completion)
 }
@@ -345,9 +305,6 @@ fn all_output_count(reasoning: u64, completion: u64) -> bool {
     reasoning > 0 && completion > 0 && reasoning == completion - 1
 }
 
-/// What the stream carried on a reply whose reasoning was billed but not kept, or that sent
-/// fields no adapter reads: the field the provider used for reasoning (present but empty), the
-/// unread field names, and whether the billing count covered the whole output.
 pub(super) fn reasoning_evidence(reply: &Reply) -> Option<Value> {
     if !hides_reasoning(reply)
         && reply.unread_fields.is_empty()
@@ -365,17 +322,12 @@ pub(super) fn reasoning_evidence(reply: &Reply) -> Option<Value> {
     Some(evidence)
 }
 
-/// Whether a provider error says the provider is limiting this session's requests: a rate
-/// limit, or a quota that ran out. A swarm stops starting new members on one, since every
-/// item after it would fail the same way.
 pub(super) fn provider_limit(error: &anyhow::Error) -> Option<ErrorKind> {
     error.downcast_ref::<ProviderError>().and_then(|provider| {
         matches!(provider.kind, ErrorKind::RateLimited | ErrorKind::Quota).then_some(provider.kind)
     })
 }
 
-/// Whether a provider error says the conversation no longer fits the context window. A
-/// typed failure decides it; only an untyped error still falls back to matching words.
 pub(super) fn is_overflow(error: &anyhow::Error) -> bool {
     if let Some(provider) = error.downcast_ref::<ProviderError>() {
         return provider.kind == ErrorKind::Overflow;
@@ -394,17 +346,12 @@ pub(super) fn is_overflow(error: &anyhow::Error) -> bool {
     .any(|needle| text.contains(needle))
 }
 
-/// Whether the provider rejected an image or other media in the conversation.
 pub(super) fn is_media(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<ProviderError>()
         .is_some_and(|provider| provider.kind == ErrorKind::Media)
 }
 
-/// Replaces every image part in history with a placeholder, so the request the provider
-/// just rejected for its media can be retried without it. Recorded as a compaction-kind
-/// entry, the one history rewrite besides compaction the log understands, so a resumed
-/// session replays the stripped conversation.
 fn strip_images_from(messages: &mut [Value]) -> usize {
     let mut stripped = 0;
     for message in messages.iter_mut() {
@@ -421,12 +368,6 @@ fn strip_images_from(messages: &mut [Value]) -> usize {
     stripped
 }
 
-/// A request in flight, as the log will tell it if the request is dropped before it settles:
-/// the turn interrupted with Esc, or abandoned while the provider stalled, retried or
-/// streamed. Such a request has no reply, usage or error to record, so without this it left
-/// nothing at all. Dropping it writes the retries it waited through and an `abort` entry with
-/// how long it ran and when its first token came (`null`: none did); settling disarms it.
-/// A compaction's summary request says so in `during`.
 pub(super) struct Unsettled {
     log: Option<Session>,
     during: Option<&'static str>,
@@ -436,8 +377,6 @@ pub(super) struct Unsettled {
 }
 
 impl Unsettled {
-    /// Armed from now on, writing to a second handle on `session`'s log. A log that can't be
-    /// reopened only loses this entry.
     pub(super) fn new(session: &Session, during: Option<&'static str>) -> Self {
         Self {
             log: session.try_clone().ok(),
@@ -448,7 +387,6 @@ impl Unsettled {
         }
     }
 
-    /// The request settled, with a reply or an error: dropping writes nothing.
     pub(super) fn disarm(&mut self) {
         self.log = None;
     }

@@ -1,6 +1,5 @@
 use super::*;
 
-/// The `<title>` of an HTML page, tags and extra space stripped.
 pub(super) fn html_title(html: &str) -> Option<String> {
     let title = Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap();
     title
@@ -16,7 +15,6 @@ pub(super) async fn extract(html: String, url: String) -> Option<String> {
         .flatten()
 }
 
-/// Text of an HTML fragment: comments and tags removed, entities decoded, spaces collapsed.
 pub(super) fn plain(fragment: &str) -> String {
     let comments = Regex::new(r"(?s)<!--.*?-->")
         .unwrap()
@@ -40,9 +38,6 @@ pub(super) fn decode(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// The page's main content as Markdown, with its title on top. The Markdown keeps links;
-/// on a short page (a home or index page) the page's own links are appended, so the next
-/// address comes from the page and is never guessed.
 pub(super) fn readable(html: &str, url: &str) -> Option<String> {
     let config = Config {
         text_mode: TextMode::Markdown,
@@ -52,7 +47,7 @@ pub(super) fn readable(html: &str, url: &str) -> Option<String> {
         .ok()?
         .parse()
         .ok()?;
-    // With `TextMode::Markdown`, `text_content` is the Markdown (links kept as `[text](url)`).
+
     let body = article.text_content.trim().to_string();
     if body.is_empty() {
         return None;
@@ -72,7 +67,6 @@ pub(super) fn readable(html: &str, url: &str) -> Option<String> {
     Some(text)
 }
 
-/// Up to 60 distinct links of a page as `- [text](absolute-url)`, fragments and scripts out.
 fn page_links(html: &str, base: &str) -> Vec<String> {
     let anchor = Regex::new(r#"(?is)<a\s[^>]*href\s*=\s*"([^"]+)"[^>]*>(.*?)</a>"#).unwrap();
     let base = reqwest::Url::parse(base).ok();

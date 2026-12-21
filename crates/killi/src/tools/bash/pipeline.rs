@@ -1,23 +1,13 @@
-//! Which program each stage of a command's last pipeline runs, so a stage whose exit 1 only
-//! reports what it found (`grep` matching nothing, `diff` finding a difference) doesn't fail
-//! the command it ends in.
-
-/// Programs whose exit 1 is an answer, not a failure: grep's "no line matched", diff's "the
-/// files differ", `which`'s and `pgrep`'s "nothing by that name". 2 and above still mean
-/// trouble for each of them.
 const ANSWERS_WITH_ONE: &[&str] = &[
     "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "diff", "cmp", "which", "pgrep",
 ];
 
-/// How a stage killed by SIGPIPE shows in `PIPESTATUS`; `yes | head` always ends that way.
 const SIGPIPE: i32 = 128 + libc::SIGPIPE;
 
-/// Whether `program`, as `last_stages` named it, exiting with `code` only reported a result.
 pub(super) fn answered(program: &str, code: i32) -> bool {
     code == 1 && ANSWERS_WITH_ONE.contains(&program)
 }
 
-/// What `program`'s exit 1 says.
 pub(super) fn answer(program: &str) -> String {
     match program {
         "diff" | "cmp" => format!("`{program}` found a difference"),
@@ -26,10 +16,6 @@ pub(super) fn answer(program: &str) -> String {
     }
 }
 
-/// The exit code of the first stage but the last that ended badly, when the last stage
-/// exited 0 and so hid it from the shell (`false | true`). `stages` is the pipeline as
-/// written when it has as many stages as `codes` and so names each one's program, else
-/// None, when no exit 1 can be known for an answer.
 pub(super) fn hidden_failure(stages: Option<&[String]>, codes: &[i32]) -> Option<i32> {
     let (last, earlier) = codes.split_last()?;
     if *last != 0 {
@@ -40,9 +26,6 @@ pub(super) fn hidden_failure(stages: Option<&[String]>, codes: &[i32]) -> Option
     })
 }
 
-/// The program of the last stage when the shell's exit 1 is its answer rather than a failure:
-/// the program is one `ANSWERS_WITH_ONE` names, the stage isn't negated (`! grep x f` is 1
-/// after a match) and every stage before it ended well. `stages` has one entry per code.
 pub(super) fn last_answer(stages: &[String], codes: &[i32]) -> Option<&'static str> {
     let (last, earlier) = codes.split_last()?;
     let stage = stages.last()?;
@@ -56,20 +39,13 @@ pub(super) fn last_answer(stages: &[String], codes: &[i32]) -> Option<&'static s
             .iter()
             .enumerate()
             .all(|(stage, &code)| ended_well(stages.get(stage).map(String::as_str), code)))
-        .then_some(name)
+    .then_some(name)
 }
 
-/// Whether a stage before the last ended as it should.
 fn ended_well(stage: Option<&str>, code: i32) -> bool {
-    code == 0
-        || code == SIGPIPE
-        || stage.is_some_and(|stage| answered(&program(stage), code))
+    code == 0 || code == SIGPIPE || stage.is_some_and(|stage| answered(&program(stage), code))
 }
 
-/// The stages of the last pipeline that runs anything, each as the text that runs it. Quotes,
-/// escapes, `$(…)` and `(…)` are kept within one stage, and `;`, `&`, `&&`, `||` and newlines
-/// end a pipeline. This reads text, not what bash ran: a pipeline in a loop or after a heredoc
-/// can come out wrong, so the caller only trusts it when it has as many stages as `PIPESTATUS`.
 pub(super) fn last_stages(command: &str) -> Vec<String> {
     pipelines(command)
         .into_iter()
@@ -78,8 +54,6 @@ pub(super) fn last_stages(command: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Whether `command` is one pipeline and nothing else, so the shell's exit code is its last
-/// stage's.
 pub(super) fn one_pipeline(command: &str) -> bool {
     pipelines(command)
         .into_iter()
@@ -132,7 +106,7 @@ fn pipelines(command: &str) -> Vec<Vec<String>> {
                     prev = ' ';
                     continue;
                 }
-                // `2>&1`, `>&2` and `&>` are redirections, not the end of a pipeline.
+
                 '&' if matches!(prev, '>' | '<') || chars.peek() == Some(&'>') => {}
                 ';' | '&' | '\n' => {
                     chars.next_if_eq(&'&');
@@ -149,8 +123,6 @@ fn pipelines(command: &str) -> Vec<Vec<String>> {
     pipelines
 }
 
-/// The file name of the program `stage` runs, past `VAR=value` assignments and the `command`,
-/// `env`, `exec`, `time` and `!` that only run what follows.
 fn program(stage: &str) -> String {
     stage
         .split_whitespace()
@@ -162,8 +134,6 @@ fn program(stage: &str) -> String {
         .to_string()
 }
 
-/// Whether a stage opens with `!`, which turns its program's status around: its 1 then means
-/// the program did what was asked.
 fn negated(stage: &str) -> bool {
     stage.split_whitespace().next() == Some("!")
 }
@@ -224,17 +194,38 @@ mod tests {
         );
         assert_eq!(last_answer(&stages("which nope"), &[1]), Some("which"));
         assert_eq!(last_answer(&stages("! which nope"), &[1]), None);
-        assert_eq!(last_answer(&stages("sh -c 'exit 3' | tail -1"), &[3, 0]), None);
-        assert_eq!(last_answer(&stages("false | grep x | tail"), &[1, 1, 0]), None);
+        assert_eq!(
+            last_answer(&stages("sh -c 'exit 3' | tail -1"), &[3, 0]),
+            None
+        );
+        assert_eq!(
+            last_answer(&stages("false | grep x | tail"), &[1, 1, 0]),
+            None
+        );
         assert_eq!(last_answer(&stages("grep x | tail"), &[1, 1]), None);
         assert_eq!(last_answer(&stages("false | grep x"), &[1, 1]), None);
-        assert_eq!(last_answer(&stages("grep a | grep x"), &[1, 1]), Some("grep"));
+        assert_eq!(
+            last_answer(&stages("grep a | grep x"), &[1, 1]),
+            Some("grep")
+        );
         assert_eq!(last_answer(&stages("grep x"), &[0]), None);
-        assert_eq!(hidden_failure(Some(&stages("false | true")), &[1, 0]), Some(1));
-        assert_eq!(hidden_failure(Some(&stages("grep x | head")), &[1, 0]), None);
-        assert_eq!(hidden_failure(Some(&stages("yes | head")), &[SIGPIPE, 0]), None);
-        assert_eq!(hidden_failure(Some(&stages("false | grep x")), &[1, 1]), None);
-        // Stages that don't match `PIPESTATUS` name no program, so no 1 is an answer.
+        assert_eq!(
+            hidden_failure(Some(&stages("false | true")), &[1, 0]),
+            Some(1)
+        );
+        assert_eq!(
+            hidden_failure(Some(&stages("grep x | head")), &[1, 0]),
+            None
+        );
+        assert_eq!(
+            hidden_failure(Some(&stages("yes | head")), &[SIGPIPE, 0]),
+            None
+        );
+        assert_eq!(
+            hidden_failure(Some(&stages("false | grep x")), &[1, 1]),
+            None
+        );
+
         assert_eq!(hidden_failure(None, &[1, 0]), Some(1));
         assert_eq!(hidden_failure(Some(&stages("exit")), &[1, 0]), Some(1));
     }

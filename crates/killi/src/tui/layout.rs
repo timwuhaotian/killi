@@ -1,11 +1,5 @@
-//! The live area and the status line: the rows killi draws under the conversation.
-
 use super::*;
 
-/// The status line's parts fitted to `width`; see `App::status_line`. The model and mode stand
-/// at the left and the figures at the right edge, in groups three spaces apart. Each kind of
-/// figure has its own color: the effort, the tokens and the branch; the meter is lagoon, and
-/// warn from 80%. None when even the shortest layout runs past the window.
 pub(super) fn status_layout(head: &str, status: &Status, width: usize) -> Option<String> {
     let warn = status
         .window

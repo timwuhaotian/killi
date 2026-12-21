@@ -74,8 +74,7 @@ Config: ~/.killi/config.toml";
 #[derive(Default)]
 struct Options {
     prompt: Option<String>,
-    /// A prompt to send as the first turn of an interactive session, from a positional
-    /// argument or `--prompt`: what agent managers (Orca et al.) pass when they launch killi.
+
     initial_prompt: Option<String>,
     model: Option<String>,
     json: bool,
@@ -103,7 +102,7 @@ async fn dispatch(args: Vec<String>) -> Result<ExitCode> {
     match args.first().map(String::as_str) {
         Some("init") => config::init().map(|()| ExitCode::SUCCESS),
         Some("import") => config::import_command(&args[1..]).map(|()| ExitCode::SUCCESS),
-        // The original import command, kept as an alias.
+
         Some("import-kimi") => {
             let mut owned = vec!["kimi".to_string()];
             owned.extend(args.iter().skip(1).cloned());
@@ -143,8 +142,7 @@ async fn dispatch(args: Vec<String>) -> Result<ExitCode> {
         }
         _ => {
             let options = parse(args)?;
-            // The first-run guides read stdin with the terminal's own Ctrl+C and end of
-            // input, before the signal handlers below replace them.
+
             if options.prompt.is_none() && options.initial_prompt.is_none() {
                 config::start_if_missing()?;
                 login::chatgpt::offer(options.model.as_deref()).await?;
@@ -167,8 +165,7 @@ async fn dispatch(args: Vec<String>) -> Result<ExitCode> {
                 }
                 None => {
                     let pick_session = matches!(options.resume, Some(None));
-                    // A bare `killi` takes up the session its terminal or computer cut off,
-                    // the way a restored tab expects to find it.
+
                     let bare =
                         resume.is_none() && !pick_session && options.initial_prompt.is_none();
                     let cut_off = bare.then(|| session::cut_off_latest(&cwd)).flatten();
@@ -190,34 +187,29 @@ async fn dispatch(args: Vec<String>) -> Result<ExitCode> {
 }
 
 thread_local! {
-    /// The one-shot run in progress, which Ctrl+C ends before the process: its request in
-    /// flight logs an `abort` and the text it held back is printed.
+
+
     static ONE_SHOT: RefCell<Option<Rc<Notify>>> = const { RefCell::new(None) };
 }
 
-/// Quitting on a signal runs no destructors, so this first ends what killi started and gives
-/// the terminal back: closing the window sends SIGHUP, `kill` SIGTERM, Ctrl+C under `-p` SIGINT.
 fn quit_on_signals() {
     quit_on_hangup_or_terminate();
-    // SIGINT stays on the runtime: nothing blocks its thread while `-p` runs.
+
     tokio::spawn(async move {
         use tokio::signal::unix::{SignalKind, signal};
         let Ok(mut interrupt) = signal(SignalKind::interrupt()) else {
             return;
         };
         interrupt.recv().await;
-        // The runtime has one thread, so this is the run's own.
+
         let ended = ONE_SHOT.with(|run| run.borrow_mut().take().map(|run| run.notify_one()));
         if ended.is_some() {
-            // The run ends the process; a second Ctrl+C doesn't wait for it.
             interrupt.recv().await;
         }
         quit(130, "SIGINT");
     });
 }
 
-/// Ends what killi started, notes `signal` in the session log, gives the terminal back and
-/// exits with `code`.
 fn quit(code: i32, signal: &str) -> ! {
     tools::kill_all();
     live::leave();
@@ -226,7 +218,6 @@ fn quit(code: i32, signal: &str) -> ! {
     std::process::exit(code);
 }
 
-/// The write end of the pipe a hangup/terminate handler pokes.
 static QUIT_PIPE: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn on_quit_signal(signal: libc::c_int) {
@@ -237,10 +228,6 @@ extern "C" fn on_quit_signal(signal: libc::c_int) {
     }
 }
 
-/// SIGHUP and SIGTERM arrive on a dedicated thread with its own pipe, independent of Tokio:
-/// an async handler can't run while a blocking read (startup, a tool, the TUI) holds the
-/// runtime's only thread. The handler only writes the signal's number; the thread ends what
-/// killi started, gives the terminal back, and exits with the signal's usual code.
 fn quit_on_hangup_or_terminate() {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: pipe fills the two descriptors.
@@ -330,8 +317,6 @@ fn parse(args: Vec<String>) -> Result<Options> {
     Ok(options)
 }
 
-/// The newest log no live session holds: `-c` continues it, skipping the ones that are
-/// still running. A log nobody holds may still belong to a session that ended.
 fn newest_available(sessions: Vec<session::Listed>) -> Option<PathBuf> {
     sessions
         .into_iter()
@@ -346,11 +331,10 @@ async fn run_once(
     prompt: String,
     json_mode: bool,
 ) -> Result<ExitCode> {
-    // A panic under `-p` has no TUI to install the crash hook: install it here.
     tui::install_crash_hook();
     let cwd = std::env::current_dir()?;
     let setup = Setup::new(config, &cwd, model.as_deref(), false).await?;
-    // Ends the run early: Ctrl+C, or a stdout whose reader went away.
+
     let halt = Rc::new(Notify::new());
     let printer = Rc::new(RefCell::new(Printer::new(&cwd, halt.clone())));
     let sink: Sink = if json_mode {
@@ -363,8 +347,7 @@ async fn run_once(
     controls.swarm.set(setup.config().agent.swarm_on());
     controls.verbosity.set(setup.config().agent.verbosity());
     controls.mode.set(setup.config().agent.mode());
-    // A headless run is listed, so sessions in its tree leave its work alone, but takes no
-    // questions or messages: nothing would read them while it runs.
+
     let mut live = setup
         .config()
         .agent
@@ -414,8 +397,7 @@ async fn run_once(
     let closed = printer.borrow().closed();
     let result = match result {
         Some(result) => result,
-        // Ctrl+C: the turn was dropped, so its request logged an `abort`; what the reply
-        // had so far is printed before the process ends.
+
         None if !closed => {
             tools::kill_all();
             printer.borrow_mut().finish();

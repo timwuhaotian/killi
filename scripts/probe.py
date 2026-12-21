@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 """Asks a configured provider small questions about how it behaves, to confirm what a session log suggests.
 
   python3 scripts/probe.py stream    <model> [--effort E]   which fields a chat/completions reply streams, and its raw usage
@@ -28,11 +29,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-REASONING_KEYS = ("reasoning_content", "reasoning_details", "reasoning")  # the fields killi reads
+REASONING_KEYS = ("reasoning_content", "reasoning_details", "reasoning")
 BASH = {"name": "bash", "description": "Run a shell command.",
         "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}
 ASK = "Think carefully, then use the bash tool to print the current date."
-CA_FILE = None  # the probed provider's `ca_file` (main sets it), as killi adds it: a root beside the system's
+CA_FILE = None
 
 
 def provider_of(config, alias):
@@ -66,7 +67,7 @@ def post(url, headers, body, rate_limit_retries=0, ndjson=False):
     """Yields each streamed event's JSON: server-sent events, or one JSON object per
     line when `ndjson`. A 429 is retried up to `rate_limit_retries` times, waiting
     20/40/60 s between tries."""
-    context = ssl.create_default_context() if CA_FILE else None  # the public roots, plus `ca_file` as killi adds it
+    context = ssl.create_default_context() if CA_FILE else None
     if context is not None:
         context.load_verify_locations(cafile=CA_FILE)
     request = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
@@ -124,8 +125,6 @@ def stream(model, kind, base, headers, effort):
         print("VERDICT: no reasoning billed or streamed.")
 
 
-# Command Code's gateway speaks the CLI's own NDJSON protocol, not chat/completions; the
-# constants and shapes below mirror `llm/commandcode.rs` (keep CLI_VERSION in step).
 CLI_VERSION = "1.88.5"
 
 
@@ -238,8 +237,8 @@ def cache_reads(send, key, other_key):
     reads = []
     for attempt in (1, 2):
         try:
-            # The second request is the answer, so it alone retries a rate limit (20/40/60 s);
-            # the first stands as sent, like the request it stands in for.
+
+
             usage, read = send(key + ("-other" if other_key and attempt == 2 else ""), 3 if attempt == 2 else 0)
         except RateLimited:
             print("inconclusive: provider rate-limited, so the cache can't be judged this run. Try again later.")
@@ -264,7 +263,7 @@ def cache_responses(model, base, headers, system, key, other_key):
                 "input": [{"role": "user", "content": "Say ok."}], "prompt_cache_key": cache_key}
         usage = None
         for event in post(base + "/responses", headers, body, rate_limit_retries=retries):
-            # 20 output tokens can run out mid-reasoning: an incomplete reply bills usage too.
+
             if event.get("type") in ("response.completed", "response.incomplete"):
                 usage = event["response"].get("usage")
         return usage, ((usage or {}).get("input_tokens_details") or {}).get("cached_tokens", 0)

@@ -1,7 +1,5 @@
 use super::super::*;
 
-/// The rows of an edit's diff behind the output gutter: the line number, the sign, the text.
-/// Rust and TypeScript lines (`lang` rich) are syntax-colored like a code block's.
 pub(in crate::tui) fn diff_rows(lines: &[String], width: usize, lang: text::Lang) -> Vec<String> {
     lines
         .iter()
@@ -9,10 +7,6 @@ pub(in crate::tui) fn diff_rows(lines: &[String], width: usize, lang: text::Lang
         .collect()
 }
 
-/// One row of a diff. With `stripes` an added or removed line sits on a soft stripe that runs to
-/// the window's edge, its sign in lagoon or danger and its text left as it is; without, the sign
-/// and the text take those colors. Context lines are muted either way. Syntax colors sit on
-/// top of the row's own ink or stripe, which is reapplied after each colored token.
 pub(in crate::tui) fn diff_row(
     line: &str,
     width: usize,
@@ -40,7 +34,7 @@ pub(in crate::tui) fn diff_row(
         "-" if stripes => Some(DEL.to_string()),
         _ => None,
     };
-    // A colored token ends with a reset; the row's ink or stripe resumes after each one.
+
     let styled = |base: &str| {
         if lang.rich() {
             text::highlight_code(lang, &text).replace(RESET, &format!("{RESET}{base}"))
@@ -68,7 +62,6 @@ pub(in crate::tui) fn diff_row(
     )
 }
 
-/// The row under a call's output that counts what was left out, naming Ctrl+O when `teach`.
 pub(in crate::tui) fn hidden_row(count: usize, which: &str, teach: bool) -> String {
     let key = if teach { " · Ctrl+O" } else { "" };
     format!(
@@ -77,14 +70,10 @@ pub(in crate::tui) fn hidden_row(count: usize, which: &str, teach: bool) -> Stri
     )
 }
 
-/// A call that only keeps the task list, which is on screen already, gets no row of its own
-/// unless it failed.
 pub(in crate::tui) fn is_bookkeeping(summary: &str, is_error: bool) -> bool {
     !is_error && (summary == "todo_write" || summary.starts_with("todo_write "))
 }
 
-/// A tool call's summary as its row draws it. The shell is the `$` of a prompt, because most
-/// rows are bash calls and would all start with the same word.
 pub(in crate::tui) fn tool_text(summary: &str) -> String {
     match summary.strip_prefix("bash") {
         Some(rest) if rest.is_empty() || rest.starts_with(' ') => format!("${rest}"),
@@ -92,9 +81,6 @@ pub(in crate::tui) fn tool_text(summary: &str) -> String {
     }
 }
 
-/// `tool_text` with its name styled: `read src/lib.rs` bolds the tool, in lagoon too while
-/// the call is live, since lagoon marks work in flight. The shell's `$` is lagoon always,
-/// and the command after it is the bold name, a `[dir]` label before it staying plain.
 pub(in crate::tui) fn tool_summary(summary: &str, live: bool) -> String {
     let (name, rest) = match summary.split_once(' ') {
         Some((name, args)) => (name, format!(" {args}")),
@@ -125,7 +111,6 @@ pub(in crate::tui) fn tool_summary(summary: &str, live: bool) -> String {
     }
 }
 
-/// A path with its folders muted and its file name as it is, so the eye lands on the file.
 fn path_style(rest: &str) -> String {
     let (space, path) = rest.split_at(rest.len() - rest.trim_start().len());
     match path.rsplit_once('/') {

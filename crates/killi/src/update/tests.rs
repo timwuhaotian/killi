@@ -58,7 +58,6 @@ async fn a_download_past_the_limit_is_refused() {
     assert!(err.contains("64 MB"), "{err}");
 }
 
-/// Serves each response once, in order, and returns the base URL.
 async fn serve(responses: Vec<String>) -> String {
     use tokio::io::AsyncWriteExt;
 
@@ -74,8 +73,6 @@ async fn serve(responses: Vec<String>) -> String {
     url
 }
 
-/// Reads a request's head, however many TCP segments it arrives in, so a request split
-/// across reads is answered instead of mistaken for another path.
 async fn read_head(socket: &mut tokio::net::TcpStream) -> String {
     use tokio::io::AsyncReadExt;
 
@@ -200,7 +197,7 @@ fn a_wrong_checksum_names_the_downloaded_hash() {
     let err = super::verify_and_install(&staging, "00", "9.9.9", &target)
         .unwrap_err()
         .to_string();
-    // SHA-256 of "abc": the downloaded side is the file's hash, never empty.
+
     assert!(
         err.contains("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
             && err.contains("expected 00"),

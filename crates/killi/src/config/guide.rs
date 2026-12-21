@@ -6,8 +6,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-/// The config a new file starts with, with the runtime defaults from `config.rs` written
-/// into it.
 pub(super) fn template() -> String {
     let (swarm_parallel, subagent_timeout, max_steps) = (
         super::DEFAULT_SWARM_PARALLEL,
@@ -71,8 +69,6 @@ peers = true                    # other killi sessions here can see this one, as
     )
 }
 
-/// The OpenAI provider and model, added to a new config when its key is already in the
-/// environment; without one the block stays a commented example in `template`.
 const OPENAI: &str = r#"
 [providers.openai]
 type = "openai"
@@ -88,7 +84,6 @@ max_output_size = 128000
 capabilities = ["image_in", "thinking", "tool_use"]
 "#;
 
-/// The Anthropic provider and model, added the same way as `OPENAI`.
 const ANTHROPIC: &str = r#"
 [providers.anthropic]
 type = "anthropic"
@@ -102,7 +97,6 @@ max_output_size = 128000
 capabilities = ["image_in", "thinking", "tool_use"]
 "#;
 
-/// The `[prompt]` table with the built-in guidance, as `init` and the importers write it.
 pub(super) fn prompt_section() -> String {
     format!(
         "\n# The system prompt's guidance, sent first in every session. Edit it here, then /reload or\n\
@@ -113,8 +107,6 @@ pub(super) fn prompt_section() -> String {
     )
 }
 
-/// Writes a starting `~/.killi/config.toml` to edit, or adds the `[prompt]` table to an
-/// existing one that has none.
 pub fn init() -> Result<()> {
     let dir = killi_home();
     let path = dir.join("config.toml");
@@ -144,9 +136,6 @@ pub fn init() -> Result<()> {
     Ok(())
 }
 
-/// The config a new file starts with: the examples in `template`, plus an active provider
-/// and model for each API key already in the environment, so a machine that is set up starts
-/// configured. With no key, no provider or model is written at all.
 pub(super) fn starting_config() -> String {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     let (openai, anthropic) = (set("OPENAI_API_KEY"), set("ANTHROPIC_API_KEY"));
@@ -166,7 +155,6 @@ pub(super) fn starting_config() -> String {
     text
 }
 
-/// Writes the starting config and its `[prompt]` table, making `~/.killi` owner-only.
 fn write_template(path: &Path) -> Result<()> {
     let dir = path.parent().expect("the config path has a folder");
     fs::DirBuilder::new()
@@ -183,9 +171,6 @@ fn write_template(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// An interactive start without a config writes the starting config and goes on: the session
-/// opens, and `/provider` adds a provider and its key from inside it. A provider whose key is
-/// already in the environment is written and is the default.
 pub fn start_if_missing() -> Result<()> {
     let path = killi_home().join("config.toml");
     if path.exists() || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {

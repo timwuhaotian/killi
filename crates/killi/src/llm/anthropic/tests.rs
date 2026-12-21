@@ -387,7 +387,6 @@ fn mapped_tool_names_go_out_and_come_back() {
     );
 }
 
-/// An `error` event's failure.
 fn mid_stream(kind: &str, message: &str) -> Failure {
     let event = json!({"type": "error", "error": {"type": kind, "message": message}});
     Parser::default()
@@ -539,7 +538,6 @@ fn disabled_thinking_is_left_out_where_the_model_refuses_it() {
     );
 }
 
-/// A reply stored the way `record_reply` stores one.
 fn stored(reply: &Reply) -> Value {
     let mut message = json!({"role": "assistant"});
     if !reply.text.is_empty() || reply.tool_calls.is_empty() {
@@ -702,8 +700,6 @@ fn a_rejected_signature_is_left_out_of_the_next_request() {
     assert_eq!(blocks.len(), 2);
 }
 
-/// The body a fixed history goes out as, written out in full: the provider's own tool
-/// names, the image the model cannot see turned into text, and the same bytes every time.
 #[test]
 fn the_prepared_body_is_the_same_every_time() {
     let model = ResolvedModel {

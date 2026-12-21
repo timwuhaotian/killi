@@ -6,16 +6,8 @@ use anyhow::{Context, Result, bail};
 use super::text::{line_key, table_of, table_spans};
 use crate::config::Config;
 
-/// The fields that hold a provider's key. Only one of them is read, so writing either one
-/// replaces both.
 pub(crate) const KEY_FIELDS: [&str; 2] = ["api_key", "api_key_env"];
 
-/// The config text with `fields` set in `[providers.<provider>]`, and the names of the fields
-/// that changed. Each changed field goes on one line under the table's header, replacing
-/// the line, dotted keys or `[providers.<provider>.<field>]` sub-table that set it before.
-/// A table field, such as `tool_names`, keeps the entries it had besides the ones given.
-/// When every field already holds its value the text comes back as it was. The rest of the
-/// text, comments included, is left as it is.
 pub(crate) fn with_provider_fields(
     text: &str,
     provider: &str,
@@ -49,7 +41,7 @@ pub(crate) fn with_provider_fields(
     if changed.is_empty() {
         return Ok((text.to_string(), Vec::new()));
     }
-    // The changed field a line's key belongs to, as an index into `changed`.
+
     let replaced_by = |key: &str| {
         changed.iter().position(|(name, _)| {
             name == key || (KEY_FIELDS.contains(&name.as_str()) && KEY_FIELDS.contains(&key))
@@ -104,8 +96,6 @@ pub(crate) fn with_provider_fields(
     Ok((new, changed.into_iter().map(|(field, _)| field).collect()))
 }
 
-/// Takes the `api_key` and `api_key_env` lines out of `provider`'s table, leaving the rest of
-/// the file as it is. False when it had neither.
 pub fn remove_provider_key(path: &Path, provider: &str) -> Result<bool> {
     let text =
         fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;

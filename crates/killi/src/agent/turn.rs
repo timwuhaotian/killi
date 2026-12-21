@@ -2,28 +2,17 @@ use super::*;
 
 const MAX_CONTINUATIONS: u32 = 3;
 
-/// Told at the end of a turn that leaves commands running, after the list of them.
 const LEFT_RUNNING: &str = "Stop with task_stop what nothing needs anymore, such as a server or watcher started for a test or a check. If one should keep running, say so in your reply.";
 
-/// Appended after messages typed while the agent was working: they were sent mid-turn,
-/// so without this a model can read the newest one as replacing the request it
-/// interrupted and finish having done only that one.
 pub(super) const STEERED: &str = "<system-reminder>The message(s) above arrived while you were working on an earlier message in this same turn. They add to it and don't replace it, unless one says to stop or change course: finish everything still standing from the earlier message too, in an order that makes sense, before your final reply.</system-reminder>";
 
-/// Told once per batch of skipped calls when a reply would end the turn: a message typed
-/// meanwhile stopped calls for an earlier request, and a reply that covers only the newer
-/// message (even one noting the earlier work undone) must not be the turn's end.
 pub(super) const SKIPPED_EARLIER: &str = "<system-reminder>Tool calls for an earlier user message in this turn were skipped when a newer message arrived, and your reply may cover only the newer one. Before you finish, re-check every user message in this turn: do anything still standing from the earlier ones now, in an order that makes sense, unless a later message told you to drop or replace it. If everything still standing is already done, say so in one short sentence. Don't repeat your last reply.</system-reminder>";
 
 impl Agent {
-    /// Runs one user turn to completion and returns the final reply text.
     pub async fn run(&mut self, user: &str, images: &[Image]) -> Result<(String, Stop)> {
         self.run_prompt(user, images, true).await
     }
 
-    /// Runs a turn the terminal starts by itself because background work ended while the
-    /// session sat idle. Its reports come before the prompt; no `UserPromptSubmit` hook runs,
-    /// since the user typed nothing.
     pub async fn wake(&mut self) -> Result<(String, Stop)> {
         self.run_prompt(background::WAKE_PROMPT, &[], false).await
     }
@@ -34,21 +23,18 @@ impl Agent {
         images: &[Image],
         typed: bool,
     ) -> Result<(String, Stop)> {
-        // Subagents share their parent's `awake` and run inside its turn's hold.
         let _awake = (self.depth == 0).then(|| self.awake.hold());
         let _busy = (self.depth == 0).then(|| background::Busy::new(&self.controls.background));
-        // The breaker is for a loop inside one turn; a call the user asks for again is not one.
+
         self.repeats.clear();
         self.near_repeats.clear();
         self.swarm_used = 0;
         self.count_cut_off();
         self.learned_this_turn = false;
         self.pending_prompt = None;
-        // Only a prompt someone typed into the session itself is the user's: a subagent's,
-        // a pair role's or a peer task's comes from another agent.
+
         let typed = typed && self.depth == 0 && !self.settings.peer_task;
-        // A blocked prompt leaves no trace: the notes below are taken only once this passes,
-        // so nothing already consumed is lost to a prompt the model never sees.
+
         let submitted = if typed {
             self.hook("UserPromptSubmit", None, json!({"prompt": user}))
                 .await
@@ -82,9 +68,8 @@ impl Agent {
                     .to_string(),
             );
         }
-        // A peer task runs inside another session, which already started.
+
         if !std::mem::replace(&mut self.session_started, true) && !self.settings.peer_task {
-            // History beyond the system prompt is a log this session resumed.
             let source = if self.messages.len() > 1 {
                 "resume"
             } else {
@@ -96,17 +81,14 @@ impl Agent {
                     .context,
             );
         }
-        // The notes so far are one-shot; the hook's context comes again with a prompt sent again.
+
         let carried = notes.clone();
         notes.extend(submitted.context);
-        // The first request carries the date, so a session that starts (or resumes) late in
-        // the day never works from one the fixed prompt couldn't hold. It follows the carried
-        // notes: a taken-back prompt clears the day, so the resent one says it again.
+
         if let Some(note) = self.note_date() {
             notes.push(note);
         }
-        // Messages left while the session was idle, and reports from background work, come
-        // before the prompt, so it stays last.
+
         self.push_peer_notes()?;
         self.deliver_background()?;
         let at = self.messages.len();
@@ -120,7 +102,7 @@ impl Agent {
         };
         self.push(json!({"role": "user", "content": content}))?;
         self.push_images(images)?;
-        // Said after every prompt, not only when the mode changes: a rule said once fades.
+
         if self.depth == 0 && self.controls.verbosity.get() == Verbosity::UltraConcise {
             self.push(json!({"role": "user", "content": verbosity::ON}))?;
             self.concise_announced = true;
@@ -131,10 +113,9 @@ impl Agent {
             notes: carried,
         });
         let mut continuations = 0;
-        // Every part of a reply cut off at the output token limit: only their whole text
-        // answers the turn, whether shown, reported by a subagent or printed by `--json`.
+
         let mut continued_text = String::new();
-        // Replies a reminder at the turn's end sent back, still part of its answer (`hold_reply`).
+
         let mut held = String::new();
         let mut overflow_compacted = false;
         let mut media_stripped = false;
@@ -142,16 +123,12 @@ impl Agent {
         let mut told_unfinished = 0;
         let mut told_left_running = false;
         let mut told_open_tasks = false;
-        // The goal check comes back after tool calls, up to `goal::MAX_CHECKS` per turn.
+
         let mut goal_checks = 0;
         let mut goal_check_due = true;
-        // Calls a message typed meanwhile skipped, not yet re-checked at a would-be end
-        // of the turn: the work they were for may still be standing.
+
         let mut skipped_unchecked = false;
-        // A turn of the user's that ends before any tool call is asked to go on once
-        // (`unfinished`): the reminder licenses a one-sentence confirmation, so it
-        // isn't sent twice. Only the user's own turns (`typed`): a subagent's, pair
-        // role's or peer task's short reply is a report another agent consumes.
+
         let mut told_unstarted = false;
         let mut called = false;
         let (cap, _) = self.step_limit();
@@ -168,7 +145,7 @@ impl Agent {
                 Err(error) if !overflow_compacted && is_overflow(&error) => {
                     overflow_compacted = true;
                     self.compact_with(None, CompactMode::Reduced).await?;
-                    // The summary may have taken the step-limit reminder with it.
+
                     wrapping = false;
                     continue;
                 }
@@ -180,8 +157,7 @@ impl Agent {
                 Err(error) => return Err(error),
             };
             steps += 1;
-            // Each guards against a rewrite that changes nothing, not against a second one:
-            // a long turn can outgrow the window, or meet a rejected image, more than once.
+
             overflow_compacted = false;
             media_stripped = false;
             let truncated = reply.finish_reason.as_deref() == Some("length");
@@ -192,7 +168,7 @@ impl Agent {
                     self.push(json!({"role": "user", "content": CUT_THINKING}))?;
                     continue;
                 }
-                // Nothing to answer and no call to run: the stop hook is told, as at a wrap-up.
+
                 self.end_wrap_up(&[], stop_blocks > 0).await?;
                 let stop = if wrapping {
                     Stop::StepLimit
@@ -226,8 +202,7 @@ impl Agent {
                     self.push(json!({"role": "user", "content": SKIPPED_EARLIER}))?;
                     continue;
                 }
-                // A reply that says what runs in the background and ends is how a turn should end
-                // while that work goes on: its report comes back by itself.
+
                 if !truncated
                     && told_unfinished < MAX_UNFINISHED
                     && !self.background_working()
@@ -248,14 +223,13 @@ impl Agent {
                         .into(),
                     ));
                     self.push(json!({"role": "user", "content": if again { ANNOUNCED_AGAIN } else { note }}))?;
-                    // An unstarted bounce may have sent back a complete short answer:
-                    // keep it in the turn's answer, as the open-task reminder does.
+
                     if note == UNSTARTED && !again {
                         self.hold_reply(&mut held, &reply.text);
                     }
                     continue;
                 }
-                // `-p` stops everything as it exits, so only a session that goes on asks.
+
                 if self.depth == 0 && self.controls.interactive && !truncated && !told_left_running
                 {
                     let left = self.ctx.tasks.borrow_mut().left_running();
@@ -269,8 +243,7 @@ impl Agent {
                         continue;
                     }
                 }
-                // Items open while background work runs are that work's: asked to do what is
-                // left, models went back to waiting on it instead of ending the turn.
+
                 if !truncated
                     && !told_open_tasks
                     && !self.background_working()
@@ -306,7 +279,7 @@ impl Agent {
                         json!({"stop_hook_active": stop_blocks > 0}),
                     )
                     .await;
-                // `continue: false` ends the turn here, whatever another hook asked.
+
                 if let Some(reason) = &stop.halt {
                     (self.sink)(Event::Notice(format!("A hook ended the turn: {reason}")));
                 } else if let Some(reason) = stop.block.filter(|_| stop_blocks < 3) {
@@ -328,11 +301,10 @@ impl Agent {
             called = true;
             if !calls.iter().all(|(_, call)| bookkeeping(call)) {
                 held.clear();
-                // A cut-off reply the model left for tool calls is no part of the answer
-                // that comes after them.
+
                 continued_text.clear();
             }
-            // A reminder that was followed by tool calls worked; a later stop earns its own.
+
             told_unfinished = 0;
             goal_check_due = true;
             let ran_from = self.messages.len();
@@ -350,9 +322,6 @@ impl Agent {
         }
     }
 
-    /// The date the model hasn't heard yet: today's at the first request, or the new one once
-    /// the day changes under the session. None while the date it last heard still holds; the
-    /// system prompt is fixed at startup, so the date can't live there.
     fn note_date(&mut self) -> Option<String> {
         let today = crate::prompt::today();
         if today == self.date {
@@ -371,26 +340,17 @@ impl Agent {
         })
     }
 
-    /// Everything that goes into the conversation between steps: compaction when it's due,
-    /// then messages typed meanwhile, a plan- or swarm-mode change and finished background
-    /// tasks. Compaction runs first so nothing just pushed is summarized away.
     pub(super) async fn before_request(&mut self) -> Result<()> {
         if self.compaction_due() {
-            // Taken before the summary request accounts its own usage over these numbers.
             let (context, suffix, _, _) = self.compaction_pressure().unwrap_or_default();
             if let Err(error) = self.compact(None).await {
-                // A summary that failed now would fail the same way before the next step:
-                // proactive compaction waits for the history to grow as it does after one that
-                // worked. A saving, not a need: the request may still fit, and an overflow
-                // compacts the reduced history on the way back.
                 self.compact_floor = context.saturating_add(suffix);
                 (self.sink)(Event::Notice(format!(
                     "Compaction failed: {error:#}. Continuing without it."
                 )));
             }
         }
-        // The first date rides with the prompt; one whose day turned since is said again
-        // before the model answers, so it never works from yesterday's date.
+
         if !self.date.is_empty()
             && let Some(note) = self.note_date()
         {
@@ -412,8 +372,7 @@ impl Agent {
         }
         let swarming = self.controls.swarm.get();
         let cap = self.swarm_parallel.get();
-        // The cap is the user's, and the model needs it to size a swarm: a changed cap is said
-        // again, so a swarm that was told of the old one uses the new one.
+
         if self.depth == 0
             && (swarming != self.swarm_announced || (swarming && cap != self.swarm_cap.get()))
         {
@@ -439,7 +398,7 @@ impl Agent {
         if goal != self.goal_announced && self.depth == 0 {
             let note = match goal.clone() {
                 Some(text) => goal::set_note(&text),
-                // Only reached from Some: the guard above rules out None == None.
+
                 None => goal::end_note(self.goal_announced.as_deref().unwrap_or_default()),
             };
             self.goal_announced = goal;
@@ -463,8 +422,6 @@ impl Agent {
             self.push(json!({"role": "user", "content": note}))?;
         }
         if self.depth == 0 {
-            // Subagents share this task list: reading it here would swallow the notices the
-            // parent still has to report.
             let finished = self.ctx.tasks.borrow_mut().newly_finished();
             if !finished.is_empty() {
                 let text = format!(
@@ -482,11 +439,6 @@ impl Agent {
         Ok(())
     }
 
-    /// Takes back the turn's prompt when the model has answered none of it, as if it was never
-    /// sent: the prompt and its images leave the history, the notes it carried wait for the next
-    /// prompt, and the log records the shorter history. The reminders appended after it stay,
-    /// and so does everything before it, so the cached prefix still hits. False once a reply or
-    /// a rewrite has come after it. For the terminal, which owns that call.
     pub fn retract(&mut self) -> Result<bool> {
         let Some(prompt) = self.pending_prompt.take() else {
             return Ok(false);
@@ -498,8 +450,7 @@ impl Agent {
         {
             return Ok(false);
         }
-        // The log takes the shorter history before memory does: a failed write leaves the
-        // prompt in both, and still retractable.
+
         let mut kept = (*self.messages).clone();
         kept.drain(prompt.at..end);
         let recorded = self.session.record(&json!({
@@ -513,7 +464,7 @@ impl Agent {
         }
         self.messages = Rc::new(kept);
         self.accounted_messages = self.accounted_messages.min(prompt.at);
-        // The prompt carried the date and none of it was seen: the resent one says it again.
+
         self.date.clear();
         let mut notes = prompt.notes;
         notes.append(&mut self.next_notes);
@@ -522,7 +473,6 @@ impl Agent {
         Ok(true)
     }
 
-    /// Appends the messages other sessions left since the last step.
     fn push_peer_notes(&mut self) -> Result<()> {
         let notes: Vec<String> = self.controls.peer_notes.borrow_mut().drain(..).collect();
         for note in notes {
@@ -531,8 +481,6 @@ impl Agent {
         Ok(())
     }
 
-    /// A note for the model when the other sessions working in its tree have changed since it
-    /// was last told: someone started or ended. A session alone costs nothing.
     fn peers_note(&mut self) -> Option<String> {
         let here = self.controls.here.as_ref().filter(|_| self.depth == 0)?;
         let peers = here.others();

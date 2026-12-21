@@ -67,7 +67,7 @@ import pyte
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Kil's themes: background, foreground, then the 16 ANSI colors.
+
 THEMES = {
     "night": ("111316", "d7dae0", "1d1f24 e06c75 98c379 e5c07b 61afef c678dd 56b6c2 abb2bf 5c6370 ef7b85 a8d38a f0cd8a 74bdf7 d48ae8 67c7d2 e6e9ef"),
     "paper": ("fbfaf7", "2e3138", "24292f c4242f 1a7f37 845600 0550ae 8250df 1b7c83 6e7781 57606a a40e26 116329 633c01 1a71d0 835dc7 297b8f 8c959f"),
@@ -78,7 +78,7 @@ THEMES = {
 ANSI_NAMES = "black red green brown blue magenta cyan white".split()
 
 FIX = "FIX the slugify test\r"
-# What each scene types, and what it waits for before the screen is taken.
+
 SCENES = {
     "start": dict(keys=[]),
     "menu": dict(keys=["/"]),
@@ -122,8 +122,8 @@ SCENES = {
     "snapshot-wait": dict(keys=["hi\r", "WAITFOR:Esc skips it"], settle=0.3, slow_snapshot=True),
     "snapshot-skipped": dict(keys=["hi\r", "WAITFOR:Esc skips it", "\x1b"], settle=0.5, slow_snapshot=True),
     "cancelled": dict(keys=["SLOW hi\r", "IDLE", "/btw why?\r", "WAIT:1", "\x1b"], settle=0.5),
-    # The /btw question on its way to the model: the row it waits in. The question says SLOW,
-    # so the side request takes three seconds and the row is still on the screen.
+
+
     "btw-pending": dict(keys=["SLOW hi\r", "IDLE", "/btw SLOW why?\r", "WAIT:1"], settle=0.2),
     "btw-queued": dict(keys=["SLOW hi\r", "IDLE", "/btw why?\r", "WAIT:0.5", "keep it short\r"], until="back in the prompt", settle=0.3),
     "advisor": dict(keys=["ADVISE how should slugify treat unicode titles?\r"], until="Following the advice", advisor=True),
@@ -131,15 +131,13 @@ SCENES = {
     "peer": dict(keys=["ASK:Which files are you changing, and is anything committed?", "TELL:The base branch is pushed and green; rebase on it when you get there."], peer=True),
 }
 
-# A clean filter in the scratch HOME's git config that the snapshot scenes' file goes through:
-# the undo snapshot's `git add` then outlasts the turn's one-line reply.
+
 SLOW_FILTER = '[filter "slow"]\n\tclean = sleep 20\n'
 
-# The other session the peer scenes show: a file in ~/.killi/live that frames.py keeps locked,
-# which is all a live session is to the others.
+
 PEER_PID = 48213
 
-# A 1x1 PNG, the file the drop scene drags in.
+
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7369a5e0000000049454e44ae426082")
 
 CELL, ROW, PAD, FONT = 7.8, 20, 14, 13
@@ -219,7 +217,7 @@ class Scratch:
     """A HOME with a config that points at the scripted provider, skills, and a git project."""
 
     def __init__(self, port, ui_theme=None):
-        # Resolved, so the folder killi reports (the real path) starts with HOME and shows as `~/…`.
+
         self.dir = Path(tempfile.mkdtemp(prefix="killi-frames-")).resolve()
         self.home = self.dir / "home"
         self.project = self.home / "code" / "slug"
@@ -236,8 +234,8 @@ class Scratch:
         (self.project / "slug.py").write_text(SLUG)
         (self.project / "test_slug.py").write_text(TEST)
         (self.project / "shot.png").write_bytes(PNG)
-        # killi copies a selection through pbcopy (macOS) or wl-copy/xclip (Linux), which here
-        # writes to a file instead, so a scene never touches the real clipboard.
+
+
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         self.clipboard = self.dir / "clipboard.txt"
@@ -266,8 +264,6 @@ class Scratch:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-# The release site the update scene's session finds a newer killi on: `latest.toml` under
-# `releases/` and the changelog beside that folder, as the real site has them.
 CHANGELOG = """# Changelog
 
 ## Unreleased
@@ -383,12 +379,11 @@ def run_scene(args, scratch, scene, cols, rows, theme):
                 return
             if not data:
                 return
-            # pyte has no dim: it rides on blink, which killi never uses.
+
             stream.feed(data.replace(b"\x1b[2m", b"\x1b[5m"))
             pending = (pending + data)[-256:]
-            # A terminal answers once the bytes before a query are on its screen. Like Kil, it
-            # writes the answers to cursor position and device attributes at once and the colors
-            # after them.
+
+
             colors = []
             while match := re.search(rb"\x1b\[6n|\x1b\[c|\x1b\]1[01];\?(?:\x1b\\|\x07)|\x1b\[\?u", pending):
                 query = match.group(0)
@@ -409,13 +404,13 @@ def run_scene(args, scratch, scene, cols, rows, theme):
         if key.startswith("WAIT:"):
             pump(float(key[5:]))
         elif key.startswith("WAITFOR:"):
-            # Waits for the text to be on screen, then goes on.
+
             needle = key[8:]
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and needle not in shown():
                 pump(0.3)
         elif key.startswith(("ASK:", "TELL:")):
-            # Another session's `killi ask` or `killi tell`, sent while this one is drawn.
+
             verb, text = key.split(":", 1)
             env = {**os.environ, "HOME": str(scratch.home), "KILLI_PID": str(PEER_PID)}
             cli = subprocess.Popen([args.killi, verb.lower(), str(pid), text], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -423,17 +418,17 @@ def run_scene(args, scratch, scene, cols, rows, theme):
                 pump(0.1)
             pump(0.6)
         elif key.startswith("DROP:"):
-            # A file dropped on the terminal arrives as a bracketed paste of its escaped path.
+
             path = str(scratch.project / key[5:]).replace(" ", "\\ ")
             os.write(fd, f"\x1b[200~{path} \x1b[201~".encode())
             pump(0.6)
         elif key == "IDLE":
-            # Waits for the turn to end: the prompt is back and nothing says it is working.
+
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not ("fills it" in shown() and "Esc to interrupt" not in shown()):
                 pump(0.3)
         elif key.startswith("MOUSE:"):
-            # MOUSE:<press|drag|up|wheel-up|wheel-down>:<row>:<column>, 0-based as killi reads them.
+
             kind, row, column = key[6:].split(":")
             os.write(fd, mouse_report(kind, int(row), int(column)).encode())
             pump(0.3)
@@ -447,10 +442,10 @@ def run_scene(args, scratch, scene, cols, rows, theme):
             if until in shown() and "Esc to interrupt" not in shown():
                 break
     pump(scene.get("settle", 1.5))
-    # The live area is painted in bursts the pty delivers in small chunks; keep reading
-    # until the terminal falls quiet again, so a screen is captured whole, not mid-paint.
+
+
     quiet = time.monotonic() + 0.05
-    quiet_deadline = time.monotonic() + 3  # an animated idle screen never falls quiet
+    quiet_deadline = time.monotonic() + 3
     while time.monotonic() < quiet and time.monotonic() < quiet_deadline:
         ready, _, _ = select.select([fd], [], [], 0.05)
         if not ready:

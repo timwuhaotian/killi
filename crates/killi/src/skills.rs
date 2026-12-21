@@ -1,13 +1,3 @@
-//! Skills: folders holding a SKILL.md. Only their names go in the system prompt, about 4
-//! tokens each; the `skill` tool loads one by name, or searches the descriptions locally
-//! without spending model tokens. One skill is built in: `update-config`, which describes
-//! this version's configuration files and keys.
-//!
-//! A skill can also declare sub-commands — playbooks in its own folder that other harnesses
-//! expose as standalone skills, like impeccable's `polish` or `distill` (its Commands table
-//! and `command-metadata.json`, see `commands`). Those are skills too, named by the command;
-//! loading one loads the parent SKILL.md with the playbook appended.
-
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
@@ -21,7 +11,6 @@ use crate::tools::Output;
 
 mod commands;
 
-/// The built-in skill for killi's own configuration; a test keeps it naming every key.
 const UPDATE_CONFIG: &str = include_str!("skills/update-config.md");
 
 #[derive(Clone, Default)]
@@ -34,10 +23,9 @@ pub struct Skill {
     pub name: String,
     pub description: String,
     pub path: PathBuf,
-    /// The text of a built-in skill, which has no file.
+
     builtin: Option<&'static str>,
-    /// For a sub-command: the skill that declared it, whose SKILL.md loads before this
-    /// skill's own file (a playbook under the parent's folder).
+
     parent: Option<Parent>,
 }
 
@@ -48,8 +36,6 @@ struct Parent {
 }
 
 impl Skills {
-    /// The project's `.agents/skills` and `.claude/skills` first, then `dirs`, which default
-    /// to `~/.agents/skills`, then the built-in skills. The first skill with a given name wins.
     pub fn discover(cwd: &Path, dirs: &[String]) -> Self {
         let root = cwd
             .ancestors()
@@ -81,9 +67,7 @@ impl Skills {
                 }
             }
         }
-        // Sub-commands come after every folder skill, so a standalone skill of the same
-        // name always wins over another skill's playbook; among sub-commands the first
-        // parent in discovery order wins.
+
         let declared: Vec<Skill> = list.iter().flat_map(commands::declared).collect();
         for skill in declared {
             if seen.insert(skill.name.clone()) {
@@ -115,7 +99,6 @@ impl Skills {
         self.list.iter()
     }
 
-    /// The system prompt's skills section.
     pub fn prompt_section(&self) -> String {
         if self.list.is_empty() {
             return String::new();
@@ -132,8 +115,7 @@ impl Skills {
         if let Some(skill) = self.list.iter().find(|s| s.name.eq_ignore_ascii_case(name)) {
             return Some(skill);
         }
-        // A sub-command can also be named through its parent: `impeccable/polish`,
-        // `impeccable:polish` or `impeccable polish`, as the parent's own text writes it.
+
         let at = name.find(['/', ':', ' '])?;
         let (parent, sub) = (&name[..at], name[at + 1..].trim());
         self.list.iter().find(|s| {
@@ -176,7 +158,6 @@ impl Skills {
         ))
     }
 
-    /// The `skill` tool: load by `name`, or search with `query`.
     pub fn run(&self, args: &Value) -> Output {
         if let Some(name) = args["name"].as_str().filter(|n| !n.is_empty()) {
             return match self.find(name).and_then(Skills::content) {
@@ -214,7 +195,6 @@ impl Skills {
         Output::ok(lines.join("\n")).brief(format!("{} matches", found.len()))
     }
 
-    /// The five skills whose name and description share the most words with `query`.
     fn search(&self, query: &str) -> Vec<&Skill> {
         let words: Vec<String> = tokens(query);
         let mut scored: Vec<(usize, &Skill)> = self
@@ -238,10 +218,6 @@ impl Skills {
         scored.into_iter().take(5).map(|(_, s)| s).collect()
     }
 
-    /// The prompt for `/name args`, when `name` is a skill: its block with the request that
-    /// follows it, then a block for every further `/skill` word in `args` — a newline or a
-    /// space before it separates one skill's request from the next — so one prompt can load
-    /// several.
     pub fn invocation(&self, name: &str, args: &str) -> Option<String> {
         let (request, more) = self.calls(args);
         let mut blocks = vec![block(self.find(name)?, &request)?];
@@ -251,9 +227,6 @@ impl Skills {
         Some(blocks.join("\n\n"))
     }
 
-    /// The `/name` words in `text` that name a skill, each with the words up to the next one as
-    /// its request; the words before the first come back as the leading request of the call
-    /// `invocation` was asked for.
     fn calls<'s>(&'s self, text: &str) -> (String, Vec<(&'s Skill, String)>) {
         let (mut leading, mut calls, mut rest) = (String::new(), Vec::new(), text);
         while let Some((at, skill)) = self.call_in(rest) {
@@ -275,8 +248,6 @@ impl Skills {
         (leading, calls)
     }
 
-    /// The offset of the next `/name` word in `text` that names a skill, and the skill. A word
-    /// names a skill only as a whole, so a path like `src/pdf` stays text.
     fn call_in<'s>(&'s self, text: &str) -> Option<(usize, &'s Skill)> {
         let mut at = 0;
         for word in text.split_inclusive(char::is_whitespace) {
@@ -293,8 +264,6 @@ impl Skills {
     }
 }
 
-/// One call's block: the skill's content, then its request, or a standing instruction when it
-/// came without one.
 fn block(skill: &Skill, request: &str) -> Option<String> {
     let content = Skills::content(skill)?;
     let request = if request.trim().is_empty() {
@@ -308,12 +277,8 @@ fn block(skill: &Skill, request: &str) -> Option<String> {
     ))
 }
 
-/// The request `invocation` sends when `/name` comes without one.
 const FOLLOW: &str = "Follow the skill.";
 
-/// The `/name request` calls that `invocation` turned into `prompt`, joined by newlines, or
-/// `None` for any other prompt. A prompt that compaction cut inside the skill's text has lost
-/// its request and gives `/name`.
 pub fn typed(prompt: &str) -> Option<String> {
     let mut calls = Vec::new();
     let mut rest = prompt.strip_prefix("Use the ")?;
@@ -345,11 +310,8 @@ fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Front matter by definition starts a SKILL.md, so discovery reads no more than this many
-/// bytes of it instead of every body.
 const HEAD: usize = 4096;
 
-/// Reads `name` and `description` from SKILL.md's front matter, which is at the top.
 fn parse(path: &Path) -> Option<Skill> {
     let mut head = Vec::with_capacity(HEAD);
     fs::File::open(path)
@@ -360,8 +322,6 @@ fn parse(path: &Path) -> Option<Skill> {
     parse_text(&String::from_utf8_lossy(&head), path)
 }
 
-/// Reads `name` and `description` from a SKILL.md's front matter; the folder's name stands in
-/// for a missing `name`.
 fn parse_text(text: &str, path: &Path) -> Option<Skill> {
     let front = text.strip_prefix("---")?.split("\n---").next()?;
     let mut name = None;

@@ -2,26 +2,17 @@ use super::*;
 
 mod kept;
 
-pub(super) use kept::{cut_at, estimate_tokens, kept_prompt, tail_start};
 use kept::without_bound_thinking;
+pub(super) use kept::{cut_at, estimate_tokens, kept_prompt, tail_start};
 
-/// Where compaction aims as a share of the model's context window when `compact_at` is unset.
 const COMPACT_AT_PERCENT: u64 = 60;
 
-/// The compaction limit for a model whose context window is unknown.
 pub(super) const DEFAULT_COMPACT_AT: u64 = crate::config::DEFAULT_COMPACT_AT;
-/// User prompts kept word for word through a compaction, in characters (about 20k tokens).
+
 const KEPT_PROMPTS_CHARS: usize = 80_000;
 
-/// One kept user request, whole when it fits, cut when it embeds a whole skill or document:
-/// the words are the user's, but a pasted body is reloadable and its bulk would floor every
-/// later summary at a size no compaction can shrink.
 const KEPT_PROMPT_CHARS: usize = 4_000;
 
-
-/// The newest steps kept word for word through a compaction, in estimated tokens (about
-/// 80,000 characters): the results the model was just working from. In the logs before this,
-/// 43% of the calls after a compaction went to files it had already read.
 const KEPT_TAIL_TOKENS: u64 = 40_000;
 
 pub(super) const DEFAULT_OUTPUT_RESERVE: u64 = 4_096;
@@ -32,7 +23,6 @@ pub(super) enum CompactMode {
     Reduced,
 }
 
-/// Characters of a tool result kept in a conversation cut down to be summarized.
 pub(super) const REDUCED_RESULT_CHARS: usize = 2_000;
 pub(super) const REDUCED_TEXT_CHARS: usize = 4_000;
 const REDUCED_REASONING_CHARS: usize = 1_000;
@@ -43,20 +33,12 @@ impl Agent {
         self.compaction_pressure()
             .is_some_and(|(context, suffix, limit, reserve)| {
                 let size = context.saturating_add(suffix);
-                // Compacting again is worth it only once the conversation has grown by a fifth of
-                // the limit since the last compaction: a summary that left the history at that
-                // size would otherwise compact before every step, each time to the same result.
+
                 size > limit - reserve && size >= self.compact_floor + limit / 5
             })
     }
 
-    /// Why compaction is or isn't due: billed context and estimated suffix against the limit
-    /// minus room for one reply (capped at a quarter of the limit, since the output cap already
-    /// fits each request into the window). The log keeps these numbers at each compaction so a
-    /// session that compacts too often shows which part forced it. `None` at limit 0 (off).
     pub(super) fn compaction_pressure(&self) -> Option<(u64, u64, u64, u64)> {
-        // A share of the window by default, an explicit `compact_at` instead, and never above
-        // 85%, where the reply and the framing overhead start to squeeze the request.
         let limit = match self.client.model.context_window {
             Some(window) => self
                 .settings
@@ -79,8 +61,6 @@ impl Agent {
         Some((self.stats.context, suffix, limit, reserve))
     }
 
-    /// Replaces the conversation with the user's prompts, word for word, and a summary of
-    /// the work. The only time earlier messages change.
     pub async fn compact(&mut self, focus: Option<&str>) -> Result<()> {
         self.compact_with(focus, CompactMode::Full).await
     }
@@ -91,13 +71,11 @@ impl Agent {
         mode: CompactMode,
     ) -> Result<()> {
         (self.sink)(Event::Notice("Compacting the conversation…".into()));
-        // Taken before the summary request accounts its own usage over these numbers.
+
         let pressure = self.compaction_pressure().unwrap_or_default();
         self.summarize(focus, mode, pressure).await
     }
 
-    /// Asks the model for a summary and replaces the conversation with it, as `compact_with`
-    /// describes; `pressure` is what the log keeps as the compaction's cause.
     async fn summarize(
         &mut self,
         focus: Option<&str>,
@@ -116,14 +94,12 @@ impl Agent {
         }
         let instruction = json!({"role": "user", "content": instruction});
         request.push(instruction.clone());
-        // The summary goes through the backup like any other request, its retries shown and
-        // logged; only its text isn't streamed, since it isn't a reply to the user.
+
         let mut unsettled = super::request::Unsettled::new(&self.session, Some("compaction"));
         let reply = match self
             .complete_with_fallback(&request, false, &mut unsettled)
             .await
         {
-            // Too long to be read even to summarize it: summarize it with its bulk cut.
             Err(error) if mode == CompactMode::Full && is_overflow(&error) => {
                 request = reduced(&self.messages);
                 request.push(instruction);
@@ -136,10 +112,6 @@ impl Agent {
         let mut reply = reply?;
         self.account_summary(&reply)?;
         if reply.text.trim().is_empty() {
-            // Asked once more before the compaction is dropped: the next try waits for the
-            // history to grow a fifth of the limit, and tools ride along with every request
-            // meanwhile. The follow-up is built on the request alone, so the history stays as
-            // it was whatever the model answers.
             let again = summary_follow_up(&request, &reply);
             let mut unsettled = super::request::Unsettled::new(&self.session, Some("compaction"));
             let second = self
@@ -170,10 +142,11 @@ impl Agent {
             self.session.record(
                 &json!({"type": "warn", "message": format!("Compaction: the model {instead}, though asked twice.")}),
             )?;
-            bail!("the model {instead}, though asked twice, so the conversation was left as it was");
+            bail!(
+                "the model {instead}, though asked twice, so the conversation was left as it was"
+            );
         }
-        // The steps kept as they were follow the summary; a request typed inside them stays
-        // there, so it is not listed with the earlier ones as well.
+
         let tail_from = tail_start(&self.messages, self.tail_budget(limit));
         let (old, tail) = self
             .messages
@@ -191,7 +164,6 @@ impl Agent {
         let requests: String = kept
             .iter()
             .map(|prompt| {
-                // What a cut takes is the user's own words: the whole request stays readable.
                 let saved = cut_at(prompt).and_then(|_| tools::spill(&self.ctx, "request", prompt));
                 format!(
                     "<request>\n{}\n</request>\n",
@@ -224,15 +196,14 @@ impl Agent {
             "type": "compaction",
             "cause": {"context": context, "suffix": suffix, "limit": limit, "reserve": reserve, "kept_chars": kept_chars, "kept_messages": kept_messages},
             "messages": messages,
-            // The calls that set the task list are gone from `messages`: a resume reads it here.
+
             "todos": self.todos,
-            // The size the compacted history can't shrink below, measured now so a resume
-            // picks it up: the session's own floor doesn't survive the log.
+
+
             "floor": estimate_tokens(&messages),
         }))?;
         self.messages = Rc::new(messages);
-        // The reminders for plan, swarm and reply mode, the goal and the other sessions went with
-        // the old messages: the next step tells the model again what is still on.
+
         self.plan_announced = false;
         self.swarm_announced = false;
         self.swarm_cap.set(0);
@@ -241,9 +212,7 @@ impl Agent {
         self.goal_announced = None;
         self.model_announced = None;
         self.peers_announced.clear();
-        // The repeat breaker refuses a call because the model already has its result, and a
-        // nested instruction file is named once because the reminder stays in view: neither
-        // holds once the messages are gone.
+
         self.repeats.clear();
         self.near_repeats.clear();
         self.instructions.forget_told();
@@ -252,12 +221,12 @@ impl Agent {
         if let Some(note) = self.held_state_note() {
             self.push(json!({"role": "user", "content": note}))?;
         }
-        // A child's step never announces plan mode, so a child in it hears it again here.
+
         if self.depth > 0 && self.controls.plan.get() {
             self.push(json!({"role": "user", "content": super::subagent::CHILD_PLAN_ON}))?;
             self.plan_announced = true;
         }
-        // The pair's executor may delegate; every other child was told it can't.
+
         if self.depth > 0 && !self.pair_exec {
             self.push(json!({"role": "user", "content": super::subagent::CHILD_REMINDER}))?;
         }
@@ -265,7 +234,6 @@ impl Agent {
         Ok(())
     }
 
-    /// Counts a summary request's reply: one request made, its usage billed and logged.
     fn account_summary(&mut self, reply: &Reply) -> Result<()> {
         self.stats.requests += 1;
         self.account(
@@ -278,9 +246,6 @@ impl Agent {
         )
     }
 
-    /// How much of the newest history a compaction keeps word for word, in estimated tokens:
-    /// `KEPT_TAIL_TOKENS`, at most a tenth of `limit` (0: compaction is off, so no such bound)
-    /// and at most a quarter of the history, so a compaction always shrinks it.
     fn tail_budget(&self, limit: u64) -> u64 {
         let whole = estimate_tokens(self.messages.get(1..).unwrap_or_default());
         let cap = match limit {
@@ -290,11 +255,6 @@ impl Agent {
         cap.min(whole / 4)
     }
 
-    /// Where a fresh compaction leaves the accounting: the next request starts the count over,
-    /// and the size the history can't compact below is remembered, so proactive compaction
-    /// waits for real growth instead of running again before every step. When that size alone
-    /// is over `limit` (0: compaction is off), one notice says it can't shrink further. The
-    /// turn's prompt is in the summary now, so it can no longer be taken back.
     pub(super) fn after_compaction(&mut self, limit: u64) {
         self.pending_prompt = None;
         self.stats.context = 0;
@@ -309,23 +269,16 @@ impl Agent {
     }
 }
 
-/// The result each call of a reply that should have been the summary gets.
 pub(super) const SUMMARY_NOT_RUN: &str = "Not run: this request asks for the summary as text. Write the summary now, without calling any tool.";
 
-/// What the model hears when its reply to the summary request carried no text.
 pub(super) const EMPTY_SUMMARY: &str = "<system-reminder>Your reply to the summary request was empty. Write the summary now, as plain text in your reply, without calling any tool.</system-reminder>";
 
-/// The request that asks once more for a summary: the summary request, then the reply as the
-/// history would have stored it, so its reasoning, signatures and `extra_content` replay
-/// exactly as sent, with each call answered as not run, or a reminder when it wrote nothing.
 pub(super) fn summary_follow_up(request: &[Value], reply: &Reply) -> Vec<Value> {
     let calls: Vec<(String, ToolCall)> = reply
         .tool_calls
         .iter()
         .enumerate()
         .map(|(n, call)| {
-            // Not `unique_id`: nothing here reaches the history, so an ID the next reply
-            // reuses stays free to be stored as it came.
             let id = if call.id.is_empty() {
                 format!("call_{}", n + 1)
             } else {
@@ -348,9 +301,6 @@ pub(super) fn summary_follow_up(request: &[Value], reply: &Reply) -> Vec<Value> 
     again
 }
 
-/// `messages` with their bulk cut for a reduced summary request. The system prompt and recent
-/// text stay verbatim; old prose keeps both ends, and old signed reasoning is dropped rather
-/// than edited. This reduces the request conservatively, without promising a token-level fit.
 pub(super) fn reduced(messages: &[Value]) -> Vec<Value> {
     let recent_from = messages.len().saturating_sub(REDUCED_RECENT_MESSAGES);
     messages
@@ -401,8 +351,6 @@ pub(super) fn reduced(messages: &[Value]) -> Vec<Value> {
                 }
             }
             if role == "assistant" {
-                // Reasoning is replayed verbatim. An oversized old reasoning bundle is dropped
-                // as one bundle, never truncated or left inconsistent with its signed items.
                 let reasoning_size = crate::llm::REASONING_KEYS
                     .iter()
                     .map(|key| message.get(*key).map_or(0, |value| value.to_string().len()))
@@ -429,7 +377,6 @@ fn reduce_text(text: &mut String, limit: usize) {
     }
 }
 
-/// Cuts the middle so both the request and constraints often placed at the end survive.
 fn cut_middle(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_string();

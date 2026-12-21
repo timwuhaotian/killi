@@ -1,19 +1,15 @@
-//! The system prompt, built once per session and never re-rendered.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::home;
 use crate::skills::Skills;
 
-/// The built-in guidance: who the agent is and how it works. `[prompt] system` in the config
-/// replaces it; the environment, instruction files, memory and skills always follow it.
 pub const DEFAULT: &str = include_str!("prompt/system.md");
 
 pub struct SystemPrompt {
     pub text: String,
     pub instruction_files: Vec<PathBuf>,
-    /// Estimated at four characters per token.
+
     pub instruction_tokens: usize,
 }
 
@@ -51,7 +47,6 @@ pub fn build(cwd: &Path, skills: &Skills, guidance: &str, memory: &[String]) -> 
     }
 }
 
-/// The working directory's entries, folders marked with `/`, honoring .gitignore; at most 50.
 fn top_level(cwd: &Path) -> String {
     const MAX: usize = 50;
     let mut names: Vec<String> = ignore::WalkBuilder::new(cwd)
@@ -80,8 +75,6 @@ fn top_level(cwd: &Path) -> String {
     listing
 }
 
-/// `~/.agents/AGENTS.md`, then for each directory from the git root down to `cwd` its
-/// `AGENTS.md`, or `CLAUDE.md` (with `@file` lines expanded) when there is no `AGENTS.md`.
 fn instruction_files(cwd: &Path) -> Vec<(PathBuf, String)> {
     let mut found = Vec::new();
     if let Some(global) = first_existing(&home().join(".agents"), &["AGENTS.md", "agents.md"]) {
@@ -132,7 +125,6 @@ fn push_nonempty(found: &mut Vec<(PathBuf, String)>, path: PathBuf, content: Str
     }
 }
 
-/// Replaces lines that are exactly `@path` with that file's contents, one level deep.
 fn expand_imports(dir: &Path, text: &str) -> String {
     text.lines()
         .map(|line| match line.trim().strip_prefix('@') {
@@ -149,8 +141,6 @@ fn expand_imports(dir: &Path, text: &str) -> String {
         .join("\n")
 }
 
-/// The local date as `YYYY-MM-DD`. Told to the model as a reminder instead of living in
-/// the system prompt, which is fixed at startup and would go stale.
 pub(crate) fn today() -> String {
     // SAFETY: `time` and `localtime_r` only write to the locals passed in.
     let tm = unsafe {
@@ -268,17 +258,13 @@ mod tests {
     }
 }
 
-/// Instruction files beyond the system prompt: nested `AGENTS.md` files found as the agent
-/// works in subfolders, and loaded ones that change on disk. Both reach the model as appended
-/// reminders, so the system prompt and its cache stay as they are.
 #[derive(Clone, Default)]
 pub struct Instructions {
     root: PathBuf,
     known: std::collections::HashSet<PathBuf>,
     found: Vec<String>,
     loaded: Vec<(PathBuf, Option<std::time::SystemTime>)>,
-    /// The user's memory, watched so a change made outside this session is noticed: the memory
-    /// section of the system prompt was built when the session started.
+
     memory: (PathBuf, Option<std::time::SystemTime>),
 }
 
@@ -298,7 +284,6 @@ impl Instructions {
         }
     }
 
-    /// Notes any AGENTS.md between the project root and `path` that the model hasn't seen.
     pub fn touched(&mut self, path: &Path) {
         let Ok(relative) = path.strip_prefix(&self.root) else {
             return;
@@ -320,10 +305,6 @@ impl Instructions {
         std::mem::take(&mut self.found)
     }
 
-    /// Forgets which nested files the model was already told of, so the next path under one
-    /// names it again: for a conversation that no longer holds those reminders, because a
-    /// compaction took them or a subagent starts without its parent's history. Files found
-    /// but not yet told stay waiting.
     pub fn forget_told(&mut self) {
         self.known = self
             .loaded
@@ -333,7 +314,6 @@ impl Instructions {
             .collect();
     }
 
-    /// Loaded instruction files that changed since the last check.
     pub fn changed(&mut self) -> Vec<String> {
         let mut changed = Vec::new();
         for (path, seen) in &mut self.loaded {
@@ -346,7 +326,6 @@ impl Instructions {
         changed
     }
 
-    /// Whether the user's memory changed since this session read it.
     pub fn memory_changed(&mut self) -> bool {
         let now = modified(&self.memory.0);
         if now != self.memory.1 {
@@ -357,8 +336,6 @@ impl Instructions {
         }
     }
 
-    /// Takes the memory's current stamp after this session wrote it, so the write isn't
-    /// reported back as someone else's edit.
     pub fn refresh_memory(&mut self) {
         self.memory.1 = modified(&self.memory.0);
     }

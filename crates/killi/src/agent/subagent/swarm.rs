@@ -1,15 +1,9 @@
-//! An `agent_swarm` call: one subagent per item, run as a group and reported in item order.
-
 use crate::swarm;
 
 use super::group::{Step, steered};
 use super::*;
 
 impl Agent {
-    /// Runs an `agent_swarm` call: one fresh subagent per item, `swarm_parallel` at a time,
-    /// bounded by the turn's total swarm budget, with every report in item order. In
-    /// orchestrate mode, or once the user sends a message, the swarm goes on in the background
-    /// as one task. The report is returned as history stores it (see `post_hook`).
     pub(in crate::agent) async fn run_swarm(&mut self, id: &str, call: &ToolCall) -> tools::Output {
         let (mut report, args) = self.swarm_call(id, call).await;
         match args {
@@ -19,8 +13,6 @@ impl Agent {
         report
     }
 
-    /// Runs a swarm and returns its raw report, with the call's arguments once its PreToolUse
-    /// hooks let it start and it ran or moved to the background.
     async fn swarm_call(&mut self, id: &str, call: &ToolCall) -> (tools::Output, Option<Value>) {
         self.stats.tool_calls += 1;
         let args = match parse_args(call) {
@@ -70,8 +62,7 @@ impl Agent {
                 prompt,
             ));
         }
-        // Persisted as the swarm runs, so an interruption or a resume keeps what finished
-        // instead of running the whole swarm again; a failure here only loses the resume.
+
         let logs: Vec<String> = jobs
             .iter()
             .map(|job| match job {
@@ -115,7 +106,6 @@ impl Agent {
                 Step::Ended(Some(done)) => done,
                 Step::Ended(None) => break,
                 Step::Steered => {
-                    // The call is answered by the task it moved to, not by partial results.
                     self.partial_swarm = None;
                     let report = self.move_swarm(crew, &description, &items, &logs, true, since);
                     return (report, Some(args));
@@ -149,8 +139,6 @@ impl Agent {
         (report, Some(args))
     }
 
-    /// Hands a swarm to the background as one task that reports every item in order when the
-    /// last member ends.
     fn move_swarm(
         &mut self,
         mut crew: Crew,
@@ -197,8 +185,6 @@ impl Agent {
     }
 }
 
-/// The swarm's log names with the ones that never started left empty, so the report doesn't
-/// point at a log with nothing in it.
 fn unrun_logs(logs: Vec<String>, unrun: &[usize]) -> Vec<String> {
     logs.into_iter()
         .enumerate()
@@ -212,12 +198,8 @@ fn unrun_logs(logs: Vec<String>, unrun: &[usize]) -> Vec<String> {
         .collect()
 }
 
-/// What a member still working says in the report of a swarm stopped under it.
 const STOPPED_MEMBER: &str = "Stopped with its task before it finished.";
 
-/// A swarm's work as one background task: every member run to its end and reported in item
-/// order. With it comes the report of the members that have ended so far, for a task stopped
-/// before the rest did.
 pub(in crate::agent) fn swarm_work(
     mut crew: Crew,
     ctx: Rc<tools::Context>,

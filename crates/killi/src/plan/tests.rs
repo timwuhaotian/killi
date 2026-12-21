@@ -4,7 +4,6 @@ fn bash_allowed(command: &str, extra: &[String]) -> bool {
     bash_refused(command, extra).is_none()
 }
 
-/// The words plan mode checks in one segment, braces expanded.
 fn expanded(segment: &str) -> Option<Vec<String>> {
     let budget = &mut braces::Budget::new(segment.len());
     Some(
@@ -75,8 +74,6 @@ fn config_can_allow_more() {
 
 #[test]
 fn quoted_separators_are_text() {
-    // Session 1795366373-9223: plan mode named `run` and `approval`, the halves of
-    // a quoted alternation, and the counts were dropped.
     for command in [
         "grep -E 'agent|run|approval' src",
         "rg 'a;b' src",
@@ -806,7 +803,7 @@ fn one_brace_budget_covers_the_whole_command() {
     for input in &inputs {
         assert!(!bash_allowed(input, &[]));
     }
-    // About 15 ms each in a release build; the per-segment budget took seconds.
+
     let limit = if cfg!(debug_assertions) { 3000 } else { 300 };
     assert!(
         started.elapsed() < std::time::Duration::from_millis(limit),

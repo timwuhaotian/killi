@@ -1,6 +1,3 @@
-//! The event loop: killi takes a prompt, runs a turn, draws, and waits for the next one,
-//! until the user quits.
-
 use super::*;
 
 pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
@@ -26,7 +23,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
         None => (None, None),
     };
     controls.here = live.as_ref().map(|l| Rc::new(l.here()));
-    // Subagents the agent moves to the background come here to be polled.
+
     let (bg_tx, bg_rx) = mpsc::unbounded_channel();
     controls.background.borrow_mut().attach(bg_tx);
     let fullscreen = wants_fullscreen(
@@ -43,13 +40,13 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     };
     text::init_theme(config.ui.theme.as_deref(), ground);
     let mut session = Setup::new(config, &cwd, start.model.as_deref(), true).await?;
-    // The log parses once: the items below replay from the same load the resume moves.
+
     let mut start_replayed = Vec::new();
     let mut start_recap = None;
     let resumed = match &start.resume {
         Some(log) => match crate::session::Session::resume(log) {
             Ok(opened) => Some(opened),
-            // Another killi in this folder took the cut-off session first.
+
             Err(_) if start.cut_off => None,
             Err(e) => return Err(e),
         },
@@ -73,8 +70,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     app.live_sync(&agent);
     app.entries = entries(&session);
     app.show_model(&agent, session.config());
-    // Only once killi has a model to start on: a broken config ends on the reason instead,
-    // and an unconfigured session starts on /provider without a terminal prompt first.
+
     if !app.needs_provider {
         crate::config::command_guide_if_first()?;
     }
@@ -102,7 +98,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
             app.show_saved_recap(&saved);
         }
         app.resume_background(&mut agent);
-        // What the resume itself noted, such as a different folder or skipped log lines.
+
         show_events(&mut app, &mut rx);
         if start.cut_off {
             app.notice("Continued the session that ended without /exit; /new starts a fresh one.");
@@ -114,9 +110,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     app.draw()?;
 
     let mut keys = EventStream::new();
-    // A caller (an agent manager) may have started killi with a prompt: send it as the first
-    // turn instead of waiting for a key. With no model configured yet, or when the session
-    // picker is open, it waits in the prompt instead.
+
     if let Some(prompt) = start
         .initial_prompt
         .as_ref()
@@ -142,7 +136,6 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     }
     loop {
         let Some(input) = app.read_input(&mut keys).await? else {
-            // Ctrl+C twice or Ctrl+D on an empty prompt: leaving still waits for the goal.
             if let Some(note) = crate::goal::blocks("Quitting", agent.goal()) {
                 app.notice(&note);
                 app.draw()?;
@@ -156,13 +149,9 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
             flush_recap(&mut app, &mut agent);
             break;
         };
-        // An auto recap shown while idle belongs to this log, not to the session an
-        // input below may switch to.
+
         flush_recap(&mut app, &mut agent);
-        // A /pair setup waits for its next pick; a prompt sent before the task step means
-        // the user moved on, so the setup is cancelled and the prompt goes to the session.
-        // Anything else leaves the setup alone: a later prompt either kicks the pair off
-        // or cancels it, and /pair itself manages it.
+
         let setup_dropped = app.pair_setup.as_ref().is_some_and(|setup| {
             matches!(&input, Input::Prompt(..)) && setup.step != PairStep::Task
         });
@@ -191,7 +180,6 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                     )
                     .await?;
                 } else if agent.pair_active() {
-                    // The pair is paused: interject and drive on.
                     if let Some(ctl) = agent.pair_ctl() {
                         ctl.interject
                             .borrow_mut()
@@ -363,8 +351,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                 let alias = alias.trim().to_string();
                 let cleared =
                     alias.is_empty() || matches!(alias.as_str(), "none" | "off" | "clear");
-                // The pick is validated before it is saved, so the config never names a model
-                // it can't run on.
+
                 let client = if cleared {
                     Ok(None)
                 } else {
@@ -406,8 +393,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
             Input::Advisor(alias) => app.advisor_pick(&mut agent, &mut session, alias.trim()),
             Input::Theme(arg) => {
                 let name = arg.trim().to_lowercase().replace([' ', '_'], "-");
-                // A pick the picker previewed is already showing; saving it is still a pick,
-                // not a switch to the theme already in use.
+
                 let previewed_from = app.theme_before_preview.take();
                 if !text::THEMES.iter().any(|(known, _)| *known == name) {
                     let names: Vec<&str> = text::THEMES.iter().map(|(known, _)| *known).collect();
@@ -559,8 +545,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                     if let Err(e) = agent.set_thinking(Thinking::parse(&effort)) {
                         app.error_report(&e);
                     }
-                    // The pick is the model's `default_effort` in the config file, so the next
-                    // session on this model — and a /model switch in this one — starts on it.
+
                     session.set_effort(&alias, &effort);
                     let path = crate::config::killi_home().join("config.toml");
                     if let Err(e) = crate::config::set_model_effort(&path, &alias, &effort) {
@@ -590,14 +575,12 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     agent.session.mark_exit();
     agent.session_end("exit").await;
     drop(terminal);
-    // A terminal closed under killi takes stdout with it: these lines are a courtesy, so a
-    // failed write is dropped rather than turned into a panic on the way out.
+
     if let Some(note) = stopped_note(&stopped) {
         let _ = writeln!(stdout(), "{DIM}{note}{RESET}");
     }
     agent.discard_if_unused();
     if !agent.user_prompts().is_empty() {
-        // The command on its own line, so a triple-click or a drag copies it alone.
         let _ = writeln!(
             stdout(),
             "{DIM}To continue this session:{RESET}\n{}",

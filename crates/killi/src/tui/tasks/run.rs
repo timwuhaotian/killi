@@ -1,14 +1,8 @@
-//! A task's agent at work: run to its report, its final line read for where the task stands,
-//! and its steps sent to the streams that follow it.
-
 use tokio::sync::{mpsc, oneshot};
 
 use super::super::*;
 use crate::agent::Aside;
 
-/// Runs a task's agent to its report: this session's own model and tools on a prompt of its own,
-/// in a log of its own. It stops when `killi cancel` asks for it or when its time is up, and
-/// either way comes back with where the task stands.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_peer_task(
     view: Rc<RefCell<live::TaskView>>,
@@ -52,7 +46,7 @@ pub(super) async fn run_peer_task(
             Err(format!("it didn't finish within {}s", timeout.as_secs()))
         }
     };
-    // Dropping the agent otherwise leaves whatever it started in the background running.
+
     agent.stop_tasks();
     agent.session_end("peer task").await;
     let mut view = view.borrow_mut();
@@ -71,7 +65,7 @@ pub(super) async fn run_peer_task(
             } else {
                 live::TaskState::Failed
             };
-            // `killi cancel` already said why; a failure explains itself.
+
             if !canceled {
                 view.message = Some(why);
             }
@@ -80,10 +74,6 @@ pub(super) async fn run_peer_task(
     id
 }
 
-/// Where a task stands once its agent replied, with the reason it isn't completed and its
-/// report. Its final line says, except that a reply the step limit cut short is no finished
-/// task however it ends: it fails unless it asks the sender something, and its report says
-/// where it stopped.
 pub(super) fn ended_with(text: String, stop: Stop) -> (live::TaskState, Option<String>, String) {
     let (state, message) = outcome_of(&text);
     if stop != Stop::StepLimit {
@@ -104,12 +94,6 @@ pub(super) fn ended_with(text: String, stop: Stop) -> (live::TaskState, Option<S
     )
 }
 
-/// Where a task's final line puts it: `Status: blocked` or `waiting` needs an answer from the
-/// session that sent it, which comes as a new task; anything else that isn't `ready` is a
-/// failure the report explains. Models dress the line up — in backticks or bold, capitalized,
-/// with a full stop or a colon after the word, with blank lines under it — so it is read
-/// without its decoration: a failure that passed for a finished task would exit `killi send`
-/// with success.
 pub(super) fn outcome_of(text: &str) -> (live::TaskState, Option<String>) {
     let decoration = |c: char| c.is_whitespace() || matches!(c, '`' | '*' | '_' | '>' | '#');
     let last = text
@@ -148,9 +132,6 @@ pub(super) fn outcome_of(text: &str) -> (live::TaskState, Option<String>) {
     }
 }
 
-/// A task's events as its `--follow` streams see them: one line per step it takes. The model's
-/// prose arrives as deltas, so it is not streamed; the report at the end is. The step also lands
-/// in the task's own record, so a stream that joins mid-step says what it is on.
 fn task_sink(
     watchers: Rc<RefCell<Vec<mpsc::UnboundedSender<String>>>>,
     view: Rc<RefCell<live::TaskView>>,
@@ -165,7 +146,6 @@ fn task_sink(
     }
 }
 
-/// One event to every stream reading the task, dropping the ones that stopped reading.
 fn send_event(
     watchers: &Rc<RefCell<Vec<mpsc::UnboundedSender<String>>>>,
     state: live::TaskState,

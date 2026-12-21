@@ -1,6 +1,5 @@
 use super::*;
 
-/// What the slash menu searches: the commands, then every skill not named like one.
 pub(super) fn entries(session: &Setup) -> Vec<Entry> {
     let commands = COMMANDS.iter().map(|c| Entry {
         name: c.name.to_string(),
@@ -25,16 +24,12 @@ pub(super) fn entries(session: &Setup) -> Vec<Entry> {
 
 pub(super) struct Command {
     pub(super) name: &'static str,
-    /// Other names the menu finds it by. `/q`, `/h` and `/?` work too, unlisted.
+
     pub(super) aliases: &'static [&'static str],
     pub(super) args: &'static str,
     pub(super) about: &'static str,
 }
 
-/// What a submitted prompt is: a shell command when it starts with `!`, a command when
-/// it starts with `/`, else a message to the model.
-/// The images pasted into it go along either way, since a skill's request can hold one;
-/// a shell command drops them, as a shell takes no images.
 pub(super) fn submission(text: String, images: Vec<Image>) -> Option<Input> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -47,8 +42,7 @@ pub(super) fn submission(text: String, images: Vec<Image>) -> Option<Input> {
         let (name, arg) = command
             .split_once(char::is_whitespace)
             .unwrap_or((command, ""));
-        // No command or skill has a `/` in its name: `/Users/me/app.log says what?` is a
-        // message that opens with a path.
+
         if name.contains('/') {
             return Some(Input::Prompt(text, images));
         }
@@ -61,16 +55,12 @@ pub(super) fn submission(text: String, images: Vec<Image>) -> Option<Input> {
     Some(Input::Prompt(text, images))
 }
 
-/// Whether `name` is a built-in command or one of its aliases, not a skill.
 pub(super) fn is_command(name: &str) -> bool {
     COMMANDS
         .iter()
         .any(|c| c.name == name || c.aliases.contains(&name))
 }
 
-/// Whether choosing the menu's item at `index` sends the prompt: a built-in command at the start
-/// does, unless it needs an argument (`/btw <question>`); a skill stays in the prompt so a request
-/// can follow it.
 pub(super) fn runs_at_once(menu: &Suggestions, index: usize) -> bool {
     let name = menu.items[index].value.as_str();
     let needs_argument = COMMANDS
@@ -79,8 +69,6 @@ pub(super) fn runs_at_once(menu: &Suggestions, index: usize) -> bool {
     menu.fill == Fill::Command && menu.start == 0 && is_command(name) && !needs_argument
 }
 
-/// The commands that also work while the agent works: they need nothing the running turn holds,
-/// except /effort, which waits for the turn to end (see `App::effort_after_turn`).
 pub(super) const BUSY_COMMANDS: &[&str] = &[
     "btw",
     "plan",
@@ -94,7 +82,6 @@ pub(super) const BUSY_COMMANDS: &[&str] = &[
     "effort",
 ];
 
-/// The effort `arg` names among those `model` takes, or what to tell the user.
 pub(super) fn effort_named(model: &str, efforts: &[&str], arg: &str) -> Result<String, String> {
     let effort = arg.trim().to_lowercase();
     if efforts.contains(&effort.as_str()) {
@@ -112,7 +99,6 @@ pub(super) fn effort_named(model: &str, efforts: &[&str], arg: &str) -> Result<S
     }
 }
 
-/// The built-in commands, in the order the menu lists them.
 pub(super) const COMMANDS: &[Command] = &[
     Command {
         name: "provider",
@@ -340,8 +326,6 @@ pub(super) const KEYS: &[(&str, &str)] = &[
 ];
 
 impl App {
-    /// Runs a command that needs only the screen and this folder, so it also works while the
-    /// agent does (see `BUSY_COMMANDS`). False when `name` with `arg` isn't one of those.
     pub(super) fn run_local(&mut self, name: &str, arg: &str) -> bool {
         match (name, arg) {
             ("help" | "h" | "?", _) => self.help(),
@@ -404,8 +388,6 @@ impl App {
         self.last_kind = Kind::None;
     }
 
-    /// A /btw answer, with the question it answers; it isn't part of the conversation. It is
-    /// printed as one block, at the end of the model's paragraph if one is streaming.
     pub(super) fn show_aside(&mut self, question: &str, answer: Result<(String, Usage)>) {
         self.aside = None;
         let (text, usage) = match answer {
@@ -425,8 +407,6 @@ impl App {
         self.release_asides(false);
     }
 
-    /// A recap, printed as a block of its own with what asking for it cost. Kept for
-    /// the log: the main loop saves it once it holds the agent again.
     pub(super) fn show_recap(&mut self, text: &str, usage: &Usage) {
         let cached = usage.cached * 100 / usage.prompt.max(1);
         let note = format!("{} in · {cached}% cached", short(usage.prompt));
@@ -437,7 +417,6 @@ impl App {
         self.release_asides(true);
     }
 
-    /// The recap a resume kept, printed without asking again; already in the log.
     pub(super) fn show_saved_recap(&mut self, text: &str) {
         let text = text.to_string();
         self.held_asides.push(Line::block(move |width| {
@@ -446,16 +425,13 @@ impl App {
         self.release_asides(true);
     }
 
-    /// Prints the answered /btw blocks, unless the model is in the middle of a paragraph and
-    /// `force` is off: the block would cut it in two.
     pub(super) fn release_asides(&mut self, force: bool) {
         if self.held_asides.is_empty()
             || (!force && self.last_kind == Kind::Text && !self.held_blank)
         {
             return;
         }
-        // The block ends with its own blank row and the prose goes on as if it weren't there, so
-        // the next chunk of text keeps its leading spaces.
+
         let before = self.last_kind;
         for aside in std::mem::take(&mut self.held_asides) {
             self.begin(Kind::Note);
@@ -494,8 +470,6 @@ impl App {
         }
     }
 
-    /// Prints and copies what another agent needs to find this session: its id, the log's
-    /// path, a summary and the prompts so far.
     pub(super) fn share_session(&mut self, agent: &Agent) {
         let log = &agent.session.log_path;
         let id = log
@@ -522,7 +496,6 @@ impl App {
         self.notice("Copied to the clipboard. Paste it into another agent and it can read the whole session from the log.");
     }
 
-    /// Lists what was noted for later in this folder, numbered as `/later done N` counts them.
     fn show_later(&mut self) {
         let cwd = self.cwd.clone();
         let items = crate::later::list(&cwd);
@@ -541,7 +514,6 @@ impl App {
         self.notice("/later done N crosses one off.");
     }
 
-    /// Lists the user's memory, numbered as `/memory forget N` counts it.
     pub(super) fn show_memory(&mut self) {
         let items = crate::memory::list();
         self.begin(Kind::Note);
@@ -580,8 +552,6 @@ impl App {
         self.status.branch = Self::branch_of(&self.cwd);
     }
 
-    /// The branch for the status line, read where blocking is allowed: on this runtime two
-    /// git spawns would freeze keys, ticks and peer answers, so the wait happens off it.
     pub(super) async fn refresh_branch_async(&mut self) {
         if self.branch_at.is_some_and(|at| at.elapsed() < BRANCH_TTL) {
             return;
@@ -593,7 +563,6 @@ impl App {
         }
     }
 
-    /// The branch `cwd` is on, with a mark when it is dirty; None outside a repository.
     pub(super) fn branch_of(cwd: &Path) -> Option<String> {
         let git = |args: &[&str]| {
             std::process::Command::new("git")

@@ -1,13 +1,7 @@
-//! The status line: the parts that fit the window's width.
-
 use super::super::*;
 use super::status_layout;
 
 impl App {
-    /// The status line for `width` columns. Parts drop out from the least to the most useful as
-    /// the terminal narrows: the cache and token detail, the context bar, the branch, and last
-    /// the context figure, so the model and mode stay on screen at any width. `swarm`, then
-    /// `concise`, yield before the context figure does.
     pub(in crate::tui) fn status_line(&self, width: usize) -> String {
         if self.needs_provider {
             let mut head = vec!["no provider".to_string()];
@@ -45,7 +39,7 @@ impl App {
         if self.controls.plan.get() {
             head.push(format!("{LAGOON}plan mode{RESET}{DIM}"));
         }
-        // Shown while there's room, and given up in this order before the context figure.
+
         let yielding: Vec<String> = [
             self.controls
                 .swarm
