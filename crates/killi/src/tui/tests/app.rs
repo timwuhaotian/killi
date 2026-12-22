@@ -696,8 +696,21 @@ fn a_theme_preview_repaints_the_banner_still_on_screen() {
     app.history.banner_ends();
     seen.set("previewed");
     assert_eq!(app.history.rows(), ["before"], "laid out blocks are cached");
-    app.follow_theme_preview();
+    app.repaint_banner();
     assert_eq!(app.history.rows(), ["previewed"]);
+}
+
+#[test]
+fn the_banner_highlight_runs_once_and_an_expired_one_does_not_restart() {
+    let mut app = test_app();
+    app.banner_highlight = Some(Instant::now());
+    app.tick_banner();
+    assert!(app.banner_highlight.is_some());
+    app.banner_highlight = Some(Instant::now() - Duration::from_secs(3));
+    app.tick_banner();
+    assert!(app.banner_highlight.is_none());
+    app.tick_banner();
+    assert!(app.banner_highlight.is_none());
 }
 
 #[tokio::test(flavor = "current_thread")]

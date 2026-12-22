@@ -30,10 +30,10 @@ impl App {
                     shorten_path(&tilde(&self.cwd), room)
                 ),
             ];
-            rows.extend(banner::render(width, &side));
+            rows.extend(banner::render(width, &side, None));
         } else {
             rows.push(fit(
-                &format!("{} {DIM}· {name}{RESET}", banner::wordmark(version)),
+                &format!("{} {DIM}· {name}{RESET}", banner::wordmark(version, None)),
                 width,
             ));
         }

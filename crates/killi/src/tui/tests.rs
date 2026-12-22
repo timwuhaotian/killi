@@ -157,6 +157,7 @@ pub(super) fn test_app() -> App {
         input_rows: InputRows::default(),
         todo_rows: None,
         banner_resumed: false,
+        banner_highlight: None,
         idle_mark: None,
         mark_drawn: false,
         mark_rect: None,

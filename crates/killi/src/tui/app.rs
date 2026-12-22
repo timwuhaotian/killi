@@ -109,6 +109,7 @@ impl App {
             input_rows: InputRows::default(),
             todo_rows: None,
             banner_resumed: false,
+            banner_highlight: None,
             idle_mark: None,
             mark_drawn: false,
             mark_rect: None,
@@ -177,12 +178,13 @@ impl App {
         self.history.banner_starts();
         self.commit(String::new());
         let tall = self.height >= banner::COMPACT_ROWS;
+        let highlight = self.banner_highlight;
         let block = Line::block(move |width| {
             let version = env!("CARGO_PKG_VERSION");
             if banner::compact(width, tall) {
                 let cwd = shorten_path(&cwd, width.saturating_sub(7).max(20));
                 let mut rows = vec![
-                    banner::wordmark(version),
+                    banner::wordmark(version, highlight.map(|at| at.elapsed())),
                     model.clone(),
                     format!("{}{cwd}", label("folder")),
                 ];
@@ -199,7 +201,7 @@ impl App {
                 format!("{}{cwd}", label("folder")),
             ];
             side.extend(setup.iter().cloned());
-            banner::render(width, &side)
+            banner::render(width, &side, highlight.map(|at| at.elapsed()))
         });
         let render = match &block {
             Line::Block(render) => Some(render.clone()),
@@ -238,6 +240,16 @@ impl App {
             since.banner = self.pending.len();
         }
         self.idle_mark = (!resumed).then(Instant::now);
+    }
+
+    pub(super) fn tick_banner(&mut self) {
+        let Some(started) = self.banner_highlight else {
+            return;
+        };
+        self.repaint_banner();
+        if started.elapsed() >= banner::HIGHLIGHT_DURATION {
+            self.banner_highlight = None;
+        }
     }
 
     pub(super) fn redraw_banner(&mut self, agent: &Agent, session: &Setup, snapshots: &Snapshots) {
@@ -282,7 +294,7 @@ impl App {
         }
     }
 
-    pub(super) fn follow_theme_preview(&mut self) {
+    pub(super) fn repaint_banner(&mut self) {
         if self.fullscreen {
             self.history.repaint_banner();
             return;

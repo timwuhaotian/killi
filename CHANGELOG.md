@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.13.4 — 2026-12-22
+
+- Session-init and `/new` banners now run a ttfx-inspired specular highlight across the full logo or compact wordmark, then return to the normal gradient.
+
 ## 0.13.3 — 2026-12-21
 
 - Recap content now sits below its heading instead of sharing the heading row.

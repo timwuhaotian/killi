@@ -1,7 +1,9 @@
 use super::text::{self, BOLD, DIM, FAINT, RESET, SELECT, is_light, truecolor, width};
 
 pub(crate) mod embers;
+mod highlight;
 mod mark;
+pub use highlight::DURATION as HIGHLIGHT_DURATION;
 pub use mark::{Click, Place, mark, place};
 
 const LOGO: [&str; 6] = [
@@ -74,11 +76,14 @@ pub fn compact(columns: usize, tall: bool) -> bool {
     columns < COMPACT_COLUMNS || !tall
 }
 
-pub fn wordmark(version: &str) -> String {
+pub fn wordmark(version: &str, elapsed: Option<std::time::Duration>) -> String {
     let truecolor = truecolor();
     let mut out = String::new();
     for (i, c) in WORD.chars().enumerate() {
         let (r, g, b) = gradient(i as f32 / (WORD.len() - 1) as f32);
+        let (r, g, b) = elapsed.map_or((r, g, b), |elapsed| {
+            highlight::color((r, g, b), i, WORD.len(), elapsed)
+        });
         out.push_str(&format!("{BOLD}{}{c}", color(r, g, b, truecolor)));
     }
     format!("{out}{RESET} {DIM}{version}{RESET}")
@@ -193,7 +198,11 @@ pub fn bar(fraction: f32, cells: usize) -> String {
     out
 }
 
-pub fn render(columns: usize, side: &[String]) -> Vec<String> {
+pub fn render(
+    columns: usize,
+    side: &[String],
+    elapsed: Option<std::time::Duration>,
+) -> Vec<String> {
     if columns < LOGO_WIDTH {
         return side.to_vec();
     }
@@ -201,7 +210,7 @@ pub fn render(columns: usize, side: &[String]) -> Vec<String> {
     let logo: Vec<String> = LOGO
         .iter()
         .enumerate()
-        .map(|(y, row)| paint(row, y, truecolor))
+        .map(|(y, row)| paint(row, y, truecolor, elapsed))
         .collect();
     let room = columns.saturating_sub(LOGO_WIDTH + GAP.len());
     if room < 24 || side.iter().any(|line| width(line) > room) && room < 40 {
@@ -221,7 +230,7 @@ pub fn render(columns: usize, side: &[String]) -> Vec<String> {
     rows
 }
 
-fn paint(row: &str, y: usize, truecolor: bool) -> String {
+fn paint(row: &str, y: usize, truecolor: bool, elapsed: Option<std::time::Duration>) -> String {
     let mut out = String::new();
     for (x, c) in row.chars().enumerate() {
         if c == ' ' {
@@ -230,7 +239,16 @@ fn paint(row: &str, y: usize, truecolor: bool) -> String {
         }
         let (r, g, b) = gradient((x + 2 * y) as f32 / (LOGO_WIDTH + 2 * (LOGO.len() - 1)) as f32);
         let shade = if c == '█' { 1.0 } else { 0.5 };
-        out.push_str(&color(r * shade, g * shade, b * shade, truecolor));
+        let base = (r * shade, g * shade, b * shade);
+        let (r, g, b) = elapsed.map_or(base, |elapsed| {
+            highlight::color(
+                base,
+                x + LOGO.len() - 1 - y,
+                LOGO_WIDTH + LOGO.len() - 1,
+                elapsed,
+            )
+        });
+        out.push_str(&color(r, g, b, truecolor));
         out.push(c);
     }
     out.push_str(RESET);
@@ -453,7 +471,7 @@ mod tests {
             "too narrow for the setup lines beside it"
         );
         assert!(!compact(70, true));
-        let mark = wordmark("0.3.0");
+        let mark = wordmark("0.3.0", None);
         assert_eq!(width(&mark), WORD.len() + 1 + 5);
         assert!(mark.contains(BOLD) && mark.ends_with(RESET));
     }
@@ -482,15 +500,60 @@ mod tests {
     }
 
     #[test]
+    fn the_compact_wordmark_takes_the_same_sweep_and_settles() {
+        let still = wordmark("0.3.0", None);
+        let frame = wordmark("0.3.0", Some(std::time::Duration::from_millis(850)));
+        assert_ne!(frame, still);
+        assert_eq!(width(&frame), width(&still));
+        assert_eq!(unstyled(&frame), unstyled(&still));
+        assert_eq!(wordmark("0.3.0", Some(HIGHLIGHT_DURATION)), still);
+    }
+
+    #[test]
+    fn the_highlight_keeps_the_layout_and_settles_back() {
+        let side = vec!["killi 0.2.2".to_string(), "model  m".to_string()];
+        let still = render(100, &side, None);
+        for millis in [0, 350, 700, 1_100, 1_500, 1_900] {
+            let frame = render(100, &side, Some(std::time::Duration::from_millis(millis)));
+            assert_eq!(
+                frame.iter().map(|row| unstyled(row)).collect::<Vec<_>>(),
+                still.iter().map(|row| unstyled(row)).collect::<Vec<_>>(),
+                "{millis}ms"
+            );
+            assert!(frame.iter().all(|row| width(row) <= 100));
+            assert!(frame[1].ends_with(&side[0]));
+            assert!(frame[2].ends_with(&side[1]));
+            assert_eq!(frame.len(), still.len());
+        }
+        assert_ne!(
+            render(100, &side, Some(std::time::Duration::from_millis(700))),
+            still
+        );
+        assert_eq!(render(100, &side, Some(HIGHLIGHT_DURATION)), still);
+        assert_eq!(
+            render(
+                100,
+                &side,
+                Some(HIGHLIGHT_DURATION + std::time::Duration::from_secs(1))
+            ),
+            still
+        );
+        assert_eq!(
+            render(20, &side, Some(std::time::Duration::from_millis(700))),
+            side
+        );
+    }
+
+    #[test]
     fn side_lines_sit_beside_the_logo_or_under_it() {
         let side = vec!["killi 0.2.2".to_string(), "model  m".to_string()];
-        let wide = render(100, &side);
+        let wide = render(100, &side, None);
         assert_eq!(wide.len(), 6);
         assert!(wide[1].ends_with("killi 0.2.2") && wide[2].ends_with("model  m"));
         assert!(wide.iter().all(|row| width(row) <= 100));
-        let narrow = render(40, &side);
+        let narrow = render(40, &side, None);
         assert_eq!(narrow.len(), 8);
         assert_eq!(narrow[6], "killi 0.2.2");
-        assert_eq!(render(20, &side), side);
+        assert_eq!(render(20, &side, None), side);
     }
 }

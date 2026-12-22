@@ -322,6 +322,8 @@ pub(super) struct App {
 
     pub(super) banner_resumed: bool,
 
+    pub(super) banner_highlight: Option<Instant>,
+
     pub(super) idle_mark: Option<Instant>,
 
     pub(super) mark_drawn: bool,

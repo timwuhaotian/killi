@@ -224,7 +224,7 @@ impl App {
             _ => {}
         }
         if follow {
-            self.follow_theme_preview();
+            self.repaint_banner();
         }
         Idle::Continue
     }

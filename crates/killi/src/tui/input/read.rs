@@ -98,7 +98,8 @@ impl App {
                 }
 
 
-                _ = mark_frames.tick(), if self.idle_mark.is_some() && self.mark_drawn => {
+                _ = mark_frames.tick(), if self.banner_highlight.is_some() || self.idle_mark.is_some() && self.mark_drawn => {
+                    self.tick_banner();
                     if let Some(input) = self.take_wake() {
                         return Ok(Some(input));
                     }

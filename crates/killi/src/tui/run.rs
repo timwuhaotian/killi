@@ -78,7 +78,10 @@ where
                 let (question, _) = aside.take().expect("a question is asked");
                 app.show_aside(&question, answer);
             }
-            _ = tick.tick() => app.spinner += 1,
+            _ = tick.tick() => {
+                app.spinner += 1;
+                app.tick_banner();
+            },
             _ = edge.tick(), if app.edge_scrolling() => app.edge_scroll(),
         }
         if aside.is_none()
@@ -361,6 +364,7 @@ pub(super) async fn handle_command(
                     agent.session.mark_open();
                     app.show_model(agent, session.config());
                     app.wipe_screen();
+                    app.banner_highlight = Some(Instant::now());
                     app.banner(agent, session, snapshots, false);
                     app.notice(if saved {
                         "Started a new session. The last one is saved; /resume picks it up again."

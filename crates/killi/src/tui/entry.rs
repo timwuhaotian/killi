@@ -88,6 +88,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     if !fullscreen {
         app.locate();
     }
+    app.banner_highlight = Some(Instant::now());
     app.banner(&agent, &session, &snapshots, resuming);
     if app.needs_provider {
         app.onboarding();
