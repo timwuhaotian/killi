@@ -241,7 +241,10 @@ mod tests {
         )
         .unwrap();
         let config: Config = toml::from_str(&out).unwrap();
-        assert_eq!(config.models["example/gpt-4o"].capabilities, ["tool_use"]);
+        assert_eq!(
+            config.models["example/gpt-4o"].capabilities,
+            ["tool_use", "thinking_unsupported"]
+        );
     }
 
     #[test]

@@ -30,7 +30,13 @@ pub(super) fn prepare(
     }
     body.insert(
         "input".into(),
-        convert_input(history, model.images, &model.tool_names, &model.alias).into(),
+        convert_input(
+            history,
+            model.capabilities.image_in,
+            &model.tool_names,
+            &model.alias,
+        )
+        .into(),
     );
     let tools: Vec<Value> = tools
         .iter()

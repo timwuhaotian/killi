@@ -92,6 +92,67 @@ fn thinking_follows_the_model_and_ignores_a_former_global_effort() {
 }
 
 #[test]
+fn a_default_effort_of_off_degrades_on_an_always_thinking_model() {
+    let base = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"test/always\"]\nprovider = \"test\"\nmodel = \"always\"\ncapabilities = [\"tool_use\", \"thinking\", \"always_thinking\"]\ndefault_effort = \"off\"\n";
+    let model = toml::from_str::<super::Config>(base)
+        .unwrap()
+        .resolve(Some("test/always"))
+        .unwrap();
+    assert_eq!(model.thinking, super::Thinking::On);
+    crate::llm::Client::new(model).unwrap();
+
+    let declared =
+        toml::from_str::<super::Config>(&format!("{base}support_efforts = [\"low\", \"high\"]\n"))
+            .unwrap()
+            .resolve(Some("test/always"))
+            .unwrap();
+    assert_eq!(
+        declared.thinking,
+        super::Thinking::Effort("high".into()),
+        "a declared effort in the middle stands in for off"
+    );
+    crate::llm::Client::new(declared).unwrap();
+
+    let disabled = toml::from_str::<super::Config>(&format!("[thinking]\nenabled = false\n{base}"))
+        .unwrap()
+        .resolve(Some("test/always"))
+        .unwrap();
+    assert_ne!(disabled.thinking, super::Thinking::Off);
+
+    let plain = toml::from_str::<super::Config>(
+        "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"test/plain\"]\nprovider = \"test\"\nmodel = \"plain\"\ndefault_effort = \"off\"\n",
+    )
+    .unwrap()
+    .resolve(Some("test/plain"))
+    .unwrap();
+    assert_eq!(
+        plain.thinking,
+        super::Thinking::Off,
+        "a model that can stop thinking keeps effort off"
+    );
+}
+
+#[test]
+fn effort_choices_follow_the_capability_matrix() {
+    let base = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n";
+    let config: super::Config = toml::from_str(&format!(
+        "{base}\n[models.\"test/plain\"]\nprovider = \"test\"\nmodel = \"plain\"\ncapabilities = {{ tool_use = true, thinking = false }}\n\
+         [models.\"test/always\"]\nprovider = \"test\"\nmodel = \"always\"\ncapabilities = [\"tool_use\", \"thinking\", \"always_thinking\"]\n\
+         [models.\"test/legacy\"]\nprovider = \"test\"\nmodel = \"legacy\"\n"
+    ))
+    .unwrap();
+    assert_eq!(config.efforts("test/plain"), ["off"]);
+    assert_eq!(
+        config.efforts("test/always"),
+        ["on", "low", "medium", "high"]
+    );
+    assert_eq!(
+        config.efforts("test/legacy"),
+        ["off", "on", "low", "medium", "high"]
+    );
+}
+
+#[test]
 fn a_chatgpt_model_needs_no_key_and_speaks_responses() {
     let source = "[providers.plan]\ntype = \"chatgpt\"\n\n[models.\"plan/gpt-a\"]\nprovider = \"plan\"\nmodel = \"gpt-a\"\nmax_output_size = 1000\n";
     let config: super::Config = toml::from_str(source).unwrap();
@@ -170,6 +231,8 @@ fn signing_in_adds_the_provider_and_its_models_once() {
     );
     assert_eq!(model.support_efforts, ["low", "high"]);
     assert_eq!(model.capabilities, ["image_in", "thinking", "tool_use"]);
+    let capabilities = model.resolved_capabilities();
+    assert!(capabilities.image_in && capabilities.thinking && capabilities.tool_use);
     assert_eq!(
         config.resolve(None).unwrap().plan,
         Some(super::Plan::ChatGpt)
@@ -192,6 +255,232 @@ fn signing_in_adds_the_provider_and_its_models_once() {
         1,
         "the provider is reused: {more}"
     );
+}
+
+#[test]
+fn surface_resolution_rejects_missing_tools_without_blocking_text_only_roles() {
+    let source = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\
+                  [models.\"test/text\"]\nprovider = \"test\"\nmodel = \"text\"\ncapabilities = { tool_use = false }\n\
+                  [models.\"test/legacy\"]\nprovider = \"test\"\nmodel = \"legacy\"\n";
+    let config: super::Config = toml::from_str(source).unwrap();
+    assert!(!config.model_supports("test/text", super::Surface::Root));
+    assert!(!config.model_supports("test/text", super::Surface::Subagent));
+    assert!(!config.model_supports("test/text", super::Surface::Pair));
+    assert!(config.model_supports("test/text", super::Surface::Advisor));
+    assert!(config.model_supports("test/text", super::Surface::Utility));
+    assert!(
+        config
+            .resolve_for(Some("test/text"), super::Surface::Root)
+            .is_err()
+    );
+    assert!(
+        config
+            .resolve_for(Some("test/text"), super::Surface::Advisor)
+            .is_ok()
+    );
+    assert!(config.model_supports("test/legacy", super::Surface::Root));
+}
+
+#[test]
+fn catalog_sync_replaces_a_multiline_capability_value_whole() {
+    let source = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\
+                  [models.\"test/m\"]\nprovider = \"test\"\nmodel = \"m\"\n\
+                  capabilities = [\n  \"image_in\",\n  \"tool_use\",\n]\n\
+                  default_effort = \"high\"\n";
+    let updated = super::edit::with_model_field(
+        source,
+        "test/m",
+        "capabilities",
+        toml::Value::Array(vec![toml::Value::String("thinking".into())]),
+    )
+    .unwrap();
+    assert!(
+        updated.contains("capabilities = [\"thinking\"]"),
+        "{updated}"
+    );
+    assert!(updated.contains("default_effort = \"high\""), "{updated}");
+    assert!(!updated.contains("\"tool_use\","), "{updated}");
+    let _: Config = toml::from_str(&updated).unwrap();
+}
+
+#[test]
+fn catalog_metadata_can_disable_a_default_capability() {
+    let mut model = plan_model("gpt-plain");
+    model.tools = false;
+    model.thinking = false;
+    let (text, _, _, _) = super::with_models("", &chatgpt(vec![model])).unwrap();
+    let config: Config = toml::from_str(&text).unwrap();
+    assert!(!config.model_supports("chatgpt/gpt-plain", super::Surface::Root));
+    let model = &config.models["chatgpt/gpt-plain"];
+    assert!(!model.resolved_capabilities().tool_use);
+    assert!(!model.resolved_capabilities().thinking);
+}
+
+#[test]
+fn catalog_capabilities_are_written_and_user_toml_has_the_last_patch() {
+    let mut dynamic = plan_model("gpt-a");
+    dynamic.capabilities = super::CapabilityPatch {
+        image_in: Some(false),
+        fast: Some(super::Support::Supported),
+        persistent: Some(super::Support::Unsupported),
+        ..super::CapabilityPatch::default()
+    };
+    let (text, _, _, _) = super::with_models("", &chatgpt(vec![dynamic])).unwrap();
+    let config: super::Config = toml::from_str(&text).unwrap();
+    let capabilities = config.resolve(None).unwrap().capabilities;
+    assert!(!capabilities.image_in);
+    assert_eq!(capabilities.fast, super::Support::Supported);
+    assert_eq!(capabilities.persistent, super::Support::Unsupported);
+
+    let user: super::Config = toml::from_str(
+        "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\
+         [models.\"test/m\"]\nprovider = \"test\"\nmodel = \"m\"\n\
+         capabilities = { image_in = true, fast = \"unknown\", persistent = true }\n",
+    )
+    .unwrap();
+    let capabilities = user
+        .resolve(None)
+        .unwrap_or_else(|_| user.resolve(Some("test/m")).unwrap())
+        .capabilities;
+    assert!(capabilities.tool_use && capabilities.image_in && capabilities.thinking);
+    assert_eq!(capabilities.fast, super::Support::Unknown);
+    assert_eq!(capabilities.persistent, super::Support::Supported);
+}
+
+#[test]
+fn an_untouched_generated_entry_refreshes_both_capability_layers() {
+    let mut original = plan_model("gpt-a");
+    original.images = false;
+    let (text, _, _, _) = super::with_models("", &chatgpt(vec![original])).unwrap();
+    let (synced, _, _, added) =
+        super::with_models(&text, &chatgpt(vec![plan_model("gpt-a")])).unwrap();
+    assert!(added.is_empty());
+    let config: super::Config = toml::from_str(&synced).unwrap();
+    let model = &config.models["chatgpt/gpt-a"];
+    assert_eq!(model.capabilities, ["image_in", "thinking", "tool_use"]);
+    assert!(config.resolve(None).unwrap().capabilities.image_in);
+}
+
+#[test]
+fn a_generated_entry_with_feature_metadata_still_refreshes_user_capabilities() {
+    let mut original = plan_model("gpt-a");
+    original.capabilities = super::CapabilityPatch {
+        fast: Some(super::Support::Supported),
+        persistent: Some(super::Support::Unsupported),
+        ..super::CapabilityPatch::default()
+    };
+    let (text, _, _, _) = super::with_models("", &chatgpt(vec![original])).unwrap();
+    let config: super::Config = toml::from_str(&text).unwrap();
+    let model = &config.models["chatgpt/gpt-a"];
+    assert_eq!(model.capabilities, ["image_in", "thinking", "tool_use"]);
+    assert_eq!(
+        model.catalog_capabilities,
+        [
+            "image_in",
+            "thinking",
+            "tool_use",
+            "fast_supported",
+            "persistent_unsupported"
+        ]
+    );
+
+    let mut dropped = plan_model("gpt-a");
+    dropped.tools = false;
+    dropped.capabilities = super::CapabilityPatch {
+        fast: Some(super::Support::Supported),
+        ..super::CapabilityPatch::default()
+    };
+    let (synced, _, _, added) = super::with_models(&text, &chatgpt(vec![dropped])).unwrap();
+    assert!(added.is_empty());
+    let config: super::Config = toml::from_str(&synced).unwrap();
+    let model = &config.models["chatgpt/gpt-a"];
+    assert_eq!(
+        model.capabilities,
+        ["image_in", "thinking", "tool_use_unsupported"],
+        "the user layer follows the catalog when it drops tool use"
+    );
+    assert!(!config.model_supports("chatgpt/gpt-a", super::Surface::Root));
+}
+
+#[test]
+fn feature_metadata_still_keeps_a_hand_edited_user_capability_value() {
+    let mut original = plan_model("gpt-a");
+    original.capabilities = super::CapabilityPatch {
+        fast: Some(super::Support::Supported),
+        persistent: Some(super::Support::Unsupported),
+        ..super::CapabilityPatch::default()
+    };
+    let (text, _, _, _) = super::with_models("", &chatgpt(vec![original])).unwrap();
+    let edited = text.replace(
+        "capabilities = [\"image_in\", \"thinking\", \"tool_use\"]",
+        "capabilities = [\"image_in\", \"thinking\", \"tool_use\", \"audio_in\"]",
+    );
+    assert_ne!(edited, text);
+
+    let mut dropped = plan_model("gpt-a");
+    dropped.tools = false;
+    dropped.capabilities = super::CapabilityPatch {
+        fast: Some(super::Support::Supported),
+        ..super::CapabilityPatch::default()
+    };
+    let (synced, _, _, _) = super::with_models(&edited, &chatgpt(vec![dropped])).unwrap();
+    let config: super::Config = toml::from_str(&synced).unwrap();
+    assert_eq!(
+        config.models["chatgpt/gpt-a"].capabilities,
+        ["image_in", "thinking", "tool_use", "audio_in"],
+        "a hand-edited value is kept"
+    );
+}
+
+#[test]
+fn catalog_refreshes_without_overwriting_user_capabilities_or_other_edits() {
+    let mut original = plan_model("gpt-a");
+    original.capabilities = super::CapabilityPatch {
+        image_in: Some(false),
+        ..super::CapabilityPatch::default()
+    };
+    let (text, _, _, _) = super::with_models("", &chatgpt(vec![original])).unwrap();
+    let edited = text
+        .replace(
+            "model = \"gpt-a\"\n",
+            "model = \"gpt-a\" # hand edit\n# keep this comment\n",
+        )
+        .replace(
+            "capabilities = [\"thinking\", \"tool_use\"]",
+            "capabilities = { thinking = false }",
+        )
+        .replace("max_context_size = 272000", "max_context_size = 123");
+    assert_ne!(edited, text);
+
+    let mut refreshed = plan_model("gpt-a");
+    refreshed.capabilities = super::CapabilityPatch {
+        image_in: Some(true),
+        fast: Some(super::Support::Supported),
+        ..super::CapabilityPatch::default()
+    };
+    let (synced, _, _, added) = super::with_models(&edited, &chatgpt(vec![refreshed])).unwrap();
+    assert!(added.is_empty());
+    assert!(synced.contains("model = \"gpt-a\" # hand edit"));
+    assert!(synced.contains("# keep this comment"));
+    assert!(synced.contains("capabilities = { thinking = false }"));
+    assert_eq!(synced.matches("catalog_capabilities =").count(), 1);
+
+    let config: super::Config = toml::from_str(&synced).unwrap();
+    let model = config.resolve(Some("chatgpt/gpt-a")).unwrap();
+    assert_eq!(model.context_window, Some(123));
+    assert!(model.capabilities.image_in);
+    assert!(!model.capabilities.thinking);
+    assert_eq!(model.capabilities.fast, super::Support::Supported);
+}
+
+#[test]
+fn a_new_provider_default_skips_text_only_models() {
+    let mut text = plan_model("gpt-text");
+    text.tools = false;
+    let (text, _, _, _) =
+        super::with_models("", &chatgpt(vec![text, plan_model("gpt-tools")])).unwrap();
+    let config: super::Config = toml::from_str(&text).unwrap();
+    assert_eq!(config.default_model.as_deref(), Some("chatgpt/gpt-tools"));
 }
 
 #[test]

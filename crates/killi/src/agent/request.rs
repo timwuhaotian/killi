@@ -1,6 +1,17 @@
 use super::*;
 
 impl Agent {
+    pub fn begin_budget(&mut self) {
+        self.budget = Some(budget::Budget::new(self.settings.budget));
+    }
+
+    fn admit_request(&self) -> Result<(), budget::BudgetExhausted> {
+        if let Some(budget) = &self.budget {
+            budget.admit_request()?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn request(&mut self, screen: Option<String>) -> Result<Reply> {
         let mut unsettled = Unsettled::new(&self.session, None);
         let mut messages = self.messages.clone();
@@ -97,6 +108,7 @@ impl Agent {
                 }
             }
         };
+        self.admit_request()?;
         let error = match self
             .client
             .complete(request, &self.tools, &self.cache_key, &mut on_delta)
@@ -131,6 +143,10 @@ impl Agent {
             )
         };
         (self.sink)(Event::Notice(note));
+        if let Err(error) = self.admit_request() {
+            discard("the shared turn budget is exhausted");
+            return Err(error.into());
+        }
         let reply = self
             .client
             .complete(request, &self.tools, &self.cache_key, &mut on_delta)
@@ -227,6 +243,9 @@ impl Agent {
         reasoning_seen: Option<Value>,
     ) -> Result<()> {
         self.stats.first_prompt.get_or_insert(usage.prompt);
+        if let Some(budget) = &self.budget {
+            budget.settle(usage);
+        }
 
         if usage.prompt > 0 {
             self.stats.context = usage.prompt;

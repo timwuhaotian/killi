@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(model.api_key, "xai-key");
         assert_eq!(model.plan, None);
         assert_eq!(model.context_window, Some(500_000));
-        assert!(model.images);
+        assert!(model.capabilities.image_in);
         assert_eq!(model.thinking, Thinking::Effort("high".into()));
     }
 

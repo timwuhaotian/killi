@@ -103,6 +103,7 @@ impl Setup {
         }
         let settings = Settings {
             compact_at: config.agent.compact_at,
+            budget: config.agent.budget(),
             plan_allow: config.agent.plan_allow.clone(),
             swarm_parallel: config
                 .agent

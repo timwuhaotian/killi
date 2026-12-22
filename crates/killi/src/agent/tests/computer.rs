@@ -74,7 +74,7 @@ async fn only_the_next_request_sees_the_screen_and_other_images_stay() {
     let mut agent = idle_agent("computer-screen", Controls::default(), Rc::new(|_| {}));
     let client = Rc::get_mut(&mut agent.client).unwrap();
     client.model.base_url = url;
-    client.model.images = true;
+    client.model.capabilities.image_in = true;
     agent.ctx.images.set(true);
     agent
         .push(json!({"role":"system", "content":"sys"}))

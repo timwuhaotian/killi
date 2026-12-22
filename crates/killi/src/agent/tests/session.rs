@@ -783,7 +783,7 @@ async fn switching_model_updates_image_capability() {
         before.text
     );
     let mut client = agent.client();
-    client.model.images = false;
+    client.model.capabilities.image_in = false;
     agent.switch_model(client).unwrap();
     assert!(!agent.ctx.images.get());
     let after = dispatch_tool(&agent.ctx, "read", args, None).await;
@@ -839,7 +839,7 @@ async fn a_rejected_image_is_stripped_once_and_the_turn_goes_on() {
     let mut agent = idle_agent("media-recovery", Controls::default(), sink);
     let client = Rc::get_mut(&mut agent.client).unwrap();
     client.model.base_url = url;
-    client.model.images = true;
+    client.model.capabilities.image_in = true;
     agent.ctx.images.set(true);
     agent
         .push(json!({"role": "system", "content": "sys"}))

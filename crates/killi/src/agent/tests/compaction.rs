@@ -55,6 +55,17 @@ async fn a_compaction_lets_an_identical_call_run_again() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_manual_compaction_gets_a_fresh_budget() {
+    let mut agent = compactable("manual-budget", 1).await;
+    Rc::make_mut(&mut agent.settings).budget.requests = Some(0);
+    agent.begin_budget();
+    assert!(agent.compact(None).await.is_err());
+    Rc::make_mut(&mut agent.settings).budget.requests = Some(1);
+    agent.compact_standalone(None).await.unwrap();
+    assert!(agent.messages.len() >= 2);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_compaction_restates_the_open_task_list() {
     let mut agent = compactable("compact-todos", 1).await;
     assert!(!agent.todo_write(&open_list()).is_error);

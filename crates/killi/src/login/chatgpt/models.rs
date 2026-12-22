@@ -40,6 +40,7 @@ pub(super) fn models_from(catalog: &Value) -> Vec<NewModel> {
                     .filter_map(|level| level["effort"].as_str().map(String::from))
                     .collect(),
                 default_effort: model["default_reasoning_level"].as_str().map(String::from),
+                capabilities: crate::config::CapabilityPatch::from_catalog(model),
                 images: model["input_modalities"]
                     .as_array()
                     .is_some_and(|inputs| inputs.iter().any(|input| input == "image")),
@@ -65,4 +66,33 @@ pub(super) fn models_from(catalog: &Value) -> Vec<NewModel> {
             .collect();
     }
     models
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Support;
+
+    #[test]
+    fn fast_and_persistent_come_only_from_the_catalog() {
+        let models = models_from(&serde_json::json!({"models": [{
+            "slug": "gpt-fast-persistent",
+            "visibility": "list",
+            "input_modalities": ["text"],
+            "capabilities": {"fast": true, "persistent": false}
+        }]}));
+        assert_eq!(models[0].capabilities.fast, Some(Support::Supported));
+        assert_eq!(
+            models[0].capabilities.persistent,
+            Some(Support::Unsupported)
+        );
+
+        let models = models_from(&serde_json::json!({"models": [{
+            "slug": "gpt-fast-persistent",
+            "visibility": "list",
+            "input_modalities": ["text"]
+        }]}));
+        assert_eq!(models[0].capabilities.fast, None);
+        assert_eq!(models[0].capabilities.persistent, None);
+    }
 }

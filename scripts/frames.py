@@ -12,7 +12,8 @@ for its background and foreground, and the pseudo-terminal answers with the them
 drawn as Kil draws it, each channel scaled to two thirds. Scenes: start, menu, files (the `@`
 menu), picker, theme (`/theme` previewing the last theme as its selection lands on it, with the
 specimen of its colors above the prompt), conv (a bug fix with a diff), question, plan, mode (`/mode`'s picker), verbosity
-(`/verbosity`'s picker), concise (the bug fix after `/verbosity ultra-concise`, its mark on the status line), busy (mid-turn), swarm and swarm-big (an
+(`/verbosity`'s picker), concise (the bug fix after `/verbosity ultra-concise`, its mark on the status line), goal (the bug fix under a session goal, its
+state on the status line), busy (mid-turn), swarm and swarm-big (an
 `agent_swarm` of 5 and of 40 subagents, mid-run), swarm-done (the same five, finished), background (that swarm under `/mode orchestrate`, working in
 the background while the prompt is free), background-done (its report starting a turn by itself),
 background-many (six `agent` calls under orchestrate: four working, two waiting for a slot),
@@ -103,6 +104,7 @@ SCENES = {
     "mode": dict(keys=["/mode\r"]),
     "verbosity": dict(keys=["/verbosity\r"]),
     "concise": dict(keys=["/verbosity ultra-concise\r", FIX], until="fills it"),
+    "goal": dict(keys=["/goal make the slugify tests pass\r", FIX], until="fills it"),
     "busy": dict(keys=[FIX, "WAIT:1.5", "also keep it small"], settle=0.2),
     "select-prompt": dict(keys=["rename slugify to make_slug in slug.py", "\x1b[1;4D", "\x1b[1;4D", "\x1b[1;4D"]),
     "held": dict(keys=["SLOW what makes a good slug?\r"], settle=0.5),

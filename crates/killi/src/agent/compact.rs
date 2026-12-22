@@ -65,6 +65,18 @@ impl Agent {
         self.compact_with(focus, CompactMode::Full).await
     }
 
+    pub async fn compact_standalone(&mut self, focus: Option<&str>) -> Result<()> {
+        self.begin_budget();
+        let remaining = self.budget.as_ref().and_then(budget::Budget::remaining);
+        let work = self.compact_with(focus, CompactMode::Full);
+        match remaining {
+            Some(remaining) => tokio::time::timeout(remaining, work)
+                .await
+                .map_err(|_| budget::BudgetExhausted::Time)?,
+            None => work.await,
+        }
+    }
+
     pub(super) async fn compact_with(
         &mut self,
         focus: Option<&str>,

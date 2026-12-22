@@ -418,6 +418,7 @@ async fn run_once(
         Some(Stop::MaxTokens) => "max_tokens",
         Some(Stop::RepeatBreaker) => "repeat_breaker",
         Some(Stop::StepLimit) => "step_limit",
+        Some(Stop::Budget(_)) => "budget",
         None => "error",
     };
     agent.session_end(stop_reason).await;

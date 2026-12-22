@@ -1,4 +1,5 @@
 mod anthropic;
+mod capability;
 mod command;
 mod custom;
 mod edit;
@@ -9,6 +10,7 @@ mod import;
 mod kimi;
 mod mimo;
 mod minimax;
+mod model;
 mod models;
 mod muse;
 mod qwen;
@@ -25,6 +27,7 @@ use anyhow::Result;
 use serde::Deserialize;
 
 pub use anthropic::{ABOUT as ANTHROPIC_ABOUT, add as add_anthropic, ours as anthropic_ours};
+pub use capability::{Capabilities, CapabilityPatch, Feature, ModelCapabilities, Support, Surface};
 pub use command::command_guide_if_first;
 pub(crate) use command::{confirm, read_line, read_secret, select};
 pub use custom::{
@@ -45,6 +48,7 @@ pub use import::import_command;
 pub use kimi::{ABOUT as KIMI_ABOUT, add as add_kimi, ours as kimi_ours};
 pub use mimo::{ABOUT as MIMO_ABOUT, add as add_mimo, ours as mimo_ours};
 pub use minimax::{ABOUT as MINIMAX_ABOUT, add as add_minimax, ours as minimax_ours};
+pub use model::{Model, Plan, Protocol, ResolvedModel, Thinking, ThinkingConfig};
 pub(crate) use models::kept_models;
 pub use models::{Added, Additions, NewModel, add_models};
 pub use muse::{ABOUT as MUSE_ABOUT, add as add_muse, ours as muse_ours};
@@ -241,6 +245,11 @@ pub struct AgentConfig {
     pub max_steps: Option<u32>,
 
     pub max_steps_interactive: Option<u32>,
+
+    pub max_turn_seconds: Option<u64>,
+    pub max_turn_tokens: Option<u64>,
+    pub max_turn_requests: Option<u32>,
+    pub max_turn_subagents: Option<usize>,
 }
 
 pub(crate) const DEFAULT_MAX_STEPS: u32 = 200;
@@ -270,6 +279,18 @@ impl AgentConfig {
 
     pub fn peers_on(&self) -> bool {
         self.peers.unwrap_or(true)
+    }
+
+    pub fn budget(&self) -> crate::agent::BudgetLimits {
+        crate::agent::BudgetLimits {
+            time: self
+                .max_turn_seconds
+                .filter(|n| *n > 0)
+                .map(std::time::Duration::from_secs),
+            tokens: self.max_turn_tokens.filter(|n| *n > 0),
+            requests: self.max_turn_requests.filter(|n| *n > 0),
+            subagents: self.max_turn_subagents.filter(|n| *n > 0),
+        }
     }
 
     pub fn verbosity(&self) -> crate::verbosity::Verbosity {
@@ -344,137 +365,6 @@ impl Provider {
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct Model {
-    pub provider: String,
-    pub model: String,
-    pub max_context_size: Option<u64>,
-    pub max_output_size: Option<u64>,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
-    pub protocol: Option<String>,
-
-    pub base_url: Option<String>,
-
-    #[serde(default)]
-    pub cache_control: bool,
-    pub default_effort: Option<String>,
-    #[serde(default)]
-    pub support_efforts: Vec<String>,
-
-    #[serde(default)]
-    pub display_name: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub struct ThinkingConfig {
-    pub enabled: Option<bool>,
-}
-
-#[derive(Clone)]
-pub struct ResolvedModel {
-    pub alias: String,
-    pub model: String,
-    pub display_name: Option<String>,
-    pub protocol: Protocol,
-    pub base_url: String,
-    pub api_key: String,
-    pub headers: BTreeMap<String, String>,
-
-    pub tool_names: BTreeMap<String, String>,
-
-    pub session_header: Option<String>,
-
-    pub ca_file: Option<String>,
-    pub max_output: Option<u64>,
-    pub context_window: Option<u64>,
-    pub images: bool,
-    pub thinking: Thinking,
-
-    pub cache_control: bool,
-
-    pub plan: Option<Plan>,
-}
-
-impl ResolvedModel {
-    pub fn unconfigured() -> Self {
-        Self {
-            alias: String::new(),
-            model: String::new(),
-            display_name: None,
-            protocol: Protocol::OpenAi,
-            base_url: String::new(),
-            api_key: String::new(),
-            headers: Default::default(),
-            tool_names: Default::default(),
-            session_header: None,
-            ca_file: None,
-            max_output: None,
-            context_window: None,
-            images: false,
-            thinking: Thinking::Off,
-            cache_control: false,
-            plan: None,
-        }
-    }
-}
-
-impl std::fmt::Debug for ResolvedModel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let key = if self.api_key.is_empty() {
-            "unset".to_string()
-        } else {
-            format!("<redacted {} chars>", self.api_key.len())
-        };
-        f.debug_struct("ResolvedModel")
-            .field("alias", &self.alias)
-            .field("model", &self.model)
-            .field("display_name", &self.display_name)
-            .field("protocol", &self.protocol)
-            .field("base_url", &self.base_url)
-            .field("api_key", &key)
-            .field("headers", &self.headers)
-            .field("tool_names", &self.tool_names)
-            .field("session_header", &self.session_header)
-            .field("ca_file", &self.ca_file)
-            .field("max_output", &self.max_output)
-            .field("context_window", &self.context_window)
-            .field("images", &self.images)
-            .field("thinking", &self.thinking)
-            .field("cache_control", &self.cache_control)
-            .field("plan", &self.plan)
-            .finish()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Plan {
-    ChatGpt,
-
-    Grok,
-}
-
-impl Plan {
-    pub fn of(kind: &str) -> Option<Plan> {
-        match kind {
-            "chatgpt" => Some(Plan::ChatGpt),
-            "grok" => Some(Plan::Grok),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Protocol {
-    OpenAi,
-
-    Anthropic,
-
-    Responses,
-
-    CommandCode,
-}
-
 fn key_reason(provider: &Provider) -> String {
     match (&provider.api_key, &provider.api_key_env) {
         (_, Some(var)) => format!("${var} isn't set"),
@@ -495,14 +385,6 @@ fn no_key(alias: &str, name: &str, provider: &Provider) -> String {
         None => format!("set api_key under [providers.{name}] in ~/.killi/config.toml"),
     };
     format!("{}: {advice}", no_key_yet(alias, provider))
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Thinking {
-    Off,
-
-    On,
-    Effort(String),
 }
 
 pub async fn sync_models(only: Option<&str>) -> Result<Vec<String>> {

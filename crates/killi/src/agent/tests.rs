@@ -36,7 +36,7 @@ pub(super) fn test_client_at(alias: &str, base_url: &str) -> Client {
         ca_file: None,
         max_output: None,
         context_window: None,
-        images: false,
+        capabilities: crate::config::Capabilities::default(),
         thinking: Thinking::Off,
         cache_control: false,
         plan: None,

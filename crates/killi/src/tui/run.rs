@@ -1,10 +1,12 @@
 mod drive;
 mod provider;
 
+use super::goal::goal_command;
+pub(super) use super::goal::interrupt_for_goal;
 use super::*;
 #[cfg(test)]
 pub(super) use drive::{finish_snapshot, wants_recap};
-pub(super) use drive::{flush_recap, prompt_turn, wait_undo, wake_turn};
+pub(super) use drive::{flush_recap, goal_turn, prompt_turn, wait_undo, wake_turn};
 #[cfg(test)]
 pub(super) use provider::provider_switch_notice;
 pub(super) use provider::{provider_add, provider_custom, provider_custom_add};
@@ -33,14 +35,15 @@ fn worked_since(tree: &Path, since: Option<u64>) -> Vec<live::Entry> {
         .collect()
 }
 
-pub(super) async fn run_turn<F>(
+pub(super) async fn run_turn<F, K>(
     app: &mut App,
-    keys: &mut EventStream,
+    keys: &mut K,
     rx: &mut mpsc::UnboundedReceiver<Event>,
     future: F,
 ) -> Result<Ended>
 where
     F: Future<Output = Result<(String, Stop)>>,
+    K: futures_util::Stream<Item = std::io::Result<TermEvent>> + Unpin,
 {
     let mut future = Box::pin(future);
     let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -65,6 +68,9 @@ where
 
             result = &mut future, if done.is_none() => done = Some(result),
             Some(Ok(event)) = keys.next() => {
+                if interrupt_for_goal(app, &event) {
+                    break done.take().map_or(Ended::Interrupted, Ended::Done);
+                }
                 if app.on_key_busy(event).await {
                     break done.take().map_or(Ended::Interrupted, Ended::Done);
                 }
@@ -79,6 +85,11 @@ where
                 app.show_aside(&question, answer);
             }
             _ = tick.tick() => {
+                let expired = app.controls.goal.borrow().as_ref().is_some_and(|goal| goal.expired(crate::goal::now_ms()));
+                if expired {
+                    app.next_input = Some(Input::GoalDeadline);
+                    break done.take().map_or(Ended::Interrupted, Ended::Done);
+                }
                 app.spinner += 1;
                 app.tick_banner();
             },
@@ -331,7 +342,7 @@ pub(super) async fn handle_command(
             let focus = arg.to_string();
             let ended = command_turn(app, keys, rx, async {
                 agent
-                    .compact(Some(&focus))
+                    .compact_standalone(Some(&focus))
                     .await
                     .map(|()| (String::new(), Stop::Completed))
             })
@@ -546,51 +557,6 @@ fn memory_command(app: &mut App, agent: &mut Agent, command: &str, arg: &str) {
             Err(_) => app.error("Say which one: /memory forget N, with N as /memory counts them."),
         },
         _ => app.error("Use /memory, /memory add <fact>, /memory forget N, or /remember <fact>."),
-    }
-}
-
-fn goal_command(app: &mut App, agent: &mut Agent, arg: &str) {
-    let arg = arg.trim();
-    if arg.is_empty() {
-        match agent.goal() {
-            Some(goal) => app.notice(&format!("Session goal: {goal}")),
-            None => app.notice(crate::goal::EMPTY),
-        }
-        return;
-    }
-    let (verb, rest) = arg.split_once(char::is_whitespace).unwrap_or((arg, ""));
-    match verb {
-        "done" if rest.trim().is_empty() => match agent.goal() {
-            Some(goal) => match agent.clear_goal() {
-                Ok(()) => app.notice(&format!("Goal done: {goal}")),
-                Err(e) => app.error_report(&e),
-            },
-            None => app.notice("No session goal to finish."),
-        },
-        "clear" => match agent.goal() {
-            Some(goal) => match agent.clear_goal() {
-                Ok(()) => {
-                    let reason = rest.trim();
-                    app.notice(&if reason.is_empty() {
-                        format!("Goal cleared: {goal}")
-                    } else {
-                        format!("Goal cleared: {goal} ({reason})")
-                    });
-                }
-                Err(e) => app.error_report(&e),
-            },
-            None => app.notice("No session goal to clear."),
-        },
-        _ => match agent.goal() {
-            Some(current) => match agent.set_goal(arg) {
-                Ok(()) => app.notice(&format!("Goal replaced: {current} → {arg}")),
-                Err(e) => app.error_report(&e),
-            },
-            None => match agent.set_goal(arg) {
-                Ok(()) => app.notice(&format!("Session goal: {arg}")),
-                Err(e) => app.error_report(&e),
-            },
-        },
     }
 }
 

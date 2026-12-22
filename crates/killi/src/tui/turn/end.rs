@@ -102,6 +102,12 @@ impl App {
                         notice_line = first_line(&note, 120);
                         self.notice(&note);
                     }
+                    Stop::Budget(reason) => {
+                        let note =
+                            format!("Stopped: {reason}. Send a message to start a fresh turn.");
+                        notice_line = first_line(&note, 120);
+                        self.notice(&note);
+                    }
                     Stop::Completed => {}
                 }
                 if !self.later_noted && leaves_something_for_later(&text) {

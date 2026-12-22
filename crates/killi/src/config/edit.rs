@@ -16,4 +16,5 @@ pub use provider::remove_provider_key;
 pub use ui::{set_image, set_search, set_ui_theme};
 
 pub(super) use models::set_default_model;
+pub(crate) use models::with_model_field;
 pub(super) use provider::{KEY_FIELDS, with_provider_fields};

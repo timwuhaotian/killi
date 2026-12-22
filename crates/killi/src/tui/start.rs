@@ -90,6 +90,9 @@ fn parse_osc_color(reply: &str, code: u8) -> Option<(u8, u8, u8)> {
 static TITLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 pub(super) fn set_title(text: &str) {
+    if cfg!(test) {
+        return;
+    }
     let mut last = TITLE.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_deref() == Some(text) {
         return;

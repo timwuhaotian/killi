@@ -38,13 +38,18 @@ fn help_wraps_descriptions_under_their_column() {
     );
     assert!(rows.iter().all(|r| text::width(r) <= 60));
     let recap = rows.iter().position(|r| r.starts_with("  /recap")).unwrap();
-    let column = rows[recap].find("Recap").unwrap();
+    let description = if rows[recap].contains("Recap") {
+        recap
+    } else {
+        recap + 1
+    };
+    let column = rows[description].find("Recap").unwrap();
     assert!(
-        rows[recap + 1].starts_with(&" ".repeat(column)),
+        rows[description + 1].starts_with(&" ".repeat(column)),
         "{:?}",
-        rows[recap + 1]
+        rows[description + 1]
     );
-    assert!(!rows[recap + 1].trim_start().starts_with('/'));
+    assert!(!rows[description + 1].trim_start().starts_with('/'));
 }
 
 #[test]

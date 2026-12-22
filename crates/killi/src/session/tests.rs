@@ -730,11 +730,10 @@ fn a_goal_entry_is_what_a_resume_keeps() {
         lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
     )
     .unwrap();
-    assert_eq!(
-        load(&path).unwrap().goal.as_deref(),
-        Some("second"),
-        "the last set goal wins"
-    );
+    let loaded = load(&path).unwrap().goal.expect("the last set goal wins");
+    assert_eq!(loaded.as_ref(), "second");
+    assert_eq!(loaded.status, crate::goal::GoalStatus::Working);
+    assert_eq!(loaded.deadline_ms, None);
     let cleared = [
         json!({"type": "session", "model": "m/x"}),
         json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
@@ -747,6 +746,38 @@ fn a_goal_entry_is_what_a_resume_keeps() {
     )
     .unwrap();
     assert_eq!(load(&path).unwrap().goal, None, "clearing the goal wins");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_full_goal_snapshot_restores_its_state_deadline_and_reason() {
+    let dir = std::env::temp_dir().join(format!("killi-goal-state-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("1-1.jsonl");
+    let lines = [
+        json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
+        json!({"type": "goal", "goal": "old"}),
+        json!({
+            "type": "goal",
+            "goal": "ship v2",
+            "status": "blocked",
+            "deadline_ms": 1_800_000,
+            "reason": "waiting for credentials"
+        }),
+    ];
+    fs::write(
+        &path,
+        lines
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    let goal = load(&path).unwrap().goal.expect("a full snapshot");
+    assert_eq!(goal.text, "ship v2");
+    assert_eq!(goal.status, crate::goal::GoalStatus::Blocked);
+    assert_eq!(goal.deadline_ms, Some(1_800_000));
+    assert_eq!(goal.reason.as_deref(), Some("waiting for credentials"));
     fs::remove_dir_all(dir).unwrap();
 }
 

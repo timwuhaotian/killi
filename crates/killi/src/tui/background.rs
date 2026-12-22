@@ -60,7 +60,9 @@ impl App {
         }
         let waiting = self.controls.background.borrow().undelivered();
         if self.busy.is_none() && waiting > 0 && !self.wakes_allowed() {
-            let why = if self.wake_held {
+            let why = if let Some(status) = self.goal_pause_reason() {
+                format!("the session goal is {status}")
+            } else if self.wake_held {
                 "you interrupted the last turn".to_string()
             } else {
                 format!("background work started {MAX_WAKES} turns since your last message")
@@ -73,8 +75,20 @@ impl App {
         }
     }
 
+    fn goal_pause_reason(&self) -> Option<&'static str> {
+        self.controls
+            .goal
+            .borrow()
+            .as_ref()
+            .and_then(|goal| match goal.status {
+                crate::goal::GoalStatus::Resting => Some("resting"),
+                crate::goal::GoalStatus::Blocked => Some("blocked"),
+                _ => None,
+            })
+    }
+
     fn wakes_allowed(&self) -> bool {
-        self.wakes < MAX_WAKES && !self.wake_held
+        self.wakes < MAX_WAKES && !self.wake_held && self.goal_pause_reason().is_none()
     }
 
     pub(super) fn take_wake(&mut self) -> Option<Input> {

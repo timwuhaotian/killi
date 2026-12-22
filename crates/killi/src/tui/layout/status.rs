@@ -17,6 +17,9 @@ impl App {
             if self.controls.verbosity.get() == Verbosity::UltraConcise {
                 head.push(format!("{LAGOON}concise{RESET}{DIM}"));
             }
+            if let Some(goal) = self.controls.goal.borrow().as_ref() {
+                head.push(format!("{LAGOON}goal:{}{RESET}{DIM}", goal.status.as_str()));
+            }
             return format!("{DIM}{}{RESET}", fit(&head.join(&dot()), width));
         }
         let mut head = vec![self.status.model.clone()];
@@ -49,6 +52,11 @@ impl App {
                 .then(|| format!("{LAGOON}orchestrate{RESET}{DIM}")),
             (self.controls.verbosity.get() == Verbosity::UltraConcise)
                 .then(|| format!("{LAGOON}concise{RESET}{DIM}")),
+            self.controls
+                .goal
+                .borrow()
+                .as_ref()
+                .map(|goal| format!("{LAGOON}goal:{}{RESET}{DIM}", goal.status.as_str())),
         ]
         .into_iter()
         .flatten()

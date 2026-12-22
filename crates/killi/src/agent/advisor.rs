@@ -103,8 +103,20 @@ impl Agent {
                 });
             }
         };
+        if let Some(budget) = &self.budget
+            && let Err(reason) = budget.admit_request()
+        {
+            return tools::Output::error(format!(
+                "The advisor ({alias}) was not called: {reason}. Carry on without it."
+            ));
+        }
+        let tools = if advisor.model.capabilities.tool_use {
+            self.tools.as_slice()
+        } else {
+            &[]
+        };
         let reply = advisor
-            .complete(&request, &self.tools, &self.cache_key, &mut on_delta)
+            .complete(&request, tools, &self.cache_key, &mut on_delta)
             .await;
         let took = started.elapsed();
         match reply {
@@ -130,6 +142,9 @@ impl Agent {
         failed: bool,
     ) {
         if let Some(usage) = usage {
+            if let Some(budget) = &self.budget {
+                budget.settle(usage);
+            }
             let total = &mut self.stats.usage;
             total.prompt += usage.prompt;
             total.cached += usage.cached;

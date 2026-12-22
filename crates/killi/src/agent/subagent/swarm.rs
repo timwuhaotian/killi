@@ -45,6 +45,14 @@ impl Agent {
         if let Err(why) = reserve_swarm(self.swarm_used, prompts.len()) {
             return (tools::Output::error(why), None);
         }
+        if let Some(budget) = &self.budget
+            && let Err(reason) = budget.admit_subagents(prompts.len())
+        {
+            return (
+                tools::Output::error(format!("Could not start the swarm: {reason}.")),
+                None,
+            );
+        }
         self.swarm_used += prompts.len();
         let description = args["description"]
             .as_str()
@@ -59,10 +67,9 @@ impl Agent {
                 swarm: id.into(),
                 index: n,
             };
-            jobs.push(self.child(
+            jobs.push(self.reserved_child(
                 &format!("{description} #{}", n + 1),
                 Some(slot),
-                false,
                 prompt,
             ));
         }

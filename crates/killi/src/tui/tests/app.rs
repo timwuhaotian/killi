@@ -2,6 +2,141 @@ use super::*;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 #[test]
+fn a_goal_command_interrupts_busy_work_and_runs_after_recovery() {
+    let mut app = test_app();
+    app.busy = Some(Instant::now());
+    app.controls
+        .goal
+        .borrow_mut()
+        .replace(crate::goal::Goal::new("ship"));
+    app.editor.insert("/goal pause waiting for review");
+    let enter = TermEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(run::interrupt_for_goal(&mut app, &enter));
+    assert!(app.editor.text().is_empty());
+    match app.next_input.take() {
+        Some(Input::Command(name, arg, images)) => {
+            assert_eq!(name, "goal");
+            assert_eq!(arg, "pause waiting for review");
+            assert!(images.is_empty());
+        }
+        _ => panic!("the goal command runs next"),
+    }
+    app.editor.insert("/model other");
+    assert!(!run::interrupt_for_goal(&mut app, &enter));
+    app.editor.clear();
+    app.editor.insert("/goal");
+    assert!(!run::interrupt_for_goal(&mut app, &enter));
+    assert!(app.run_local("goal", ""));
+    app.editor.clear();
+    app.editor.insert("/goal resume now");
+    assert!(!run::interrupt_for_goal(&mut app, &enter));
+    app.controls
+        .goal
+        .borrow_mut()
+        .replace(crate::goal::Goal::new("ship"));
+    app.editor.clear();
+    app.editor.insert("/goal resume");
+    assert!(!run::interrupt_for_goal(&mut app, &enter));
+}
+
+#[test]
+fn a_goal_command_that_changes_nothing_does_not_interrupt_busy_work() {
+    fn interrupts(goal: Option<crate::goal::Goal>, arg: &str) -> bool {
+        let mut app = test_app();
+        app.busy = Some(Instant::now());
+        *app.controls.goal.borrow_mut() = goal;
+        app.editor.insert(&format!("/goal {arg}"));
+        let enter = TermEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let fired = run::interrupt_for_goal(&mut app, &enter);
+        assert_eq!(fired, app.next_input.is_some(), "/goal {arg}");
+        fired
+    }
+    let no_goal = [
+        "done",
+        "done wrapped up",
+        "clear",
+        "off",
+        "pause",
+        "pause later",
+        "resume",
+        "deadline 1h",
+        "deadline off",
+    ];
+    for arg in no_goal {
+        assert!(!interrupts(None, arg), "/goal {arg} with no goal");
+    }
+    assert!(interrupts(None, "ship v2"));
+    assert!(interrupts(None, "edit ship v2"));
+    let state = |status, deadline_ms| {
+        Some(crate::goal::Goal {
+            status,
+            deadline_ms,
+            ..crate::goal::Goal::new("ship")
+        })
+    };
+    use crate::goal::GoalStatus::{Done, Resting, Working};
+    let future = Some(crate::goal::now_ms() + 3_600_000);
+    assert!(!interrupts(state(Done, future), "done"));
+    assert!(!interrupts(state(Done, future), "pause"));
+    assert!(!interrupts(state(Done, future), "deadline 1h"));
+    assert!(interrupts(state(Done, future), "clear"));
+    assert!(!interrupts(state(Resting, None), "pause"));
+    assert!(interrupts(state(Resting, None), "resume"));
+    assert!(!interrupts(state(Resting, Some(1)), "resume"));
+    assert!(!interrupts(state(Working, None), "resume"));
+    assert!(!interrupts(state(Working, None), "deadline off"));
+    assert!(interrupts(state(Working, future), "deadline off"));
+    assert!(interrupts(state(Working, None), "done"));
+}
+
+#[test]
+fn a_goal_deadline_error_is_reported_locally() {
+    let mut app = test_app();
+    goal::goal_expired(&mut app, Ok(true));
+    goal::goal_expired(&mut app, Ok(false));
+    goal::goal_expired(
+        &mut app,
+        Err(anyhow::anyhow!("could not write the session log")),
+    );
+    let rows: Vec<String> = app.pending.iter().map(|row| unstyled(row)).collect();
+    assert!(
+        rows.iter().any(|row| row.contains("passed its deadline")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("could not write the session log")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn a_resting_goal_suppresses_background_wakes() {
+    let mut app = test_app();
+    app.controls
+        .background
+        .borrow_mut()
+        .insert_ended(1, "check", "done");
+    app.controls.goal.borrow_mut().replace(crate::goal::Goal {
+        status: crate::goal::GoalStatus::Resting,
+        ..crate::goal::Goal::new("ship v2")
+    });
+    assert!(app.take_wake().is_none());
+    app.controls.goal.borrow_mut().as_mut().unwrap().status = crate::goal::GoalStatus::Working;
+    assert!(matches!(app.take_wake(), Some(Input::Wake)));
+}
+
+#[test]
+fn the_status_line_names_the_goal_state() {
+    let app = test_app();
+    app.controls.goal.borrow_mut().replace(crate::goal::Goal {
+        status: crate::goal::GoalStatus::Blocked,
+        ..crate::goal::Goal::new("ship v2")
+    });
+    assert!(unstyled(&app.status_line(120)).contains("goal:blocked"));
+}
+
+#[test]
 fn shell_prompt_shows_when_input_will_run_locally() {
     for width in [80, 60] {
         let mut app = test_app();

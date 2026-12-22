@@ -76,10 +76,18 @@ impl App {
             ModelPick::Backup => self.status.backup_alias.clone().unwrap_or_default(),
             ModelPick::Advisor => config.advisor_model.clone().unwrap_or_default(),
         };
+        let surface = match pick {
+            ModelPick::Advisor => crate::config::Surface::Advisor,
+            ModelPick::Session | ModelPick::Backup => crate::config::Surface::Root,
+        };
         let mut options: Vec<_> = config
             .models
             .iter()
-            .filter(|(alias, _)| config.model_allowed(alias) && !config.missing_key(Some(alias)))
+            .filter(|(alias, _)| {
+                config.model_allowed(alias)
+                    && !config.missing_key(Some(alias))
+                    && config.model_supports(alias, surface)
+            })
             .map(|(alias, model)| {
                 let current = if *alias == chosen { " · current" } else { "" };
                 let choice = match pick {
@@ -95,12 +103,15 @@ impl App {
             })
             .collect();
         if options.is_empty() {
+            let keyed = |alias: &String| !config.missing_key(Some(alias));
             let hint = if config
                 .models
                 .keys()
-                .any(|alias| !config.missing_key(Some(alias)))
+                .any(|alias| keyed(alias) && config.model_supports(alias, surface))
             {
                 "Models with keys are hidden by [models_filter]: loosen it, then /model picks one."
+            } else if config.models.keys().any(keyed) {
+                "No keyed model supports this role; /model can pick one for another role."
             } else {
                 "No model has an API key yet: /provider adds one, then /model picks it."
             };
@@ -220,6 +231,11 @@ impl App {
         let options: Vec<_> = config
             .models
             .iter()
+            .filter(|(alias, _)| {
+                config.model_allowed(alias)
+                    && !config.missing_key(Some(alias))
+                    && config.model_supports(alias, crate::config::Surface::Pair)
+            })
             .map(|(alias, model)| {
                 let mark = if alias == current { " · current" } else { "" };
                 (
@@ -229,6 +245,9 @@ impl App {
                 )
             })
             .collect();
+        if options.is_empty() {
+            return self.notice("No keyed model supports tool use for pair agents.");
+        }
         let selected = options
             .iter()
             .position(|(_, _, c)| matches!(c, PickerChoice::PairModel(_, a) if a == current))

@@ -128,6 +128,7 @@ impl Agent {
                 background: Rc::default(),
             },
             settings: self.settings.clone(),
+            budget: self.budget.clone(),
             swarm_parallel: Cell::new(self.swarm_parallel.get()),
             swarm_cap: Cell::new(0),
             sink: forward_sink(&self.sink, role),
@@ -185,6 +186,17 @@ impl Agent {
     pub async fn pair_drive(&mut self) -> Result<(String, Stop)> {
         let _awake = self.awake.hold();
         let _busy = background::Busy::new(&self.controls.background);
+        if self.budget.is_none() {
+            self.begin_budget();
+        }
+        if let Some(pair) = self.pair.as_mut() {
+            for child in [pair.mentor.as_mut(), pair.executor.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                child.budget = self.budget.clone();
+            }
+        }
         loop {
             let ended = self
                 .pair
@@ -209,10 +221,14 @@ impl Agent {
             match step {
                 Step::MentorPlan(prompt, images) => {
                     self.pair_header(Role::Mentor, "planning");
-                    let text = self
+                    let (text, stop) = self
                         .pair_run(Role::Mentor, &prompt, &images)
                         .await
                         .map_err(|e| anyhow!("the mentor's turn failed: {e:#}"))?;
+                    if let Stop::Budget(reason) = stop {
+                        self.pair_finish(Outcome::TurnBudget(reason));
+                        return Ok((String::new(), Stop::Budget(reason)));
+                    }
                     let pair = self.pair.as_mut().expect("a pair is running");
                     pair.pending.pop_front();
                     let marked = pair.executor_marked_done;
@@ -230,10 +246,14 @@ impl Agent {
                     }
                     let round = self.pair.as_ref().map_or(1, |pair| pair.rounds + 1);
                     self.pair_header(Role::Executor, &format!("round {round}"));
-                    let text = self
+                    let (text, stop) = self
                         .pair_run(Role::Executor, &prompt, &[])
                         .await
                         .map_err(|e| anyhow!("the executor's turn failed: {e:#}"))?;
+                    if let Stop::Budget(reason) = stop {
+                        self.pair_finish(Outcome::TurnBudget(reason));
+                        return Ok((String::new(), Stop::Budget(reason)));
+                    }
                     let pair = self.pair.as_mut().expect("a pair is running");
                     pair.pending.pop_front();
                     pair.rounds = round;
@@ -243,10 +263,14 @@ impl Agent {
                 Step::MentorReview(report) => {
                     let round = self.pair.as_ref().map_or(0, |pair| pair.rounds);
                     self.pair_header(Role::Mentor, &format!("reviewing round {round}"));
-                    let text = self
+                    let (text, stop) = self
                         .pair_run(Role::Mentor, &review_prompt(round, &report), &[])
                         .await
                         .map_err(|e| anyhow!("the mentor's review failed: {e:#}"))?;
+                    if let Stop::Budget(reason) = stop {
+                        self.pair_finish(Outcome::TurnBudget(reason));
+                        return Ok((String::new(), Stop::Budget(reason)));
+                    }
                     if is_done(&text) {
                         self.pair_finish(Outcome::Done);
                         return Ok((String::new(), Stop::Completed));
@@ -269,20 +293,40 @@ impl Agent {
         }
     }
 
-    async fn pair_run(&mut self, role: Role, prompt: &str, images: &[Image]) -> Result<String> {
+    async fn pair_run(
+        &mut self,
+        role: Role,
+        prompt: &str,
+        images: &[Image],
+    ) -> Result<(String, Stop)> {
+        let budget = self.budget.clone();
         let pair = self.pair.as_mut().expect("a pair is running");
         let child = match role {
             Role::Mentor => pair.mentor.as_mut().expect("the mentor runs"),
             Role::Executor => pair.executor.as_mut().expect("the executor runs"),
         };
-        let (text, _) = child.run(prompt, images).await?;
+        let remaining = budget.as_ref().and_then(budget::Budget::remaining);
+        let work = Box::pin(child.run(prompt, images));
+        let (text, stop) = match remaining {
+            Some(remaining) => match tokio::time::timeout(remaining, work).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    child.recover()?;
+                    return Ok((String::new(), Stop::Budget(budget::BudgetExhausted::Time)));
+                }
+            },
+            None => work.await?,
+        };
+        if let Stop::Budget(_) = stop {
+            return Ok((text, stop));
+        }
         if text.trim().is_empty() {
             bail!(
                 "the {} ended its turn with no reply",
                 role.label().to_lowercase()
             );
         }
-        Ok(text)
+        Ok((text, stop))
     }
 
     fn pair_header(&mut self, role: Role, what: &str) {

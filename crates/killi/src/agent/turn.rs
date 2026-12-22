@@ -2,6 +2,8 @@ use super::*;
 
 const MAX_CONTINUATIONS: u32 = 3;
 
+const GOAL_RESUME_PROMPT: &str = "<system-reminder>The user resumed the session goal. Continue its unfinished work now.</system-reminder>";
+
 const LEFT_RUNNING: &str = "Stop with task_stop what nothing needs anymore, such as a server or watcher started for a test or a check. If one should keep running, say so in your reply.";
 
 pub(super) const STEERED: &str = "<system-reminder>The message(s) above arrived while you were working on an earlier message in this same turn. They add to it and don't replace it, unless one says to stop or change course: finish everything still standing from the earlier message too, in an order that makes sense, before your final reply.</system-reminder>";
@@ -10,11 +12,43 @@ pub(super) const SKIPPED_EARLIER: &str = "<system-reminder>Tool calls for an ear
 
 impl Agent {
     pub async fn run(&mut self, user: &str, images: &[Image]) -> Result<(String, Stop)> {
-        self.run_prompt(user, images, true).await
+        self.run_bounded(user, images, true).await
     }
 
     pub async fn wake(&mut self) -> Result<(String, Stop)> {
-        self.run_prompt(background::WAKE_PROMPT, &[], false).await
+        self.run_bounded(background::WAKE_PROMPT, &[], false).await
+    }
+
+    pub async fn continue_goal(&mut self) -> Result<(String, Stop)> {
+        self.run_bounded(GOAL_RESUME_PROMPT, &[], false).await
+    }
+
+    async fn run_bounded(
+        &mut self,
+        user: &str,
+        images: &[Image],
+        typed: bool,
+    ) -> Result<(String, Stop)> {
+        let root = self.depth == 0;
+        if root && !self.settings.peer_task {
+            self.begin_budget();
+        }
+        let remaining = if root {
+            self.budget.as_ref().and_then(budget::Budget::remaining)
+        } else {
+            None
+        };
+        let work = Box::pin(self.run_prompt(user, images, typed));
+        match remaining {
+            Some(remaining) => match tokio::time::timeout(remaining, work).await {
+                Ok(result) => result,
+                Err(_) => {
+                    self.recover()?;
+                    Ok((String::new(), Stop::Budget(budget::BudgetExhausted::Time)))
+                }
+            },
+            None => work.await,
+        }
     }
 
     async fn run_prompt(
@@ -157,7 +191,15 @@ impl Agent {
                 Ok(reply) => reply,
                 Err(error) if !overflow_compacted && is_overflow(&error) => {
                     overflow_compacted = true;
-                    self.compact_with(None, CompactMode::Reduced).await?;
+                    match self.compact_with(None, CompactMode::Reduced).await {
+                        Ok(()) => {}
+                        Err(error) if error.downcast_ref::<budget::BudgetExhausted>().is_some() => {
+                            let reason = *error.downcast_ref::<budget::BudgetExhausted>().unwrap();
+                            self.recover()?;
+                            return Ok((answer(held, continued_text), Stop::Budget(reason)));
+                        }
+                        Err(error) => return Err(error),
+                    }
 
                     wrapping = false;
                     continue;
@@ -170,6 +212,11 @@ impl Agent {
                     media_stripped = true;
                     self.strip_images(&error)?;
                     continue;
+                }
+                Err(error) if error.downcast_ref::<budget::BudgetExhausted>().is_some() => {
+                    let reason = *error.downcast_ref::<budget::BudgetExhausted>().unwrap();
+                    self.recover()?;
+                    return Ok((answer(held, continued_text), Stop::Budget(reason)));
                 }
                 Err(error) => return Err(error),
             };
@@ -316,6 +363,12 @@ impl Agent {
                 ));
             }
             called = true;
+            if let Some(reason) = self.budget.as_ref().and_then(budget::Budget::exhausted) {
+                for (id, _) in calls {
+                    self.push(json!({"role":"tool", "tool_call_id":id, "content":format!("Not run: {reason}.")}))?;
+                }
+                return Ok((answer(held, continued_text), Stop::Budget(reason)));
+            }
             if !calls.iter().all(|(_, call)| bookkeeping(call)) {
                 held.clear();
 
@@ -422,16 +475,7 @@ impl Agent {
             self.orchestrate_announced = orchestrate;
             self.push(json!({"role": "user", "content": if orchestrate { crate::mode::ON } else { crate::mode::OFF }}))?;
         }
-        let goal = self.controls.goal.borrow().clone();
-        if goal != self.goal_announced && self.depth == 0 {
-            let note = match goal.clone() {
-                Some(text) => goal::set_note(&text),
-
-                None => goal::end_note(self.goal_announced.as_deref().unwrap_or_default()),
-            };
-            self.goal_announced = goal;
-            self.push(json!({"role": "user", "content": note}))?;
-        }
+        self.announce_goal()?;
         if let Some(note) = model_note(&self.client)
             && self.model_announced.as_deref() != Some(&note)
         {
@@ -464,73 +508,12 @@ impl Agent {
             let list: String = found.iter().map(|p| format!("\n- {p}")).collect();
             self.push(json!({"role": "user", "content": format!("<system-reminder>These AGENTS.md files apply to paths you just used but aren't in your instructions. Read them before changing anything in those folders:{list}</system-reminder>")}))?;
         }
-        Ok(())
-    }
-
-    pub fn retract(&mut self) -> Result<bool> {
-        let Some(prompt) = self.pending_prompt.take() else {
-            return Ok(false);
-        };
-        let end = prompt.at + prompt.count;
-        if prompt.count == 0
-            || self.messages.len() < end
-            || self.messages[prompt.at]["role"] != "user"
-        {
-            return Ok(false);
-        }
-
-        let mut kept = (*self.messages).clone();
-        kept.drain(prompt.at..end);
-        let recorded = self.session.record(&json!({
-            "type": "compaction",
-            "cause": {"retracted": prompt.at},
-            "messages": kept,
-        }));
-        if let Err(error) = recorded {
-            self.pending_prompt = Some(prompt);
-            return Err(error);
-        }
-        self.messages = Rc::new(kept);
-        self.accounted_messages = self.accounted_messages.min(prompt.at);
-
-        self.date.clear();
-        let mut notes = prompt.notes;
-        notes.append(&mut self.next_notes);
-        self.next_notes = notes;
-        self.share();
-        Ok(true)
-    }
-
-    fn push_peer_notes(&mut self) -> Result<()> {
-        let notes: Vec<String> = self.controls.peer_notes.borrow_mut().drain(..).collect();
-        for note in notes {
-            self.push(json!({"role": "user", "content": note}))?;
+        if self.depth == 0 && self.expire_goal()? {
+            self.announce_goal()?;
+            bail!(
+                "The session goal passed its deadline and is blocked; extend it with /goal deadline or clear it."
+            );
         }
         Ok(())
-    }
-
-    fn peers_note(&mut self) -> Option<String> {
-        let here = self.controls.here.as_ref().filter(|_| self.depth == 0)?;
-        let peers = here.others();
-        let pids: Vec<u32> = peers.iter().map(|e| e.pid).collect();
-        if pids == self.peers_announced {
-            return None;
-        }
-        self.peers_announced = pids;
-        let shown = match peers.as_slice() {
-            [] => {
-                "No other killi session works in this repository now; told the agent.".to_string()
-            }
-            [one] => format!(
-                "Session {} also works in this repository; told the agent to leave its changes alone.",
-                one.pid
-            ),
-            many => format!(
-                "{} other sessions also work in this repository; told the agent to leave their changes alone.",
-                many.len()
-            ),
-        };
-        (self.sink)(Event::Notice(shown));
-        Some(live::tree_note(&peers, live::now()))
     }
 }

@@ -35,7 +35,7 @@ pub struct Loaded {
 
     pub choice: Choice,
 
-    pub goal: Option<String>,
+    pub goal: Option<crate::goal::Goal>,
 
     pub todos: Option<Value>,
 
@@ -107,7 +107,7 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
                 }
             }
             Some("goal") => {
-                loaded.goal = entry["goal"].as_str().map(String::from);
+                loaded.goal = crate::goal::Goal::from_log(&entry);
             }
             Some("recap") => {
                 loaded.recap = entry["text"].as_str().map(String::from);

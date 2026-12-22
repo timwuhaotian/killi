@@ -133,7 +133,7 @@ Rust 1.94 or later, on macOS (arm64) or Linux (x64/arm64).
   per item of a prompt template, up to 128, several at a time, shown as one live panel (how many,
   which are working on what, how long each has run); swarm mode, on by default and set with
   `[agent] swarm` or `/swarm`, tells the agent to split its work that way, and
-  `[agent] swarm_parallel` (default 8) sets how many run at once, and `[agent] subagent_timeout` (default 30 minutes, 0 for none) stops one that runs too long. A subagent never holds the
+  `[agent] swarm_parallel` (default 8) sets how many run at once, and `[agent] subagent_timeout` (default 30 minutes, 0 for none) stops one that runs too long. `max_turn_seconds`, `max_turn_tokens`, `max_turn_requests` and `max_turn_subagents` optionally cap the whole root turn, shared with its subagents; unset or 0 leaves each dimension unlimited. A subagent never holds the
   conversation hostage: send a message while one works and it moves to the background, your
   message is answered at once, and its report comes back when it ends, read by the agent on a
   turn of its own if the session sits idle. `/mode orchestrate` sends every subagent to the
@@ -269,8 +269,8 @@ Otherwise `killi init` writes a starting config to edit. One with two providers 
 default_model = "mimo/mimo-v2.6-pro"
 
 # [thinking]
-# enabled = false            # turns reasoning off everywhere; each model reasons at its
-#                            # default_effort (what /effort last picked) otherwise
+# enabled = false            # turns reasoning off unless the model is always_thinking; otherwise
+#                            # each model uses its default_effort (what /effort last picked)
 
 [providers.mimo]
 type = "openai"              # OpenAI chat completions
@@ -293,6 +293,15 @@ capabilities = ["image_in", "thinking", "tool_use"]
 provider = "minimax"
 model = "MiniMax-M3.1-Flash"
 ```
+
+Each model's capabilities resolve from defaults, then `catalog_capabilities` (the provider
+metadata sync), then `capabilities` (your override). A legacy array such as
+`["image_in"]` enables only what it names; use a table such as
+`{ tool_use = false, thinking = false }` to disable a capability explicitly. Root agents,
+subagents and pair roles require `tool_use`; an advisor may be text-only. New images are refused
+without `image_in`. Explicit Fast or Persistent requests require known support; ordinary requests
+are unaffected when that support is unknown. An `always_thinking` model keeps reasoning on even
+with `[thinking] enabled = false`.
 
 To use a subscription instead of a pay-as-you-go key, run `killi login` and pick one, or name
 it: `killi login chatgpt`, `killi login opencode-go`, `killi login muse-code`, `killi login
@@ -397,8 +406,7 @@ Commands: `/provider [name]` (add a provider from a pasted key), `/model [alias]
 when you send a message; orchestrate: every subagent runs in the background while you keep
 talking to the main agent), `/verbosity [normal|ultra-concise]` (ultra-concise: replies in the
 fewest words that keep the meaning),
-`/goal [<text>|done|clear]` (a session goal: `/exit`, `/new` and `/resume` wait until it is
-`/goal done`, or `/goal clear` when it is truly impossible or no longer wanted), `/usage`, `/session`
+`/goal [<text>|edit|deadline|off|pause|resume|done|clear]` (a session goal with working, resting, blocked and done states, an optional deadline, and state preserved across compaction and resume; only a working goal blocks `/exit`, `/new` and `/resume`), `/usage`, `/session`
 (copies the session's id, log path and summary for another agent to read), `/sessions` (the
 other killi sessions running on this machine), `/later [done N]` (what the agent noted for
 later in this folder), `/memory [add <fact>|forget N]` (what killi remembers about you in every

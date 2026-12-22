@@ -416,6 +416,32 @@ async fn the_budget_holds_across_an_interjection() {
     );
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn a_later_drive_keeps_the_shared_request_budget() {
+    let mut agent = parent("budget-keeps");
+    agent
+        .pair_begin(
+            &config(),
+            test_client_at("mentor-test", ""),
+            test_client_at("executor-test", ""),
+            "do the thing",
+            vec![],
+        )
+        .unwrap();
+    Rc::make_mut(&mut agent.settings).budget.requests = Some(1);
+    agent.begin_budget();
+    agent.budget.as_ref().unwrap().admit_request().unwrap();
+    let (_, stop) = agent.pair_drive().await.unwrap();
+    assert!(matches!(
+        stop,
+        Stop::Budget(budget::BudgetExhausted::Requests)
+    ));
+    assert!(matches!(
+        agent.pair_outcome(),
+        Some(Outcome::TurnBudget(budget::BudgetExhausted::Requests))
+    ));
+}
+
 #[test]
 fn the_status_counts_the_round_in_flight() {
     let mut agent = parent("status");

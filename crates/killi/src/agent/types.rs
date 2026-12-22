@@ -102,7 +102,7 @@ pub struct Controls {
 
     pub mode: Rc<Cell<crate::mode::Mode>>,
 
-    pub goal: Rc<RefCell<Option<String>>>,
+    pub goal: Rc<RefCell<Option<crate::goal::Goal>>>,
 
     pub interactive: bool,
 
@@ -382,6 +382,7 @@ pub(super) fn unanswered(messages: &[Value]) -> Vec<String> {
 #[derive(Clone, Default)]
 pub struct Settings {
     pub compact_at: Option<u64>,
+    pub budget: budget::BudgetLimits,
 
     pub plan_allow: Vec<String>,
 
@@ -410,6 +411,7 @@ pub enum Stop {
     RepeatBreaker,
 
     StepLimit,
+    Budget(budget::BudgetExhausted),
 }
 
 pub(super) struct PendingPrompt {

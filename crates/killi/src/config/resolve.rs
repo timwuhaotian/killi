@@ -36,6 +36,17 @@ impl Config {
         self.resolve_with(requested, false)
     }
 
+    pub fn resolve_for(&self, requested: Option<&str>, surface: Surface) -> Result<ResolvedModel> {
+        let model = self.resolve(requested)?;
+        model.capabilities.validate(&model.alias, surface)?;
+        Ok(model)
+    }
+
+    pub fn model_supports(&self, alias: &str, surface: Surface) -> bool {
+        self.resolve_without_key(Some(alias))
+            .is_ok_and(|model| model.capabilities.supports(surface))
+    }
+
     fn resolve_with(&self, requested: Option<&str>, key_required: bool) -> Result<ResolvedModel> {
         let Some(alias) = requested.or(self.default_model.as_deref()) else {
             bail!(
@@ -99,7 +110,7 @@ impl Config {
             ca_file: provider.ca_file.as_deref().map(expand_home),
             max_output: model.max_output_size,
             context_window: model.max_context_size,
-            images: model.capabilities.iter().any(|c| c == "image_in"),
+            capabilities: model.resolved_capabilities(),
             thinking: self.thinking_for(model),
             cache_control: model.cache_control,
             plan,
@@ -111,6 +122,9 @@ impl Config {
             .iter()
             .find(|(alias, model)| {
                 self.model_allowed(alias)
+                    && model
+                        .resolved_capabilities()
+                        .supports(crate::config::Surface::Root)
                     && self.providers.get(&model.provider).is_some_and(|provider| {
                         Plan::of(&provider.kind).is_none() && provider.key().is_some()
                     })
@@ -160,14 +174,27 @@ impl Config {
     }
 
     fn thinking_for(&self, model: &Model) -> Thinking {
-        if self.thinking.enabled == Some(false) {
+        let capabilities = model.resolved_capabilities();
+        if self.thinking.enabled == Some(false) && !capabilities.always_thinking {
             return Thinking::Off;
         }
-        let effort = model.default_effort.clone().or_else(|| {
-            let efforts = &model.support_efforts;
-            (!efforts.is_empty()).then(|| efforts[efforts.len() / 2].clone())
-        });
-        effort.as_deref().map_or(Thinking::On, Thinking::parse)
+        if !capabilities.thinking {
+            return Thinking::Off;
+        }
+        let fallback = |efforts: &[String]| match efforts.len() {
+            0 => Thinking::On,
+            len => Thinking::parse(&efforts[len / 2]),
+        };
+        let effort = model
+            .default_effort
+            .as_deref()
+            .map_or_else(|| fallback(&model.support_efforts), Thinking::parse);
+        match (effort, capabilities.always_thinking) {
+            // `off` is not in this model's efforts; take its default instead of
+            // resolving to one that cannot start.
+            (Thinking::Off, true) => fallback(&model.support_efforts),
+            (effort, _) => effort,
+        }
     }
 
     pub fn guidance(&self) -> &str {
@@ -186,17 +213,28 @@ impl Config {
     }
 
     pub fn efforts(&self, alias: &str) -> Vec<String> {
-        let declared = self
-            .models
-            .get(alias)
-            .map(|m| m.support_efforts.clone())
-            .unwrap_or_default();
+        let Some(model) = self.models.get(alias) else {
+            return vec![
+                "off".into(),
+                "on".into(),
+                "low".into(),
+                "medium".into(),
+                "high".into(),
+            ];
+        };
+        let capabilities = model.resolved_capabilities();
+        if !capabilities.thinking {
+            return vec!["off".into()];
+        }
+        let declared = model.support_efforts.clone();
         let levels: Vec<&str> = if declared.is_empty() {
             vec!["on", "low", "medium", "high"]
         } else {
             Vec::new()
         };
-        std::iter::once("off")
+        (!capabilities.always_thinking)
+            .then_some("off")
+            .into_iter()
             .chain(levels)
             .map(String::from)
             .chain(declared)

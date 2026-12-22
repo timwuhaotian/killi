@@ -216,8 +216,10 @@ impl App {
             Show,
             EndSynchronizedUpdate
         )?;
-        self.out.write_all(&frame)?;
-        self.out.flush()?;
+        if !cfg!(test) {
+            self.out.write_all(&frame)?;
+            self.out.flush()?;
+        }
         self.content_rows =
             (self.content_rows + committed).min(self.height.saturating_sub(rows.len()));
         self.shown = rows;
@@ -284,8 +286,10 @@ impl App {
             Show,
             EndSynchronizedUpdate
         )?;
-        self.out.write_all(&frame)?;
-        self.out.flush()?;
+        if !cfg!(test) {
+            self.out.write_all(&frame)?;
+            self.out.flush()?;
+        }
         self.shown = rows;
         self.shown_col = cursor_col;
         self.cursor_row = cursor_row;

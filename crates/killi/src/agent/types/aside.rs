@@ -8,17 +8,15 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use crate::llm::{Client, Usage};
 use crate::live;
+use crate::llm::{Client, Usage};
 use crate::tools;
 
-use super::session::Settings;
 use super::super::Role;
-
+use super::session::Settings;
 
 #[derive(Clone, Default)]
 pub struct Controls {
-
     pub steer: Rc<RefCell<VecDeque<Steered>>>,
     pub plan: Rc<Cell<bool>>,
 
@@ -28,13 +26,11 @@ pub struct Controls {
 
     pub mode: Rc<Cell<crate::mode::Mode>>,
 
-
-    pub goal: Rc<RefCell<Option<String>>>,
+    pub goal: Rc<RefCell<Option<crate::goal::Goal>>>,
 
     pub interactive: bool,
 
     pub aside: Rc<RefCell<Aside>>,
-
 
     pub here: Option<Rc<live::Here>>,
 
@@ -42,7 +38,6 @@ pub struct Controls {
 
     pub background: Rc<RefCell<Background>>,
 }
-
 
 #[derive(Clone, Default)]
 pub struct Aside {
@@ -57,12 +52,9 @@ pub struct Aside {
 }
 
 impl Aside {
-
-
     pub fn ask(&self, question: &str) -> impl Future<Output = Result<(String, Usage)>> + 'static {
         self.ask_with(BTW_NOTE, question)
     }
-
 
     pub fn ask_with(
         &self,
@@ -83,7 +75,6 @@ impl Aside {
         }
     }
 
-
     pub fn recap(&self) -> impl Future<Output = Result<(String, Usage)>> + 'static {
         let answer = self.side(RECAP_NOTE, "", None);
         async move {
@@ -95,7 +86,6 @@ impl Aside {
             Ok((text, usage))
         }
     }
-
 
     pub fn suggest(&self, typed: &str) -> impl Future<Output = Result<String>> + 'static {
         let typed = typed.to_string();
@@ -119,7 +109,6 @@ impl Aside {
             }
         }
     }
-
 
     pub fn waiting(&self) -> Option<String> {
         self.ctx
@@ -146,14 +135,18 @@ impl Aside {
             let (Some(client), Some(request)) = (client, request) else {
                 bail!("there is no conversation to ask about yet")
             };
+            let tools = if client.model.capabilities.tool_use {
+                tools.as_slice()
+            } else {
+                &[]
+            };
             let reply = client
-                .complete(&request, &tools, &cache_key, &mut |_| {})
+                .complete(&request, tools, &cache_key, &mut |_| {})
                 .await?;
             Ok((reply.text, reply.usage))
         }
     }
 }
-
 
 pub(super) fn fit_recap(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -172,14 +165,12 @@ pub(super) fn fit_recap(text: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-
 pub(super) fn fit_suggestion(text: &str) -> String {
     let line = text.lines().next().unwrap_or("").trim();
     let line = line.trim_matches(['"', '\'', '“', '”', '‘', '’', '「', '」']);
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     cut_at_word(&line, SUGGEST_MAX)
 }
-
 
 fn cut_at_word(text: &str, max: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -195,7 +186,6 @@ fn cut_at_word(text: &str, max: usize) -> String {
         _ => cut,
     }
 }
-
 
 pub(super) fn fit_completion(typed: &str, reply: &str) -> Option<String> {
     let reply = reply.lines().find(|l| !l.trim().is_empty())?;
@@ -224,7 +214,6 @@ pub(super) fn fit_completion(typed: &str, reply: &str) -> Option<String> {
     (!more.trim().is_empty()).then_some(more)
 }
 
-
 pub(super) fn side_request(
     history: &[Value],
     note: &str,
@@ -246,20 +235,16 @@ pub(super) fn side_request(
     request
 }
 
-
 #[cfg(test)]
 pub(super) const RECAP_CHARS: usize = 100;
-
 
 pub(super) const RECAP_MAX: usize = 160;
 
 pub(super) const RECAP_NOTE: &str = "<system-reminder>The user is back at this session and wants a recap. Reply with the recap only: what they are after, what was done, and the latest result or what is left. Use their language, at most 100 characters, one or two plain sentences, no markdown. Don't call tools. This request and your reply won't be kept in the conversation.</system-reminder>";
 
-
 pub(super) const SUGGEST_MAX: usize = 20;
 
 pub(super) const SUGGEST_NOTE: &str = "<system-reminder>The user's turn is over. Suggest what they would ask next, written as the prompt they would type. Reply with that prompt only, in the user's language, at most 20 characters, one line, no quotes and no explanation. Don't call tools. This request and your reply won't be kept in the conversation.</system-reminder>";
-
 
 pub(super) const COMPLETE_MAX: usize = 30;
 

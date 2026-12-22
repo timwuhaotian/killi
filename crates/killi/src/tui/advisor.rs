@@ -18,7 +18,11 @@ impl App {
                 "`{alias}` is hidden by [models_filter.<provider>]."
             ));
         }
-        let client = match session.config().resolve(Some(alias)).and_then(Client::new) {
+        let client = match session
+            .config()
+            .resolve_for(Some(alias), crate::config::Surface::Advisor)
+            .and_then(|model| Client::for_surface(model, crate::config::Surface::Advisor))
+        {
             Ok(client) => client,
             Err(e) => return self.error_report(&e),
         };

@@ -154,7 +154,9 @@ fn subcommands_are_discoverable_and_fuzzy_complete_without_blocking_arguments() 
     );
     assert_eq!(
         values(&suggest("/goal ", &entries, none).unwrap()),
-        ["done", "clear"]
+        [
+            "edit", "deadline", "off", "pause", "resume", "done", "clear"
+        ]
     );
     assert_eq!(
         values(&suggest("/later ", &entries, none).unwrap()),
