@@ -302,8 +302,6 @@ where
             app.notice(why);
         }
     }
-    // An interjection keeps the budget the pair is running under; only a kickoff or
-    // an explicit /pair resume opens a fresh one.
     if snapshot || shown.is_none() {
         agent.begin_budget();
     }

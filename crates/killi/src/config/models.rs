@@ -218,8 +218,6 @@ fn catalog_capability_names(model: &NewModel) -> Vec<String> {
     names
 }
 
-/// The user layer carries every catalog name but the fast/persistent metadata,
-/// which only `catalog_capabilities` holds.
 fn user_capability_names(catalog_names: &[String]) -> Vec<String> {
     catalog_names
         .iter()

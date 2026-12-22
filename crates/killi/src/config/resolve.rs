@@ -190,8 +190,6 @@ impl Config {
             .as_deref()
             .map_or_else(|| fallback(&model.support_efforts), Thinking::parse);
         match (effort, capabilities.always_thinking) {
-            // `off` is not in this model's efforts; take its default instead of
-            // resolving to one that cannot start.
             (Thinking::Off, true) => fallback(&model.support_efforts),
             (effort, _) => effort,
         }
