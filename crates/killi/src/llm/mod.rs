@@ -33,6 +33,7 @@ use tokens::cap_output;
 
 pub(crate) use anthropic::drops_signed_thinking;
 pub use capability::RequestCapabilities;
+pub(crate) use capability::has_new_image;
 pub(crate) use commandcode::CLI_VERSION;
 pub(crate) use error::error_chain;
 pub use error::{ErrorKind, ProviderError};

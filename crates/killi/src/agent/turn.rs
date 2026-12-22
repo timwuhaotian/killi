@@ -1,3 +1,4 @@
+use super::orchestrator::{MAX_REVIEWS, Stage};
 use super::*;
 
 const MAX_CONTINUATIONS: u32 = 3;
@@ -138,6 +139,15 @@ impl Agent {
         };
         self.push(json!({"role": "user", "content": content}))?;
         self.push_images(images)?;
+        self.pending_prompt = Some(PendingPrompt {
+            at,
+            count: self.messages.len() - at,
+            notes: carried,
+        });
+
+        if let Some(note) = self.orchestrate(Stage::Plan).await {
+            self.push(json!({"role": "user", "content": note}))?;
+        }
 
         if self.depth == 0 && self.controls.verbosity.get() == Verbosity::UltraConcise {
             self.push(json!({"role": "user", "content": verbosity::ON}))?;
@@ -147,11 +157,9 @@ impl Agent {
         if let Some(app) = &computer {
             self.push(json!({"role": "user", "content": format!("<system-reminder>Computer enabled for {app} only this turn.</system-reminder>")}))?;
         }
-        self.pending_prompt = Some(PendingPrompt {
-            at,
-            count: self.messages.len() - at,
-            notes: carried,
-        });
+        if let Some(prompt) = self.pending_prompt.as_mut() {
+            prompt.count = self.messages.len() - prompt.at;
+        }
         let mut continuations = 0;
 
         let mut continued_text = String::new();
@@ -173,6 +181,7 @@ impl Agent {
 
         let mut told_unstarted = false;
         let mut called = false;
+        let mut reviews: u32 = 0;
         let (cap, _) = self.step_limit();
         let mut steps: u32 = 0;
         let mut wrapping = false;
@@ -334,6 +343,20 @@ impl Agent {
                             .into(),
                     ));
                     self.push(json!({"role": "user", "content": note}))?;
+                    continue;
+                }
+                if !truncated
+                    && reviews < MAX_REVIEWS
+                    && !self.background_working()
+                    && !ends_with_question(&reply.text)
+                    && let Some(note) = self.orchestrate(Stage::Review).await
+                {
+                    reviews += 1;
+                    (self.sink)(Event::Notice(
+                        "The orchestrator asked the agent to keep going.".into(),
+                    ));
+                    self.push(json!({"role": "user", "content": note}))?;
+                    self.hold_reply(&mut held, &reply.text);
                     continue;
                 }
                 let stop = self

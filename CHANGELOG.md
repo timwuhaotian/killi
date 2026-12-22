@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.14.1 — 2026-12-22
+
+- `advisor_model` now orchestrates every session by default: the advisor reads the conversation before each root turn and before the turn ends, hands the agent its next task and reviews the result (up to three reviews a turn, none while background work runs or the reply asks the user something). A session whose advisor is unset, can't answer or fails goes on without it after one notice; `advisor_orchestrate = false` keeps only the `advisor` tool.
+
 ## 0.14.0 — 2026-12-22
 
 - Models now resolve an explicit capability matrix: tool use, image input, thinking, always-thinking, Fast and Persistent support. Provider sync updates its own `catalog_capabilities` layer without replacing user overrides; text-only models stay usable for advisors but cannot drive root agents, subagents or Pair roles.

@@ -11,6 +11,7 @@ mod held;
 mod history;
 mod lifecycle;
 mod near;
+mod orchestrator;
 mod pair;
 mod peer_guard;
 mod request;

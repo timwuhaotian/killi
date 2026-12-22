@@ -81,6 +81,9 @@ pub struct Config {
     pub backup_model: Option<String>,
 
     pub advisor_model: Option<String>,
+
+    #[serde(default = "orchestrator_by_default")]
+    pub advisor_orchestrate: bool,
     #[serde(default)]
     pub providers: BTreeMap<String, Provider>,
     #[serde(default)]
@@ -109,6 +112,10 @@ pub struct Config {
 }
 
 pub type ModelsFilter = BTreeMap<String, ProviderFilter>;
+
+fn orchestrator_by_default() -> bool {
+    true
+}
 
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct ProviderFilter {

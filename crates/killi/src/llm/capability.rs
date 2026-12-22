@@ -40,7 +40,7 @@ pub(super) fn validate(
     Ok(())
 }
 
-fn has_new_image(messages: &[Value]) -> bool {
+pub(crate) fn has_new_image(messages: &[Value]) -> bool {
     let start = messages
         .iter()
         .rposition(|message| message["role"] == "assistant")

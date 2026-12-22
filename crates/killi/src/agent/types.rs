@@ -401,6 +401,8 @@ pub struct Settings {
     pub max_steps_interactive: Option<u32>,
 
     pub peer_task: bool,
+
+    pub orchestrator: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]

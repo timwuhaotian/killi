@@ -343,7 +343,7 @@ def run_scene(args, scratch, scene, cols, rows, theme):
     peer = hold_peer(scratch) if scene.get("peer") else None
     site, releases = release_site(scratch) if scene.get("update") else (None, None)
     if scene.get("advisor"):
-        (scratch.home / ".killi" / "config.toml").write_text('advisor_model = "zai/glm-5.3"\n' + scratch.config)
+        (scratch.home / ".killi" / "config.toml").write_text('advisor_orchestrate = false\nadvisor_model = "zai/glm-5.3"\n' + scratch.config)
     if scene.get("slow_snapshot"):
         (scratch.home / ".gitconfig").write_text(SLOW_FILTER)
         (scratch.project / ".gitattributes").write_text("*.dat filter=slow\n")

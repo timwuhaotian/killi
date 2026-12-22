@@ -38,6 +38,10 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
   tool when it wants a second opinion. A session has the tool only when it starts with an
   advisor set, so `/advisor` applies it at once where the tool is already there and from `/new`
   otherwise (`/advisor off` drops it); a hand edit takes the next killi start.
+- `advisor_orchestrate = false` keeps the `advisor` tool but stops the advisor from planning each
+  turn and reviewing its end. It is on by default: a session with an advisor asks it for the next
+  task before its first request and for a review before it ends, and a session whose advisor is
+  unset or fails goes on without it. `/reload` applies a hand edit.
 - `[providers.<name>]`: `type` ("openai" for Chat Completions and compatible APIs,
   "anthropic" for Messages, "openai_responses" for Responses, "chatgpt" for the user's
   ChatGPT plan: no key, `killi login chatgpt` signs in and adds the plan's models; "grok" the
@@ -177,7 +181,7 @@ effect:
 - `~/.killi/memory.md`: `/memory`, `/remember` and the `memory` tool apply it at once, in this
   session and every new one; a hand edit takes `/reload` or a session started afterwards.
 - `[providers]`, `[models]`, `[thinking]`, `backup_model`: `/reload`, then `/model` or `/effort` picks them
-  up; sessions started afterwards too.
+  up; sessions started afterwards too. `advisor_orchestrate`: `/reload`.
 - `[search]`: `/web-search-config` sets and applies it at once, in this session and new ones;
   a hand edit takes the next killi start (`/exit`, then `killi -c` continues this session).
 - `[agent]`, `[hooks]`, `[mcp]`, `[ui]` and the MCP files: the next killi start

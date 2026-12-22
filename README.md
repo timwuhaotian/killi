@@ -396,7 +396,7 @@ tab picks up where it was. `/new` starts a fresh one.
 
 Commands: `/provider [name]` (add a provider from a pasted key), `/model [alias]`, `/theme [name]` (color theme),
 `/backup-model [alias]` (the fallback when the primary keeps failing),
-`/advisor [alias|off]` (a stronger model the session's model can ask for advice), `/mcp [server|auth <server>]`
+`/advisor [alias|off]` (a stronger model that plans each turn, reviews the result and answers the agent's advisor calls), `/mcp [server|auth <server>]`
 (turn servers on or off; `auth` restarts one so it can re-authenticate itself), `/web-search-config`,
 `/image [<prompt>|config]` (generate an image into this folder; the first run sets the service up), `/effort [level]` (thinking effort),
 `/new` (or `/clear`), `/resume`, `/btw <question>` (a side question, never kept),

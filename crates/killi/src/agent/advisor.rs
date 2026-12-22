@@ -6,7 +6,7 @@ const ASKING: &str = "This is the call consulting you; your reply becomes its re
 
 const NOT_RUN: &str = "Not run yet: it comes after the advisor call.";
 
-pub(super) fn advisor_request(history: &[Value]) -> Vec<Value> {
+pub(super) fn marked_request(history: &[Value]) -> Vec<Value> {
     let mut request = history.to_vec();
     let names: HashMap<&str, &str> = history
         .iter()
@@ -25,6 +25,11 @@ pub(super) fn advisor_request(history: &[Value]) -> Vec<Value> {
         };
         request.push(json!({"role": "tool", "tool_call_id": id, "content": content}));
     }
+    request
+}
+
+pub(super) fn advisor_request(history: &[Value]) -> Vec<Value> {
+    let mut request = marked_request(history);
     request.push(json!({"role": "user", "content": ADVISOR_NOTE}));
     request
 }
@@ -134,7 +139,7 @@ impl Agent {
         }
     }
 
-    fn account_advisor(
+    pub(super) fn account_advisor(
         &mut self,
         alias: &str,
         usage: Option<&Usage>,

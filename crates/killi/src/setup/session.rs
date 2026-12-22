@@ -119,6 +119,7 @@ impl Setup {
             max_steps: config.agent.max_steps(),
             max_steps_interactive: config.agent.max_steps_interactive(),
             peer_task: false,
+            orchestrator: config.advisor_orchestrate,
         };
         Ok(Self {
             config,
