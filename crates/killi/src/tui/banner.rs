@@ -7,25 +7,25 @@ pub use highlight::DURATION as HIGHLIGHT_DURATION;
 pub use mark::{Click, Place, mark, place};
 
 const WORDMARK: [&str; 19] = [
-    "###..................###...###......",
-    "###............###...###...###...###",
-    "###............###...###...###...###",
-    "###............###...###...###...###",
-    "###..................###...###......",
-    "###..................###...###......",
-    "###.....####...###...###...###...###",
-    "###....####....###...###...###...###",
-    "###...####.....###...###...###...###",
-    "###..####......###...###...###...###",
-    "###.####.......###...###...###...###",
-    "#######........###...###...###...###",
-    "#######........###...###...###...###",
-    "#######........###...###...###...###",
-    "###.####.......###...###...###...###",
-    "###..####......###...###...###...###",
-    "###...####.....###...###...###...###",
-    "###....####....###...###...###...###",
-    "###.....####...###...###...###...###",
+    "###..###..#####..###....###....#####",
+    "###..###..#####..###....###....#####",
+    "###.###...#####..###....###....#####",
+    "###.###...#####..###....###....#####",
+    "######.....###...###....###.....###.",
+    "######.....###...###....###.....###.",
+    "#####......###...###....###.....###.",
+    "#####......###...###....###.....###.",
+    "####.......###...###....###.....###.",
+    "####.......###...###....###.....###.",
+    "#####......###...###....###.....###.",
+    "#####......###...###....###.....###.",
+    "######.....###...###....###.....###.",
+    "######.....###...###....###.....###.",
+    "###.###...#####..#####..#####..#####",
+    "###.###...#####..#####..#####..#####",
+    "###..###..#####..#####..#####..#####",
+    "###..###..#####..#####..#####..#####",
+    "###..###..#####..#####..#####..#####",
 ];
 const FACE_WIDTH: usize = 36;
 const SHADE: f32 = 0.45;
@@ -223,7 +223,9 @@ pub fn render(
         return side.to_vec();
     }
     let truecolor = truecolor();
-    let logo: Vec<String> = (0..LOGO_HEIGHT).map(|y| logo_row(y, truecolor, elapsed)).collect();
+    let logo: Vec<String> = (0..LOGO_HEIGHT)
+        .map(|y| logo_row(y, truecolor, elapsed))
+        .collect();
     let room = columns.saturating_sub(LOGO_WIDTH + GAP.len());
     if room < 24 || side.iter().any(|line| width(line) > room) && room < 40 {
         return logo.into_iter().chain(side.iter().cloned()).collect();
@@ -374,6 +376,32 @@ mod tests {
                 .all(|row| row.split("\x1b[48").skip(1).all(under_upper_half)),
             "a ground only ever shows under an upper half block"
         );
+    }
+
+    #[test]
+    fn the_large_logo_spells_uppercase_killi() {
+        assert_eq!(LOGO_HEIGHT, 10);
+        assert_eq!(LOGO_WIDTH, 37);
+        assert_eq!(COMPACT_COLUMNS, 72);
+        assert_eq!(WORDMARK.len(), 19);
+        assert!(WORDMARK.iter().all(|row| row.len() == FACE_WIDTH));
+        for y in 0..WORDMARK.len() {
+            for x in [8, 9, 15, 16, 22, 23, 29, 30] {
+                assert!(!lit(y, x), "letter gap at ({x}, {y})");
+            }
+        }
+        assert!((0..19).all(|y| lit(y, 0) && lit(y, 1) && lit(y, 2)));
+        assert!(lit(0, 7) && lit(18, 7) && lit(9, 3) && !lit(0, 4) && !lit(18, 4));
+        for start in [10, 31] {
+            assert!((start..start + 5).all(|x| lit(0, x) && lit(18, x)));
+            assert!((start + 1..start + 4).all(|x| lit(8, x)));
+            assert!(!lit(8, start) && !lit(8, start + 4));
+        }
+        for start in [17, 24] {
+            assert!((0..19).all(|y| lit(y, start) && lit(y, start + 1)));
+            assert!((start..start + 5).all(|x| lit(18, x)));
+            assert!(!lit(8, start + 3));
+        }
     }
 
     fn with_dots(line: &str) -> String {

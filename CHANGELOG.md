@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.14.4 — 2026-12-23
+
+- The large banner logo is uppercase `KILLI` again, drawn in the same half blocks with the one-pixel bevel shadow and smooth gradient, ten rows tall and thirty-seven columns wide so windows from 72 columns up still get the full logo.
+
 ## 0.14.3 — 2026-12-23
 
 - The banner's logo is a semibold lowercase `killi` drawn in half blocks with a one-pixel bevel shadow, ten rows tall like the 0.14.2 logo but with clean letterforms and a smooth left-to-right gradient; the lines beside it sit centered. `scripts/frames.py` and `scripts/screenshot.py` draw half blocks as the terminal does.
