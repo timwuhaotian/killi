@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-binaries
+  cancel-in-progress: true
+
 jobs:
   audit:
     runs-on: ubuntu-22.04
@@ -45,6 +49,7 @@ jobs:
             binary: killi-linux-arm64
             architecture: Linux-aarch64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     env:
       SOURCE_SHA: ${{ github.sha }}
       EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
