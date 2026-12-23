@@ -1,217 +1,672 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="948" height="564" viewBox="0 0 948 564" font-family="JetBrains Mono, SF Mono, Menlo, Consolas, monospace" font-size="13">
-<rect width="948" height="564" rx="12" fill="#111316"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="948" height="1044" viewBox="0 0 948 1044" font-family="JetBrains Mono, SF Mono, Menlo, Consolas, monospace" font-size="13">
+<rect width="948" height="1044" rx="12" fill="#111316"/>
 <rect width="948" height="36" rx="12" fill="#212326"/><rect y="24" width="948" height="12" fill="#212326"/>
 <circle cx="20" cy="18.0" r="6" fill="#ff5f57"/><circle cx="40" cy="18.0" r="6" fill="#febc2e"/><circle cx="60" cy="18.0" r="6" fill="#28c840"/>
 <text x="474.0" y="22.5" text-anchor="middle" fill="#7e8085" font-family="-apple-system, Helvetica Neue, Arial, sans-serif" font-size="13">~/code/slug — killi</text>
 <rect x="14.0" y="70" width="7.8" height="20" fill="#6fa8dc"/>
-<rect x="21.8" y="70" width="7.8" height="20" fill="#73aadd"/>
-<text x="29.6" y="84.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#3c566f" xml:space="preserve">╗  </text>
-<rect x="53.0" y="70" width="7.8" height="20" fill="#87b6e1"/>
-<rect x="60.8" y="70" width="7.8" height="20" fill="#8bb9e2"/>
-<text x="68.6" y="84.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#485e72" xml:space="preserve">╗</text>
-<rect x="76.4" y="70" width="7.8" height="20" fill="#95bfe5"/>
-<rect x="84.2" y="70" width="7.8" height="20" fill="#9ac2e6"/>
-<text x="92.0" y="84.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4f6273" xml:space="preserve">╗</text>
-<rect x="99.8" y="70" width="7.8" height="20" fill="#a3c7e8"/>
-<rect x="107.6" y="70" width="7.8" height="20" fill="#a8cae9"/>
-<text x="115.4" y="84.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#566675" xml:space="preserve">╗     </text>
-<rect x="162.2" y="70" width="7.8" height="20" fill="#cadff1"/>
-<rect x="170.0" y="70" width="7.8" height="20" fill="#cfe2f3"/>
-<text x="177.8" y="84.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#686d76" xml:space="preserve">╗     </text>
-<rect x="224.6" y="70" width="7.8" height="20" fill="#dab7c2"/>
-<rect x="232.4" y="70" width="7.8" height="20" fill="#dbb1bb"/>
-<text x="240.2" y="84.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6e555a" xml:space="preserve">╗</text>
-<rect x="14.0" y="90" width="7.8" height="20" fill="#78adde"/>
-<rect x="21.8" y="90" width="7.8" height="20" fill="#7db0df"/>
-<text x="29.6" y="104.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#415970" xml:space="preserve">║ </text>
-<rect x="45.2" y="90" width="7.8" height="20" fill="#8bb9e2"/>
-<rect x="53.0" y="90" width="7.8" height="20" fill="#90bce4"/>
-<text x="60.8" y="104.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4a5f72" xml:space="preserve">╔</text>
-<text x="68.6" y="104.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4d6173" xml:space="preserve">╝</text>
-<rect x="76.4" y="90" width="7.8" height="20" fill="#9fc5e7"/>
-<rect x="84.2" y="90" width="7.8" height="20" fill="#a3c7e8"/>
-<text x="92.0" y="104.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#546574" xml:space="preserve">║</text>
-<rect x="99.8" y="90" width="7.8" height="20" fill="#adcdea"/>
-<rect x="107.6" y="90" width="7.8" height="20" fill="#b2d0ec"/>
-<text x="115.4" y="104.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#5b6976" xml:space="preserve">║     </text>
-<rect x="162.2" y="90" width="7.8" height="20" fill="#d0dbec"/>
-<rect x="170.0" y="90" width="7.8" height="20" fill="#d2d5e5"/>
-<text x="177.8" y="104.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#69676f" xml:space="preserve">║     </text>
-<rect x="224.6" y="90" width="7.8" height="20" fill="#ddabb4"/>
-<rect x="232.4" y="90" width="7.8" height="20" fill="#dfa5ad"/>
-<text x="240.2" y="104.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#704f53" xml:space="preserve">║</text>
-<text x="279.2" y="104.5" textLength="39.0" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" font-weight="700" xml:space="preserve">killi</text>
-<text x="326.0" y="104.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">0.6.61</text>
-<rect x="14.0" y="110" width="7.8" height="20" fill="#82b3e0"/>
-<rect x="21.8" y="110" width="7.8" height="20" fill="#87b6e1"/>
-<rect x="29.6" y="110" width="7.8" height="20" fill="#8bb9e2"/>
-<rect x="37.4" y="110" width="7.8" height="20" fill="#90bce4"/>
-<rect x="45.2" y="110" width="7.8" height="20" fill="#95bfe5"/>
-<text x="53.0" y="124.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4d6173" xml:space="preserve">╔</text>
-<text x="60.8" y="124.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#4f6273" xml:space="preserve">╝ </text>
-<rect x="76.4" y="110" width="7.8" height="20" fill="#a8cae9"/>
-<rect x="84.2" y="110" width="7.8" height="20" fill="#adcdea"/>
-<text x="92.0" y="124.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#596876" xml:space="preserve">║</text>
-<rect x="99.8" y="110" width="7.8" height="20" fill="#b7d3ed"/>
-<rect x="107.6" y="110" width="7.8" height="20" fill="#bbd6ee"/>
-<text x="115.4" y="124.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#606c77" xml:space="preserve">║     </text>
-<rect x="162.2" y="110" width="7.8" height="20" fill="#d3cfde"/>
-<rect x="170.0" y="110" width="7.8" height="20" fill="#d5c9d7"/>
-<text x="177.8" y="124.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#6b6168" xml:space="preserve">║     </text>
-<rect x="224.6" y="110" width="7.8" height="20" fill="#e09ea6"/>
+<rect x="21.8" y="70" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="70" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="80.0" width="7.8" height="10.0" fill="#364e64"/>
+<rect x="131.0" y="80.0" width="7.8" height="10.0" fill="#c1d9ef"/>
+<rect x="138.8" y="80.0" width="7.8" height="10.0" fill="#c6ddf1"/>
+<rect x="146.6" y="80.0" width="7.8" height="10.0" fill="#cce0f2"/>
+<rect x="177.8" y="70" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="70" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="70" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="80.0" width="7.8" height="10.0" fill="#615459"/>
+<rect x="224.6" y="70" width="7.8" height="20" fill="#e09fa7"/>
+<rect x="232.4" y="70" width="7.8" height="20" fill="#e2989f"/>
+<rect x="240.2" y="70" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="80.0" width="7.8" height="10.0" fill="#664144"/>
+<rect x="271.4" y="80.0" width="7.8" height="10.0" fill="#eb7577"/>
+<rect x="279.2" y="80.0" width="7.8" height="10.0" fill="#ed6e6f"/>
+<rect x="287.0" y="80.0" width="7.8" height="10.0" fill="#ef6868"/>
+<rect x="14.0" y="90" width="7.8" height="20" fill="#6fa8dc"/>
+<rect x="21.8" y="90" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="90" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="90" width="7.8" height="20" fill="#364e64"/>
+<rect x="131.0" y="90" width="7.8" height="20" fill="#c1d9ef"/>
+<rect x="138.8" y="90" width="7.8" height="20" fill="#c6ddf1"/>
+<rect x="146.6" y="90" width="7.8" height="20" fill="#cce0f2"/>
+<rect x="154.4" y="90" width="7.8" height="20" fill="#5b646d"/>
+<rect x="177.8" y="90" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="90" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="90" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="90" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="90" width="7.8" height="20" fill="#e09fa7"/>
+<rect x="232.4" y="90" width="7.8" height="20" fill="#e2989f"/>
+<rect x="240.2" y="90" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="90" width="7.8" height="20" fill="#664144"/>
+<rect x="271.4" y="90" width="7.8" height="20" fill="#eb7577"/>
+<rect x="279.2" y="90" width="7.8" height="20" fill="#ed6e6f"/>
+<rect x="287.0" y="90" width="7.8" height="20" fill="#ef6868"/>
+<rect x="294.8" y="90" width="7.8" height="20" fill="#6b2e2e"/>
+<rect x="14.0" y="110" width="7.8" height="20" fill="#6fa8dc"/>
+<rect x="21.8" y="110" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="110" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="110" width="7.8" height="20" fill="#364e64"/>
+<rect x="138.8" y="110.0" width="7.8" height="10.0" fill="#56616b"/>
+<rect x="146.6" y="110.0" width="7.8" height="10.0" fill="#59636c"/>
+<rect x="154.4" y="110.0" width="7.8" height="10.0" fill="#5b646d"/>
+<rect x="177.8" y="110" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="110" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="110" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="110" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="110" width="7.8" height="20" fill="#e09fa7"/>
 <rect x="232.4" y="110" width="7.8" height="20" fill="#e2989f"/>
-<text x="240.2" y="124.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#71494c" xml:space="preserve">║</text>
-<text x="279.2" y="124.5" textLength="241.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">a coding agent for the terminal</text>
-<rect x="14.0" y="130" width="7.8" height="20" fill="#8bb9e2"/>
-<rect x="21.8" y="130" width="7.8" height="20" fill="#90bce4"/>
-<text x="29.6" y="144.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4a5f72" xml:space="preserve">╔</text>
-<text x="37.4" y="144.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4d6173" xml:space="preserve">═</text>
-<rect x="45.2" y="130" width="7.8" height="20" fill="#9fc5e7"/>
-<rect x="53.0" y="130" width="7.8" height="20" fill="#a3c7e8"/>
-<text x="60.8" y="144.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#546574" xml:space="preserve">╗ </text>
-<rect x="76.4" y="130" width="7.8" height="20" fill="#b2d0ec"/>
-<rect x="84.2" y="130" width="7.8" height="20" fill="#b7d3ed"/>
-<text x="92.0" y="144.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5d6b77" xml:space="preserve">║</text>
-<rect x="99.8" y="130" width="7.8" height="20" fill="#c0d9ef"/>
-<rect x="107.6" y="130" width="7.8" height="20" fill="#c5dcf0"/>
-<text x="115.4" y="144.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#656f78" xml:space="preserve">║     </text>
-<rect x="162.2" y="130" width="7.8" height="20" fill="#d7c3d0"/>
-<rect x="170.0" y="130" width="7.8" height="20" fill="#d8bdc9"/>
-<text x="177.8" y="144.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#6d5b61" xml:space="preserve">║     </text>
-<rect x="224.6" y="130" width="7.8" height="20" fill="#e39298"/>
-<rect x="232.4" y="130" width="7.8" height="20" fill="#e58c91"/>
-<text x="240.2" y="144.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#734345" xml:space="preserve">║</text>
-<rect x="14.0" y="150" width="7.8" height="20" fill="#95bfe5"/>
-<rect x="21.8" y="150" width="7.8" height="20" fill="#9ac2e6"/>
-<text x="29.6" y="164.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#4f6273" xml:space="preserve">║  </text>
-<rect x="53.0" y="150" width="7.8" height="20" fill="#adcdea"/>
-<rect x="60.8" y="150" width="7.8" height="20" fill="#b2d0ec"/>
-<text x="68.6" y="164.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b6976" xml:space="preserve">╗</text>
-<rect x="76.4" y="150" width="7.8" height="20" fill="#bbd6ee"/>
-<rect x="84.2" y="150" width="7.8" height="20" fill="#c0d9ef"/>
-<text x="92.0" y="164.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#626e78" xml:space="preserve">║</text>
-<rect x="99.8" y="150" width="7.8" height="20" fill="#cadff1"/>
-<rect x="107.6" y="150" width="7.8" height="20" fill="#cfe2f3"/>
-<rect x="115.4" y="150" width="7.8" height="20" fill="#d0dbec"/>
-<rect x="123.2" y="150" width="7.8" height="20" fill="#d2d5e5"/>
-<rect x="131.0" y="150" width="7.8" height="20" fill="#d3cfde"/>
-<rect x="138.8" y="150" width="7.8" height="20" fill="#d5c9d7"/>
-<rect x="146.6" y="150" width="7.8" height="20" fill="#d7c3d0"/>
-<text x="154.4" y="164.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6c5e64" xml:space="preserve">╗</text>
-<rect x="162.2" y="150" width="7.8" height="20" fill="#dab7c2"/>
-<rect x="170.0" y="150" width="7.8" height="20" fill="#dbb1bb"/>
-<rect x="177.8" y="150" width="7.8" height="20" fill="#ddabb4"/>
-<rect x="185.6" y="150" width="7.8" height="20" fill="#dfa5ad"/>
-<rect x="193.4" y="150" width="7.8" height="20" fill="#e09ea6"/>
-<rect x="201.2" y="150" width="7.8" height="20" fill="#e2989f"/>
-<rect x="209.0" y="150" width="7.8" height="20" fill="#e39298"/>
-<text x="216.8" y="164.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#724648" xml:space="preserve">╗</text>
-<rect x="224.6" y="150" width="7.8" height="20" fill="#e7868a"/>
-<rect x="232.4" y="150" width="7.8" height="20" fill="#e88083"/>
-<text x="240.2" y="164.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#753d3e" xml:space="preserve">║</text>
-<text x="279.2" y="164.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">model </text>
-<text x="333.8" y="164.5" textLength="202.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" font-weight="700" xml:space="preserve">minimax/MiniMax-M3.1-Flash</text>
-<text x="14.0" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4f6273" xml:space="preserve">╚</text>
-<text x="21.8" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#516374" xml:space="preserve">═</text>
-<text x="29.6" y="184.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#546574" xml:space="preserve">╝  </text>
-<text x="53.0" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b6976" xml:space="preserve">╚</text>
-<text x="60.8" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5d6b77" xml:space="preserve">═</text>
-<text x="68.6" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#606c77" xml:space="preserve">╝</text>
-<text x="76.4" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#626e78" xml:space="preserve">╚</text>
-<text x="84.2" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#656f78" xml:space="preserve">═</text>
-<text x="92.0" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#677179" xml:space="preserve">╝</text>
-<text x="99.8" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#686d76" xml:space="preserve">╚</text>
-<text x="107.6" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#696a72" xml:space="preserve">═</text>
-<text x="115.4" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#69676f" xml:space="preserve">═</text>
-<text x="123.2" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6a646b" xml:space="preserve">═</text>
-<text x="131.0" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6b6168" xml:space="preserve">═</text>
-<text x="138.8" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6c5e64" xml:space="preserve">═</text>
-<text x="146.6" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6d5b61" xml:space="preserve">═</text>
-<text x="154.4" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6d585d" xml:space="preserve">╝</text>
-<text x="162.2" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6e555a" xml:space="preserve">╚</text>
-<text x="170.0" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6f5256" xml:space="preserve">═</text>
-<text x="177.8" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#704f53" xml:space="preserve">═</text>
-<text x="185.6" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#714c4f" xml:space="preserve">═</text>
-<text x="193.4" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#71494c" xml:space="preserve">═</text>
-<text x="201.2" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#724648" xml:space="preserve">═</text>
-<text x="209.0" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#734345" xml:space="preserve">═</text>
-<text x="216.8" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#744041" xml:space="preserve">╝</text>
-<text x="224.6" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#753d3e" xml:space="preserve">╚</text>
-<text x="232.4" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#753a3a" xml:space="preserve">═</text>
-<text x="240.2" y="184.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#763737" xml:space="preserve">╝</text>
-<text x="279.2" y="184.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">folder</text>
-<text x="326.0" y="184.5" textLength="608.4" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve"> ~/code/slug                                                                  </text>
-<text x="279.2" y="204.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">skills</text>
-<text x="326.0" y="204.5" textLength="608.4" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve"> 6                                                                            </text>
-<text x="14.0" y="244.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">/</text>
-<text x="29.6" y="244.5" textLength="148.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">commands and skills</text>
-<text x="185.6" y="244.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
-<text x="201.2" y="244.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">@</text>
-<text x="216.8" y="244.5" textLength="39.0" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">files</text>
-<text x="263.6" y="244.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
-<text x="279.2" y="244.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">Ctrl+J</text>
-<text x="333.8" y="244.5" textLength="62.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">new line</text>
-<text x="404.0" y="244.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
-<text x="419.6" y="244.5" textLength="70.2" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">Shift+Tab</text>
-<text x="497.6" y="244.5" textLength="70.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">plan mode</text>
-<text x="575.6" y="244.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
-<text x="591.2" y="244.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">Esc</text>
-<text x="622.4" y="244.5" textLength="78.0" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">interrupts</text>
-<rect x="14.0" y="280.0" width="920.4" height="1" fill="#3d4c5c"/>
-<text x="14.0" y="304.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#f4cccc" xml:space="preserve">❯</text>
-<text x="21.8" y="304.5" textLength="912.6" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve"> /re                                                                                                                 </text>
-<rect x="14.0" y="320.0" width="920.4" height="1" fill="#3d4c5c"/>
-<rect x="14.0" y="330" width="15.6" height="20" fill="#2f4a63"/>
-<text x="14.0" y="344.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">❯ </text>
-<rect x="29.6" y="330" width="54.6" height="20" fill="#2f4a63"/>
-<text x="29.6" y="344.5" textLength="54.6" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" font-weight="700" xml:space="preserve">/resume</text>
-<rect x="84.2" y="330" width="850.2" height="20" fill="#2f4a63"/>
-<text x="84.2" y="344.5" textLength="850.2" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">       Continue an earlier session in this folder                                                            </text>
-<text x="14.0" y="364.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /recap        </text>
-<text x="138.8" y="364.5" textLength="569.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Recap the session in 100 characters; also after each turn that used tools</text>
-<text x="14.0" y="384.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /reload       </text>
-<text x="138.8" y="384.5" textLength="343.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Re-read [prompt], AGENTS.md files and skills</text>
-<text x="14.0" y="404.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /refactor     </text>
-<text x="138.8" y="404.5" textLength="795.6" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Surgical code refactoring to improve maintainability without changing behavior. Covers extracting fun…</text>
-<text x="14.0" y="424.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /code-review  </text>
-<text x="138.8" y="424.5" textLength="187.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Review the diff for bugs</text>
-<text x="14.0" y="444.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /share        </text>
-<text x="138.8" y="444.5" textLength="569.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Copy this session's id, log path and summary, to paste into another agent</text>
-<text x="14.0" y="464.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /prune        </text>
-<text x="138.8" y="464.5" textLength="499.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">[keep] — Delete every session on this machine but the newest few</text>
-<text x="14.0" y="484.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /provider     </text>
-<text x="138.8" y="484.5" textLength="421.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">[name] — Add a provider and its models with an API key</text>
-<text x="29.6" y="504.5" textLength="39.0" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">1/17 </text>
-<text x="68.6" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
-<text x="76.4" y="504.5" textLength="85.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve"> ↑↓ choose </text>
-<text x="162.2" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
-<text x="170.0" y="504.5" textLength="148.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve"> Tab or Enter runs </text>
-<text x="318.2" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
-<text x="326.0" y="504.5" textLength="85.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve"> Esc closes</text>
-<text x="14.0" y="544.5" textLength="210.6" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">minimax/MiniMax-M3.1-Flash </text>
-<text x="224.6" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
-<text x="240.2" y="544.5" textLength="78.0" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">swarm mode</text>
-<text x="318.2" y="544.5" textLength="413.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">                                                 ctx </text>
-<rect x="732.4" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="736.3" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="740.2" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="744.1" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="748.0" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="751.9" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="755.8" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="759.7" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="763.6" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="767.5" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="771.4" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="775.3" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="779.2" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="783.1" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="787.0" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="790.9" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="794.8" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="798.7" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="802.6" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<rect x="806.5" y="540.0" width="2.3" height="1" fill="#5b7186"/>
-<text x="809.6" y="544.5" textLength="62.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve"> 0/1M   </text>
-<text x="872.0" y="544.5" textLength="62.4" lengthAdjust="spacingAndGlyphs" fill="#f09a9a" xml:space="preserve">⎇ master</text>
+<rect x="240.2" y="110" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="110" width="7.8" height="20" fill="#664144"/>
+<rect x="279.2" y="110.0" width="7.8" height="10.0" fill="#693535"/>
+<rect x="287.0" y="110.0" width="7.8" height="10.0" fill="#6a3132"/>
+<rect x="294.8" y="110.0" width="7.8" height="10.0" fill="#6b2e2e"/>
+<rect x="14.0" y="130" width="7.8" height="20" fill="#6fa8dc"/>
+<rect x="21.8" y="130" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="130" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="130" width="7.8" height="20" fill="#364e64"/>
+<rect x="68.6" y="140.0" width="7.8" height="10.0" fill="#95bfe5"/>
+<rect x="76.4" y="130" width="7.8" height="20" fill="#9ac2e6"/>
+<rect x="84.2" y="130" width="7.8" height="20" fill="#a0c5e7"/>
+<rect x="92.0" y="130" width="7.8" height="20" fill="#a5c9e9"/>
+<rect x="99.8" y="130" width="7.8" height="20" fill="#4a5a68"/>
+<rect x="99.8" y="130.0" width="7.8" height="10.0" fill="#abccea"/>
+<rect x="107.6" y="130" width="7.8" height="20" fill="#4a5a68"/>
+<rect x="107.6" y="140.0" width="7.8" height="10.0" fill="#4d5c69"/>
+<rect x="131.0" y="130" width="7.8" height="20" fill="#c1d9ef"/>
+<rect x="138.8" y="130" width="7.8" height="20" fill="#c6ddf1"/>
+<rect x="146.6" y="130" width="7.8" height="20" fill="#cce0f2"/>
+<rect x="154.4" y="140.0" width="7.8" height="10.0" fill="#5b646d"/>
+<rect x="177.8" y="130" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="130" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="130" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="130" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="130" width="7.8" height="20" fill="#e09fa7"/>
+<rect x="232.4" y="130" width="7.8" height="20" fill="#e2989f"/>
+<rect x="240.2" y="130" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="130" width="7.8" height="20" fill="#664144"/>
+<rect x="271.4" y="130" width="7.8" height="20" fill="#eb7577"/>
+<rect x="279.2" y="130" width="7.8" height="20" fill="#ed6e6f"/>
+<rect x="287.0" y="130" width="7.8" height="20" fill="#ef6868"/>
+<rect x="294.8" y="140.0" width="7.8" height="10.0" fill="#6b2e2e"/>
+<rect x="14.0" y="150" width="7.8" height="20" fill="#6fa8dc"/>
+<rect x="21.8" y="150" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="150" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="150" width="7.8" height="20" fill="#364e64"/>
+<rect x="53.0" y="160.0" width="7.8" height="10.0" fill="#8ab8e2"/>
+<rect x="60.8" y="150" width="7.8" height="20" fill="#8fbbe3"/>
+<rect x="68.6" y="150" width="7.8" height="20" fill="#95bfe5"/>
+<rect x="76.4" y="150" width="7.8" height="20" fill="#9ac2e6"/>
+<rect x="84.2" y="150" width="7.8" height="20" fill="#455767"/>
+<rect x="84.2" y="150.0" width="7.8" height="10.0" fill="#a0c5e7"/>
+<rect x="92.0" y="150" width="7.8" height="20" fill="#455767"/>
+<rect x="92.0" y="150" width="7.8" height="20" fill="#485968"/>
+<rect x="99.8" y="150" width="7.8" height="20" fill="#455767"/>
+<rect x="99.8" y="150.0" width="7.8" height="10.0" fill="#4a5a68"/>
+<rect x="131.0" y="150" width="7.8" height="20" fill="#c1d9ef"/>
+<rect x="138.8" y="150" width="7.8" height="20" fill="#c6ddf1"/>
+<rect x="146.6" y="150" width="7.8" height="20" fill="#cce0f2"/>
+<rect x="154.4" y="150" width="7.8" height="20" fill="#5b646d"/>
+<rect x="177.8" y="150" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="150" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="150" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="150" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="150" width="7.8" height="20" fill="#e09fa7"/>
+<rect x="232.4" y="150" width="7.8" height="20" fill="#e2989f"/>
+<rect x="240.2" y="150" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="150" width="7.8" height="20" fill="#664144"/>
+<rect x="271.4" y="150" width="7.8" height="20" fill="#eb7577"/>
+<rect x="279.2" y="150" width="7.8" height="20" fill="#ed6e6f"/>
+<rect x="287.0" y="150" width="7.8" height="20" fill="#ef6868"/>
+<rect x="294.8" y="150" width="7.8" height="20" fill="#6b2e2e"/>
+<text x="333.8" y="164.5" textLength="39.0" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" font-weight="700" xml:space="preserve">killi</text>
+<text x="380.6" y="164.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">0.14.3</text>
+<rect x="14.0" y="170" width="7.8" height="20" fill="#6fa8dc"/>
+<rect x="21.8" y="170" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="170" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="170" width="7.8" height="20" fill="#7fb1df"/>
+<rect x="37.4" y="170.0" width="7.8" height="10.0" fill="#364e64"/>
+<rect x="45.2" y="170" width="7.8" height="20" fill="#7fb1df"/>
+<rect x="45.2" y="170" width="7.8" height="20" fill="#84b5e1"/>
+<rect x="53.0" y="170" width="7.8" height="20" fill="#7fb1df"/>
+<rect x="53.0" y="170" width="7.8" height="20" fill="#8ab8e2"/>
+<rect x="60.8" y="170" width="7.8" height="20" fill="#7fb1df"/>
+<rect x="60.8" y="170" width="7.8" height="20" fill="#8fbbe3"/>
+<rect x="68.6" y="170" width="7.8" height="20" fill="#405466"/>
+<rect x="68.6" y="170.0" width="7.8" height="10.0" fill="#95bfe5"/>
+<rect x="76.4" y="170" width="7.8" height="20" fill="#405466"/>
+<rect x="76.4" y="170" width="7.8" height="20" fill="#435667"/>
+<rect x="84.2" y="170" width="7.8" height="20" fill="#405466"/>
+<rect x="84.2" y="170.0" width="7.8" height="10.0" fill="#455767"/>
+<rect x="131.0" y="170" width="7.8" height="20" fill="#c1d9ef"/>
+<rect x="138.8" y="170" width="7.8" height="20" fill="#c6ddf1"/>
+<rect x="146.6" y="170" width="7.8" height="20" fill="#cce0f2"/>
+<rect x="154.4" y="170" width="7.8" height="20" fill="#5b646d"/>
+<rect x="177.8" y="170" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="170" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="170" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="170" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="170" width="7.8" height="20" fill="#e09fa7"/>
+<rect x="232.4" y="170" width="7.8" height="20" fill="#e2989f"/>
+<rect x="240.2" y="170" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="170" width="7.8" height="20" fill="#664144"/>
+<rect x="271.4" y="170" width="7.8" height="20" fill="#eb7577"/>
+<rect x="279.2" y="170" width="7.8" height="20" fill="#ed6e6f"/>
+<rect x="287.0" y="170" width="7.8" height="20" fill="#ef6868"/>
+<rect x="294.8" y="170" width="7.8" height="20" fill="#6b2e2e"/>
+<text x="333.8" y="184.5" textLength="241.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">a coding agent for the terminal</text>
+<rect x="14.0" y="190" width="7.8" height="20" fill="#6fa8dc"/>
+<rect x="21.8" y="190" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="190" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="190" width="7.8" height="20" fill="#7fb1df"/>
+<rect x="45.2" y="190" width="7.8" height="20" fill="#84b5e1"/>
+<rect x="53.0" y="190" width="7.8" height="20" fill="#8ab8e2"/>
+<rect x="60.8" y="190" width="7.8" height="20" fill="#8fbbe3"/>
+<rect x="68.6" y="190" width="7.8" height="20" fill="#405466"/>
+<rect x="131.0" y="190" width="7.8" height="20" fill="#c1d9ef"/>
+<rect x="138.8" y="190" width="7.8" height="20" fill="#c6ddf1"/>
+<rect x="146.6" y="190" width="7.8" height="20" fill="#cce0f2"/>
+<rect x="154.4" y="190" width="7.8" height="20" fill="#5b646d"/>
+<rect x="177.8" y="190" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="190" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="190" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="190" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="190" width="7.8" height="20" fill="#e09fa7"/>
+<rect x="232.4" y="190" width="7.8" height="20" fill="#e2989f"/>
+<rect x="240.2" y="190" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="190" width="7.8" height="20" fill="#664144"/>
+<rect x="271.4" y="190" width="7.8" height="20" fill="#eb7577"/>
+<rect x="279.2" y="190" width="7.8" height="20" fill="#ed6e6f"/>
+<rect x="287.0" y="190" width="7.8" height="20" fill="#ef6868"/>
+<rect x="294.8" y="190" width="7.8" height="20" fill="#6b2e2e"/>
+<rect x="14.0" y="210" width="7.8" height="20" fill="#6fa8dc"/>
+<rect x="21.8" y="210" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="210" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="210" width="7.8" height="20" fill="#364e64"/>
+<rect x="45.2" y="210.0" width="7.8" height="10.0" fill="#84b5e1"/>
+<rect x="53.0" y="210" width="7.8" height="20" fill="#8ab8e2"/>
+<rect x="60.8" y="210" width="7.8" height="20" fill="#8fbbe3"/>
+<rect x="68.6" y="210" width="7.8" height="20" fill="#95bfe5"/>
+<rect x="76.4" y="220.0" width="7.8" height="10.0" fill="#9ac2e6"/>
+<rect x="131.0" y="210" width="7.8" height="20" fill="#c1d9ef"/>
+<rect x="138.8" y="210" width="7.8" height="20" fill="#c6ddf1"/>
+<rect x="146.6" y="210" width="7.8" height="20" fill="#cce0f2"/>
+<rect x="154.4" y="210" width="7.8" height="20" fill="#5b646d"/>
+<rect x="177.8" y="210" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="210" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="210" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="210" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="210" width="7.8" height="20" fill="#e09fa7"/>
+<rect x="232.4" y="210" width="7.8" height="20" fill="#e2989f"/>
+<rect x="240.2" y="210" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="210" width="7.8" height="20" fill="#664144"/>
+<rect x="271.4" y="210" width="7.8" height="20" fill="#eb7577"/>
+<rect x="279.2" y="210" width="7.8" height="20" fill="#ed6e6f"/>
+<rect x="287.0" y="210" width="7.8" height="20" fill="#ef6868"/>
+<rect x="294.8" y="210" width="7.8" height="20" fill="#6b2e2e"/>
+<rect x="14.0" y="230" width="7.8" height="20" fill="#6fa8dc"/>
+<rect x="21.8" y="230" width="7.8" height="20" fill="#74abdd"/>
+<rect x="29.6" y="230" width="7.8" height="20" fill="#79aede"/>
+<rect x="37.4" y="230" width="7.8" height="20" fill="#364e64"/>
+<rect x="60.8" y="230.0" width="7.8" height="10.0" fill="#8fbbe3"/>
+<rect x="68.6" y="230" width="7.8" height="20" fill="#95bfe5"/>
+<rect x="76.4" y="230" width="7.8" height="20" fill="#9ac2e6"/>
+<rect x="84.2" y="230" width="7.8" height="20" fill="#a0c5e7"/>
+<rect x="92.0" y="240.0" width="7.8" height="10.0" fill="#a5c9e9"/>
+<rect x="131.0" y="230" width="7.8" height="20" fill="#c1d9ef"/>
+<rect x="138.8" y="230" width="7.8" height="20" fill="#c6ddf1"/>
+<rect x="146.6" y="230" width="7.8" height="20" fill="#cce0f2"/>
+<rect x="154.4" y="230" width="7.8" height="20" fill="#5b646d"/>
+<rect x="177.8" y="230" width="7.8" height="20" fill="#d5c9d7"/>
+<rect x="185.6" y="230" width="7.8" height="20" fill="#d7c2cf"/>
+<rect x="193.4" y="230" width="7.8" height="20" fill="#d9bbc7"/>
+<rect x="201.2" y="230" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="230" width="7.8" height="20" fill="#e09fa7"/>
+<rect x="232.4" y="230" width="7.8" height="20" fill="#e2989f"/>
+<rect x="240.2" y="230" width="7.8" height="20" fill="#e49197"/>
+<rect x="248.0" y="230" width="7.8" height="20" fill="#664144"/>
+<rect x="271.4" y="230" width="7.8" height="20" fill="#eb7577"/>
+<rect x="279.2" y="230" width="7.8" height="20" fill="#ed6e6f"/>
+<rect x="287.0" y="230" width="7.8" height="20" fill="#ef6868"/>
+<rect x="294.8" y="230" width="7.8" height="20" fill="#6b2e2e"/>
+<rect x="14.0" y="250.0" width="7.8" height="10.0" fill="#6fa8dc"/>
+<rect x="21.8" y="250" width="7.8" height="20" fill="#314b63"/>
+<rect x="21.8" y="250.0" width="7.8" height="10.0" fill="#74abdd"/>
+<rect x="29.6" y="250" width="7.8" height="20" fill="#344d63"/>
+<rect x="29.6" y="250.0" width="7.8" height="10.0" fill="#79aede"/>
+<rect x="37.4" y="250" width="7.8" height="20" fill="#344d63"/>
+<rect x="37.4" y="250" width="7.8" height="20" fill="#364e64"/>
+<rect x="76.4" y="250.0" width="7.8" height="10.0" fill="#9ac2e6"/>
+<rect x="84.2" y="250" width="7.8" height="20" fill="#455767"/>
+<rect x="84.2" y="250.0" width="7.8" height="10.0" fill="#a0c5e7"/>
+<rect x="92.0" y="250" width="7.8" height="20" fill="#485968"/>
+<rect x="92.0" y="250.0" width="7.8" height="10.0" fill="#a5c9e9"/>
+<rect x="99.8" y="250" width="7.8" height="20" fill="#4a5a68"/>
+<rect x="99.8" y="250.0" width="7.8" height="10.0" fill="#abccea"/>
+<rect x="107.6" y="250" width="7.8" height="20" fill="#4a5a68"/>
+<rect x="107.6" y="260.0" width="7.8" height="10.0" fill="#4d5c69"/>
+<rect x="131.0" y="250.0" width="7.8" height="10.0" fill="#c1d9ef"/>
+<rect x="138.8" y="250" width="7.8" height="20" fill="#56616b"/>
+<rect x="138.8" y="250.0" width="7.8" height="10.0" fill="#c6ddf1"/>
+<rect x="146.6" y="250" width="7.8" height="20" fill="#59636c"/>
+<rect x="146.6" y="250.0" width="7.8" height="10.0" fill="#cce0f2"/>
+<rect x="154.4" y="250" width="7.8" height="20" fill="#59636c"/>
+<rect x="154.4" y="250" width="7.8" height="20" fill="#5b646d"/>
+<rect x="177.8" y="250.0" width="7.8" height="10.0" fill="#d5c9d7"/>
+<rect x="185.6" y="250" width="7.8" height="20" fill="#605a60"/>
+<rect x="185.6" y="250.0" width="7.8" height="10.0" fill="#d7c2cf"/>
+<rect x="193.4" y="250" width="7.8" height="20" fill="#60575d"/>
+<rect x="193.4" y="250.0" width="7.8" height="10.0" fill="#d9bbc7"/>
+<rect x="201.2" y="250" width="7.8" height="20" fill="#60575d"/>
+<rect x="201.2" y="250" width="7.8" height="20" fill="#615459"/>
+<rect x="224.6" y="250.0" width="7.8" height="10.0" fill="#e09fa7"/>
+<rect x="232.4" y="250" width="7.8" height="20" fill="#64474b"/>
+<rect x="232.4" y="250.0" width="7.8" height="10.0" fill="#e2989f"/>
+<rect x="240.2" y="250" width="7.8" height="20" fill="#654447"/>
+<rect x="240.2" y="250.0" width="7.8" height="10.0" fill="#e49197"/>
+<rect x="248.0" y="250" width="7.8" height="20" fill="#654447"/>
+<rect x="248.0" y="250" width="7.8" height="20" fill="#664144"/>
+<rect x="271.4" y="250.0" width="7.8" height="10.0" fill="#eb7577"/>
+<rect x="279.2" y="250" width="7.8" height="20" fill="#693535"/>
+<rect x="279.2" y="250.0" width="7.8" height="10.0" fill="#ed6e6f"/>
+<rect x="287.0" y="250" width="7.8" height="20" fill="#6a3132"/>
+<rect x="287.0" y="250.0" width="7.8" height="10.0" fill="#ef6868"/>
+<rect x="294.8" y="250" width="7.8" height="20" fill="#6a3132"/>
+<rect x="294.8" y="250" width="7.8" height="20" fill="#6b2e2e"/>
+<text x="14.0" y="304.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">/</text>
+<text x="29.6" y="304.5" textLength="148.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">commands and skills</text>
+<text x="185.6" y="304.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
+<text x="201.2" y="304.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">@</text>
+<text x="216.8" y="304.5" textLength="39.0" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">files</text>
+<text x="263.6" y="304.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
+<text x="279.2" y="304.5" textLength="46.8" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">Ctrl+J</text>
+<text x="333.8" y="304.5" textLength="62.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">new line</text>
+<text x="404.0" y="304.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
+<text x="419.6" y="304.5" textLength="70.2" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">Shift+Tab</text>
+<text x="497.6" y="304.5" textLength="70.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">plan mode</text>
+<text x="575.6" y="304.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
+<text x="591.2" y="304.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">Esc</text>
+<text x="622.4" y="304.5" textLength="78.0" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">interrupts</text>
+<text x="560.0" y="344.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#af918e" xml:space="preserve">⣠</text>
+<text x="567.8" y="344.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b19490" xml:space="preserve">⣤</text>
+<text x="575.6" y="344.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#ab8e8b" xml:space="preserve">⣤</text>
+<text x="583.4" y="344.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9f8180" xml:space="preserve">⣤</text>
+<text x="591.2" y="344.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8e7070" xml:space="preserve">⣄</text>
+<text x="349.4" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b5bdc4" xml:space="preserve">⣠</text>
+<text x="357.2" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b5b8bb" xml:space="preserve">⣤</text>
+<text x="365.0" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a9abb2" xml:space="preserve">⣶</text>
+<text x="372.8" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a6aeb8" xml:space="preserve">⣤</text>
+<text x="380.6" y="364.5" textLength="163.8" lengthAdjust="spacingAndGlyphs" fill="#8d92a1" xml:space="preserve">⣄                    </text>
+<text x="544.4" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9a7e7d" xml:space="preserve">⢠</text>
+<text x="552.2" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#ac8f8c" xml:space="preserve">⣾</text>
+<text x="560.0" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b59b96" xml:space="preserve">⣿</text>
+<text x="567.8" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b5a39c" xml:space="preserve">⣿</text>
+<text x="575.6" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b09a95" xml:space="preserve">⣿</text>
+<text x="583.4" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a18683" xml:space="preserve">⣿</text>
+<text x="591.2" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8e7273" xml:space="preserve">⣿</text>
+<text x="599.0" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#7a5e60" xml:space="preserve">⣷</text>
+<text x="606.8" y="364.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6a4a4c" xml:space="preserve">⡀</text>
+<text x="341.6" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b1b8be" xml:space="preserve">⣼</text>
+<text x="349.4" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#abafb2" xml:space="preserve">⣿</text>
+<text x="357.2" y="384.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#a6acb2" xml:space="preserve">⣿⣿</text>
+<text x="372.8" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a7adb2" xml:space="preserve">⣿</text>
+<text x="380.6" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ea7b1" xml:space="preserve">⣿</text>
+<text x="388.4" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#71778b" xml:space="preserve">⣷</text>
+<text x="396.2" y="384.5" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#a0565f" xml:space="preserve">⡀             </text>
+<text x="505.4" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a9b0bc" xml:space="preserve">⣀</text>
+<text x="513.2" y="384.5" textLength="31.2" lengthAdjust="spacingAndGlyphs" fill="#9a96a3" xml:space="preserve">⣀   </text>
+<text x="544.4" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c7171" xml:space="preserve">⢸</text>
+<text x="552.2" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#997d7c" xml:space="preserve">⣿</text>
+<text x="560.0" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a08583" xml:space="preserve">⣿</text>
+<text x="567.8" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a08885" xml:space="preserve">⣿</text>
+<text x="575.6" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#987f7d" xml:space="preserve">⣿</text>
+<text x="583.4" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#896f6f" xml:space="preserve">⣿</text>
+<text x="591.2" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#785e60" xml:space="preserve">⣿</text>
+<text x="599.0" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#674c50" xml:space="preserve">⣿</text>
+<text x="606.8" y="384.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#644548" xml:space="preserve">⡇</text>
+<text x="341.6" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#abb2b8" xml:space="preserve">⣿</text>
+<text x="349.4" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a3aab1" xml:space="preserve">⣿</text>
+<text x="357.2" y="404.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#a4abb1" xml:space="preserve">⣿⣿</text>
+<text x="372.8" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a5abb2" xml:space="preserve">⣿</text>
+<text x="380.6" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9fa7b0" xml:space="preserve">⣿</text>
+<text x="388.4" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#63748a" xml:space="preserve">⣿</text>
+<text x="396.2" y="404.5" textLength="78.0" lengthAdjust="spacingAndGlyphs" fill="#9a5761" xml:space="preserve">⡇         </text>
+<text x="474.2" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b6c0ca" xml:space="preserve">⢀</text>
+<text x="482.0" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b4bac1" xml:space="preserve">⣤</text>
+<text x="489.8" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b4b8bb" xml:space="preserve">⣶</text>
+<text x="497.6" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#aeb3b7" xml:space="preserve">⣿</text>
+<text x="505.4" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#aaafb4" xml:space="preserve">⣿</text>
+<text x="513.2" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a6adb4" xml:space="preserve">⣿</text>
+<text x="521.0" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ba4af" xml:space="preserve">⣿</text>
+<text x="528.8" y="404.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#7f8a9b" xml:space="preserve">⣦ </text>
+<text x="544.4" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#654d51" xml:space="preserve">⠘</text>
+<text x="552.2" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6a5255" xml:space="preserve">⢿</text>
+<text x="560.0" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6f5659" xml:space="preserve">⣿</text>
+<text x="567.8" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6e5558" xml:space="preserve">⣿</text>
+<text x="575.6" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#674f53" xml:space="preserve">⣿</text>
+<text x="583.4" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5e464b" xml:space="preserve">⣿</text>
+<text x="591.2" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5a4146" xml:space="preserve">⣿</text>
+<text x="599.0" y="404.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5f4246" xml:space="preserve">⡟</text>
+<text x="341.6" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#aab1b7" xml:space="preserve">⣿</text>
+<text x="349.4" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a0a8b1" xml:space="preserve">⣿</text>
+<text x="357.2" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a0a9b1" xml:space="preserve">⣿</text>
+<text x="365.0" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a1a9b1" xml:space="preserve">⣿</text>
+<text x="372.8" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a2a9b1" xml:space="preserve">⣿</text>
+<text x="380.6" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9aa4ae" xml:space="preserve">⣿</text>
+<text x="388.4" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5e6f86" xml:space="preserve">⣿</text>
+<text x="396.2" y="424.5" textLength="54.6" lengthAdjust="spacingAndGlyphs" fill="#995761" xml:space="preserve">⡇      </text>
+<text x="450.8" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b4bdc7" xml:space="preserve">⣀</text>
+<text x="458.6" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b3b9bf" xml:space="preserve">⣴</text>
+<text x="466.4" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b1b6bb" xml:space="preserve">⣾</text>
+<text x="474.2" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#acb1b5" xml:space="preserve">⣿</text>
+<text x="482.0" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a5abb1" xml:space="preserve">⣿</text>
+<text x="489.8" y="424.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a0a9b1" xml:space="preserve">⣿</text>
+<text x="341.6" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a6aeb5" xml:space="preserve">⣿</text>
+<text x="349.4" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9aa4ae" xml:space="preserve">⣿</text>
+<text x="357.2" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ba5ae" xml:space="preserve">⣿</text>
+<text x="365.0" y="444.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#9ca5af" xml:space="preserve">⣿⣿</text>
+<text x="380.6" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#949fab" xml:space="preserve">⣿</text>
+<text x="388.4" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#596a81" xml:space="preserve">⣿</text>
+<text x="396.2" y="444.5" textLength="31.2" lengthAdjust="spacingAndGlyphs" fill="#975661" xml:space="preserve">⡇   </text>
+<text x="427.4" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b2bbc4" xml:space="preserve">⣠</text>
+<text x="435.2" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b3b8bc" xml:space="preserve">⣴</text>
+<text x="443.0" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#adb3b8" xml:space="preserve">⣾</text>
+<text x="450.8" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a6acb2" xml:space="preserve">⣿</text>
+<text x="458.6" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9fa7b0" xml:space="preserve">⣿</text>
+<text x="466.4" y="444.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#9ca5af" xml:space="preserve">⣿⣿</text>
+<text x="482.0" y="444.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#9ba5af" xml:space="preserve">⣿⣿</text>
+<text x="497.6" y="444.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#9aa4ae" xml:space="preserve">⣿⣿</text>
+<text x="513.2" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919da9" xml:space="preserve">⣿</text>
+<text x="521.0" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#788899" xml:space="preserve">⣿</text>
+<text x="528.8" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#50637c" xml:space="preserve">⡿</text>
+<text x="536.6" y="444.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4a536e" xml:space="preserve">⠁</text>
+<text x="333.8" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8695a6" xml:space="preserve">⢠</text>
+<text x="341.6" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a3acb4" xml:space="preserve">⣿</text>
+<text x="349.4" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#96a1ac" xml:space="preserve">⣿</text>
+<text x="357.2" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#97a1ad" xml:space="preserve">⣿</text>
+<text x="365.0" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#97a2ad" xml:space="preserve">⣿</text>
+<text x="372.8" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#98a2ad" xml:space="preserve">⣿</text>
+<text x="380.6" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8e9aa8" xml:space="preserve">⣿</text>
+<text x="388.4" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#54647c" xml:space="preserve">⣿</text>
+<text x="396.2" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9c6a75" xml:space="preserve">⣇</text>
+<text x="404.0" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b5bbc0" xml:space="preserve">⣠</text>
+<text x="411.8" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#b0b5b9" xml:space="preserve">⣶</text>
+<text x="419.6" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#aab0b6" xml:space="preserve">⣿</text>
+<text x="427.4" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a2a9b0" xml:space="preserve">⣿</text>
+<text x="435.2" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9aa4af" xml:space="preserve">⣿</text>
+<text x="443.0" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#99a3ae" xml:space="preserve">⣿</text>
+<text x="450.8" y="464.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#98a3ae" xml:space="preserve">⣿⣿⣿</text>
+<text x="474.2" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#98a2ae" xml:space="preserve">⣿</text>
+<text x="482.0" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#96a1ad" xml:space="preserve">⣿</text>
+<text x="489.8" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8a97a5" xml:space="preserve">⣿</text>
+<text x="497.6" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#708194" xml:space="preserve">⣿</text>
+<text x="505.4" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#556880" xml:space="preserve">⣿</text>
+<text x="513.2" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#435974" xml:space="preserve">⠟</text>
+<text x="521.0" y="464.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#3c516d" xml:space="preserve">⠋</text>
+<text x="333.8" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8e9dac" xml:space="preserve">⢸</text>
+<text x="341.6" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9fa9b2" xml:space="preserve">⣿</text>
+<text x="349.4" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919daa" xml:space="preserve">⣿</text>
+<text x="357.2" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#929eab" xml:space="preserve">⣿</text>
+<text x="365.0" y="484.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#939fab" xml:space="preserve">⣿⣿</text>
+<text x="380.6" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8896a5" xml:space="preserve">⣿</text>
+<text x="388.4" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c959f" xml:space="preserve">⣿</text>
+<text x="396.2" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a6acb2" xml:space="preserve">⣿</text>
+<text x="404.0" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ca5ae" xml:space="preserve">⣿</text>
+<text x="411.8" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#95a1ad" xml:space="preserve">⣿</text>
+<text x="419.6" y="484.5" textLength="39.0" lengthAdjust="spacingAndGlyphs" fill="#95a0ad" xml:space="preserve">⣿⣿⣿⣿⣿</text>
+<text x="458.6" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919eab" xml:space="preserve">⣿</text>
+<text x="466.4" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8291a0" xml:space="preserve">⣿</text>
+<text x="474.2" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#66788d" xml:space="preserve">⣿</text>
+<text x="482.0" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4f647c" xml:space="preserve">⡿</text>
+<text x="489.8" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#3f5470" xml:space="preserve">⠟</text>
+<text x="497.6" y="484.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#3d516e" xml:space="preserve">⠉</text>
+<text x="333.8" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#93a1b0" xml:space="preserve">⢸</text>
+<text x="341.6" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ba5b0" xml:space="preserve">⣿</text>
+<text x="349.4" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8d9aa8" xml:space="preserve">⣿</text>
+<text x="357.2" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8e9ba9" xml:space="preserve">⣿</text>
+<text x="365.0" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8f9ba9" xml:space="preserve">⣿</text>
+<text x="372.8" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8f9caa" xml:space="preserve">⣿</text>
+<text x="380.6" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#929eab" xml:space="preserve">⣿</text>
+<text x="388.4" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919daa" xml:space="preserve">⣿</text>
+<text x="396.2" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919dab" xml:space="preserve">⣿</text>
+<text x="404.0" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919eab" xml:space="preserve">⣿</text>
+<text x="411.8" y="504.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#929eab" xml:space="preserve">⣿⣿⣿</text>
+<text x="435.2" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c99a7" xml:space="preserve">⣿</text>
+<text x="443.0" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#79889a" xml:space="preserve">⣿</text>
+<text x="450.8" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5d7086" xml:space="preserve">⣿</text>
+<text x="458.6" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4a5f79" xml:space="preserve">⠿</text>
+<text x="466.4" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#3c526e" xml:space="preserve">⠛</text>
+<text x="474.2" y="504.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#39516e" xml:space="preserve">⠁</text>
+<text x="333.8" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#96a4b3" xml:space="preserve">⢸</text>
+<text x="341.6" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#98a3ae" xml:space="preserve">⣿</text>
+<text x="349.4" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8a98a7" xml:space="preserve">⣿</text>
+<text x="357.2" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8b99a7" xml:space="preserve">⣿</text>
+<text x="365.0" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c99a8" xml:space="preserve">⣿</text>
+<text x="372.8" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8d9aa8" xml:space="preserve">⣿</text>
+<text x="380.6" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8d9aa9" xml:space="preserve">⣿</text>
+<text x="388.4" y="524.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#8e9ba9" xml:space="preserve">⣿⣿⣿</text>
+<text x="411.8" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8593a3" xml:space="preserve">⣿</text>
+<text x="419.6" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6e7f93" xml:space="preserve">⣿</text>
+<text x="427.4" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#566981" xml:space="preserve">⣿</text>
+<text x="435.2" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#445973" xml:space="preserve">⠿</text>
+<text x="443.0" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#374f6b" xml:space="preserve">⠋</text>
+<text x="450.8" y="524.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#465470" xml:space="preserve">⠁</text>
+<text x="333.8" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#99a7b4" xml:space="preserve">⢸</text>
+<text x="341.6" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#94a0ac" xml:space="preserve">⣿</text>
+<text x="349.4" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8896a6" xml:space="preserve">⣿</text>
+<text x="357.2" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8997a6" xml:space="preserve">⣿</text>
+<text x="365.0" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8a98a7" xml:space="preserve">⣿</text>
+<text x="372.8" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8b99a7" xml:space="preserve">⣿</text>
+<text x="380.6" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c99a8" xml:space="preserve">⣿</text>
+<text x="388.4" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8d9aa8" xml:space="preserve">⣿</text>
+<text x="396.2" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8996a5" xml:space="preserve">⣿</text>
+<text x="404.0" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#7a8a9b" xml:space="preserve">⣿</text>
+<text x="411.8" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#66778c" xml:space="preserve">⣿</text>
+<text x="419.6" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#646378" xml:space="preserve">⣏</text>
+<text x="427.4" y="544.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#985963" xml:space="preserve">⡀</text>
+<text x="333.8" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ba8b6" xml:space="preserve">⢸</text>
+<text x="341.6" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#939fab" xml:space="preserve">⣿</text>
+<text x="349.4" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8896a6" xml:space="preserve">⣿</text>
+<text x="357.2" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8997a6" xml:space="preserve">⣿</text>
+<text x="365.0" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8a98a7" xml:space="preserve">⣿</text>
+<text x="372.8" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8b98a7" xml:space="preserve">⣿</text>
+<text x="380.6" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c99a8" xml:space="preserve">⣿</text>
+<text x="388.4" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8d9aa8" xml:space="preserve">⣿</text>
+<text x="396.2" y="564.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#8e9ba9" xml:space="preserve">⣿⣿</text>
+<text x="411.8" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#929eab" xml:space="preserve">⣿</text>
+<text x="419.6" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#94a0ac" xml:space="preserve">⣿</text>
+<text x="427.4" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9393a0" xml:space="preserve">⣿</text>
+<text x="435.2" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8d8998" xml:space="preserve">⣦</text>
+<text x="443.0" y="564.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#926975" xml:space="preserve">⣄</text>
+<text x="333.8" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9daab7" xml:space="preserve">⢸</text>
+<text x="341.6" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#939eab" xml:space="preserve">⣿</text>
+<text x="349.4" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8997a6" xml:space="preserve">⣿</text>
+<text x="357.2" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8a98a7" xml:space="preserve">⣿</text>
+<text x="365.0" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8b99a7" xml:space="preserve">⣿</text>
+<text x="372.8" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c99a8" xml:space="preserve">⣿</text>
+<text x="380.6" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8997a6" xml:space="preserve">⣿</text>
+<text x="388.4" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8e9ba9" xml:space="preserve">⣿</text>
+<text x="396.2" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8f9caa" xml:space="preserve">⣿</text>
+<text x="404.0" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#909daa" xml:space="preserve">⣿</text>
+<text x="411.8" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919daa" xml:space="preserve">⣿</text>
+<text x="419.6" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919eab" xml:space="preserve">⣿</text>
+<text x="427.4" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#939fab" xml:space="preserve">⣿</text>
+<text x="435.2" y="584.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#97a2ad" xml:space="preserve">⣿⣿</text>
+<text x="450.8" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9395a2" xml:space="preserve">⣷</text>
+<text x="458.6" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#927f8b" xml:space="preserve">⣦</text>
+<text x="466.4" y="584.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#846e7d" xml:space="preserve">⡀</text>
+<text x="333.8" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a1acb8" xml:space="preserve">⢸</text>
+<text x="341.6" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#949fab" xml:space="preserve">⣿</text>
+<text x="349.4" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8b99a7" xml:space="preserve">⣿</text>
+<text x="357.2" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c99a8" xml:space="preserve">⣿</text>
+<text x="365.0" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8d9aa8" xml:space="preserve">⣿</text>
+<text x="372.8" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8e9ba9" xml:space="preserve">⣿</text>
+<text x="380.6" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#758699" xml:space="preserve">⣿</text>
+<text x="388.4" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#63758a" xml:space="preserve">⣿</text>
+<text x="396.2" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8190a0" xml:space="preserve">⣿</text>
+<text x="404.0" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#909caa" xml:space="preserve">⣿</text>
+<text x="411.8" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#949fac" xml:space="preserve">⣿</text>
+<text x="419.6" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#95a0ac" xml:space="preserve">⣿</text>
+<text x="427.4" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#95a1ad" xml:space="preserve">⣿</text>
+<text x="435.2" y="604.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#96a1ad" xml:space="preserve">⣿⣿</text>
+<text x="450.8" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#98a3ae" xml:space="preserve">⣿</text>
+<text x="458.6" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ca6af" xml:space="preserve">⣿</text>
+<text x="466.4" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#99a1ac" xml:space="preserve">⣿</text>
+<text x="474.2" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#988c98" xml:space="preserve">⣷</text>
+<text x="482.0" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c7d8b" xml:space="preserve">⣤</text>
+<text x="489.8" y="604.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9a5a64" xml:space="preserve">⡀</text>
+<text x="333.8" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a4aeb8" xml:space="preserve">⢸</text>
+<text x="341.6" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#96a1ac" xml:space="preserve">⣿</text>
+<text x="349.4" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8e9ba9" xml:space="preserve">⣿</text>
+<text x="357.2" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8f9ca9" xml:space="preserve">⣿</text>
+<text x="365.0" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#909daa" xml:space="preserve">⣿</text>
+<text x="372.8" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919eab" xml:space="preserve">⣿</text>
+<text x="380.6" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#738397" xml:space="preserve">⣿</text>
+<text x="388.4" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#705769" xml:space="preserve">⣿</text>
+<text x="396.2" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#52677f" xml:space="preserve">⠈</text>
+<text x="404.0" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#64778c" xml:space="preserve">⠛</text>
+<text x="411.8" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#778799" xml:space="preserve">⢿</text>
+<text x="419.6" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8c99a7" xml:space="preserve">⣿</text>
+<text x="427.4" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#98a2ad" xml:space="preserve">⣿</text>
+<text x="435.2" y="624.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#9aa4ae" xml:space="preserve">⣿⣿</text>
+<text x="450.8" y="624.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#9ba5af" xml:space="preserve">⣿⣿</text>
+<text x="466.4" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ca5af" xml:space="preserve">⣿</text>
+<text x="474.2" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ea7b0" xml:space="preserve">⣿</text>
+<text x="482.0" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a0a8b1" xml:space="preserve">⣿</text>
+<text x="489.8" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9b9ca6" xml:space="preserve">⣿</text>
+<text x="497.6" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#938d9a" xml:space="preserve">⣶</text>
+<text x="505.4" y="624.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8f7380" xml:space="preserve">⣄</text>
+<text x="333.8" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a7b0b8" xml:space="preserve">⢸</text>
+<text x="341.6" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#99a3ad" xml:space="preserve">⣿</text>
+<text x="349.4" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#919dab" xml:space="preserve">⣿</text>
+<text x="357.2" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#929eab" xml:space="preserve">⣿</text>
+<text x="365.0" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#939fac" xml:space="preserve">⣿</text>
+<text x="372.8" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#95a0ac" xml:space="preserve">⣿</text>
+<text x="380.6" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#728396" xml:space="preserve">⣿</text>
+<text x="388.4" y="644.5" textLength="31.2" lengthAdjust="spacingAndGlyphs" fill="#6f5668" xml:space="preserve">⣿   </text>
+<text x="419.6" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#52677f" xml:space="preserve">⠉</text>
+<text x="427.4" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6d7f93" xml:space="preserve">⠻</text>
+<text x="435.2" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#7c8b9c" xml:space="preserve">⣿</text>
+<text x="443.0" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#96a0ac" xml:space="preserve">⣿</text>
+<text x="450.8" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ea7b0" xml:space="preserve">⣿</text>
+<text x="458.6" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9fa8b0" xml:space="preserve">⣿</text>
+<text x="466.4" y="644.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#a0a8b0" xml:space="preserve">⣿⣿⣿</text>
+<text x="489.8" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a1a8b0" xml:space="preserve">⣿</text>
+<text x="497.6" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a3aab1" xml:space="preserve">⣿</text>
+<text x="505.4" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a2a9b1" xml:space="preserve">⣿</text>
+<text x="513.2" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9996a1" xml:space="preserve">⣿</text>
+<text x="521.0" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#938895" xml:space="preserve">⣦</text>
+<text x="528.8" y="644.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#7b7384" xml:space="preserve">⡀</text>
+<text x="333.8" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9fa8b1" xml:space="preserve">⣼</text>
+<text x="341.6" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ba4ae" xml:space="preserve">⣿</text>
+<text x="349.4" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#94a0ac" xml:space="preserve">⣿</text>
+<text x="357.2" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#95a0ad" xml:space="preserve">⣿</text>
+<text x="365.0" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#96a1ad" xml:space="preserve">⣿</text>
+<text x="372.8" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#98a2ad" xml:space="preserve">⣿</text>
+<text x="380.6" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#718295" xml:space="preserve">⣿</text>
+<text x="388.4" y="664.5" textLength="54.6" lengthAdjust="spacingAndGlyphs" fill="#6f5467" xml:space="preserve">⣿      </text>
+<text x="443.0" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5f7288" xml:space="preserve">⠙</text>
+<text x="450.8" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#718295" xml:space="preserve">⠿</text>
+<text x="458.6" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8a97a5" xml:space="preserve">⣿</text>
+<text x="466.4" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ea6af" xml:space="preserve">⣿</text>
+<text x="474.2" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a3aab1" xml:space="preserve">⣿</text>
+<text x="482.0" y="664.5" textLength="23.4" lengthAdjust="spacingAndGlyphs" fill="#a4aab1" xml:space="preserve">⣿⣿⣿</text>
+<text x="505.4" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a4abb1" xml:space="preserve">⣿</text>
+<text x="513.2" y="664.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#a5abb1" xml:space="preserve">⣿⣿</text>
+<text x="528.8" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#848c9c" xml:space="preserve">⣿</text>
+<text x="536.6" y="664.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#54546c" xml:space="preserve">⡀</text>
+<text x="333.8" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a0a9b2" xml:space="preserve">⣿</text>
+<text x="341.6" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ca5af" xml:space="preserve">⣿</text>
+<text x="349.4" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#97a2ad" xml:space="preserve">⣿</text>
+<text x="357.2" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#97a2ae" xml:space="preserve">⣿</text>
+<text x="365.0" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#99a3ae" xml:space="preserve">⣿</text>
+<text x="372.8" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9aa4ae" xml:space="preserve">⣿</text>
+<text x="380.6" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#6f8094" xml:space="preserve">⣿</text>
+<text x="388.4" y="684.5" textLength="70.2" lengthAdjust="spacingAndGlyphs" fill="#705466" xml:space="preserve">⣿        </text>
+<text x="458.6" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#475d76" xml:space="preserve">⠈</text>
+<text x="466.4" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#718396" xml:space="preserve">⠙</text>
+<text x="474.2" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#79899a" xml:space="preserve">⢿</text>
+<text x="482.0" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#949faa" xml:space="preserve">⣿</text>
+<text x="489.8" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a3aab1" xml:space="preserve">⣿</text>
+<text x="497.6" y="684.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#a6acb1" xml:space="preserve">⣿⣿</text>
+<text x="513.2" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a7acb1" xml:space="preserve">⣿</text>
+<text x="521.0" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#a5abb1" xml:space="preserve">⣿</text>
+<text x="528.8" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#788899" xml:space="preserve">⣿</text>
+<text x="536.6" y="684.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4b546e" xml:space="preserve">⠃</text>
+<text x="333.8" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#94a0ac" xml:space="preserve">⢹</text>
+<text x="341.6" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9ba5af" xml:space="preserve">⣿</text>
+<text x="349.4" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#98a3ae" xml:space="preserve">⣿</text>
+<text x="357.2" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#99a4ae" xml:space="preserve">⣿</text>
+<text x="365.0" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#9aa4af" xml:space="preserve">⣿</text>
+<text x="372.8" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#929daa" xml:space="preserve">⣿</text>
+<text x="380.6" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5c6d84" xml:space="preserve">⣿</text>
+<text x="388.4" y="704.5" textLength="93.6" lengthAdjust="spacingAndGlyphs" fill="#6b5569" xml:space="preserve">⠏           </text>
+<text x="482.0" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#61748a" xml:space="preserve">⠈</text>
+<text x="489.8" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#687a8f" xml:space="preserve">⠻</text>
+<text x="497.6" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#8794a3" xml:space="preserve">⠿</text>
+<text x="505.4" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#7b8898" xml:space="preserve">⣿</text>
+<text x="513.2" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#7f8c9b" xml:space="preserve">⡿</text>
+<text x="521.0" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#67788d" xml:space="preserve">⠿</text>
+<text x="528.8" y="704.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#4c5b74" xml:space="preserve">⠋</text>
+<text x="341.6" y="724.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#738497" xml:space="preserve">⠙</text>
+<text x="349.4" y="724.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#79889a" xml:space="preserve">⠻</text>
+<text x="357.2" y="724.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#768697" xml:space="preserve">⠿</text>
+<text x="365.0" y="724.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#66788d" xml:space="preserve">⠿</text>
+<text x="372.8" y="724.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#51667e" xml:space="preserve">⠛</text>
+<text x="380.6" y="724.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#3b506d" xml:space="preserve">⠁</text>
+<rect x="14.0" y="760.0" width="920.4" height="1" fill="#3d4c5c"/>
+<text x="14.0" y="784.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#f4cccc" xml:space="preserve">❯</text>
+<text x="21.8" y="784.5" textLength="912.6" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve"> /re                                                                                                                 </text>
+<rect x="14.0" y="800.0" width="920.4" height="1" fill="#3d4c5c"/>
+<rect x="14.0" y="810" width="15.6" height="20" fill="#2f4a63"/>
+<text x="14.0" y="824.5" textLength="15.6" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">❯ </text>
+<rect x="29.6" y="810" width="54.6" height="20" fill="#2f4a63"/>
+<text x="29.6" y="824.5" textLength="54.6" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" font-weight="700" xml:space="preserve">/resume</text>
+<rect x="84.2" y="810" width="850.2" height="20" fill="#2f4a63"/>
+<text x="84.2" y="824.5" textLength="850.2" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">       Continue an earlier session in this folder                                                            </text>
+<text x="14.0" y="844.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /recap        </text>
+<text x="138.8" y="844.5" textLength="569.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Recap the session in 100 characters; also after each turn that used tools</text>
+<text x="14.0" y="864.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /remember     </text>
+<text x="138.8" y="864.5" textLength="772.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">[add &lt;fact&gt;|forget N] — What killi remembers about you in every project; /remember &lt;fact&gt; saves one</text>
+<text x="14.0" y="884.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /reload       </text>
+<text x="138.8" y="884.5" textLength="343.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Re-read [prompt], AGENTS.md files and skills</text>
+<text x="14.0" y="904.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /refactor     </text>
+<text x="138.8" y="904.5" textLength="795.6" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Surgical code refactoring to improve maintainability without changing behavior. Covers extracting fun…</text>
+<text x="14.0" y="924.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /code-review  </text>
+<text x="138.8" y="924.5" textLength="187.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Review the diff for bugs</text>
+<text x="14.0" y="944.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /share        </text>
+<text x="138.8" y="944.5" textLength="569.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">Copy this session's id, log path and summary, to paste into another agent</text>
+<text x="14.0" y="964.5" textLength="124.8" lengthAdjust="spacingAndGlyphs" fill="#d7dae0" xml:space="preserve">  /prune        </text>
+<text x="138.8" y="964.5" textLength="499.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">[keep] — Delete every session on this machine but the newest few</text>
+<text x="29.6" y="984.5" textLength="39.0" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">1/24 </text>
+<text x="68.6" y="984.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
+<text x="76.4" y="984.5" textLength="85.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve"> ↑↓ choose </text>
+<text x="162.2" y="984.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
+<text x="170.0" y="984.5" textLength="148.2" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve"> Tab or Enter runs </text>
+<text x="318.2" y="984.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
+<text x="326.0" y="984.5" textLength="85.8" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve"> Esc closes</text>
+<text x="14.0" y="1024.5" textLength="210.6" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">minimax/MiniMax-M3.1-Flash </text>
+<text x="224.6" y="1024.5" textLength="7.8" lengthAdjust="spacingAndGlyphs" fill="#5b7186" xml:space="preserve">·</text>
+<text x="240.2" y="1024.5" textLength="39.0" lengthAdjust="spacingAndGlyphs" fill="#6fa8dc" xml:space="preserve">swarm</text>
+<text x="279.2" y="1024.5" textLength="452.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve">                                                      ctx </text>
+<rect x="732.4" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="736.3" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="740.2" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="744.1" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="748.0" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="751.9" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="755.8" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="759.7" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="763.6" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="767.5" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="771.4" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="775.3" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="779.2" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="783.1" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="787.0" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="790.9" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="794.8" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="798.7" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="802.6" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<rect x="806.5" y="1020.0" width="2.3" height="1" fill="#5b7186"/>
+<text x="809.6" y="1024.5" textLength="62.4" lengthAdjust="spacingAndGlyphs" fill="#9db4c9" xml:space="preserve"> 0/1M   </text>
+<text x="872.0" y="1024.5" textLength="62.4" lengthAdjust="spacingAndGlyphs" fill="#f09a9a" xml:space="preserve">⎇ master</text>
 </svg>

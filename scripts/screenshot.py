@@ -178,6 +178,13 @@ def svg(rows, title):
 
                 out.append(f'<rect x="{PAD + start * CELL:.1f}" y="{top}" width="{(end - start) * CELL:.1f}" height="{ROW_HEIGHT}" fill="{fill}"/>')
                 continue
+            if set(txt) <= set("█▀▄"):
+                half = ROW_HEIGHT / 2
+                out += [
+                    f'<rect x="{PAD + (start + i) * CELL:.1f}" y="{top + (half if ch == "▄" else 0):.1f}" width="{CELL:.1f}" height="{ROW_HEIGHT if ch == "█" else half:.1f}" fill="{fill}"/>'
+                    for i, ch in enumerate(txt)
+                ]
+                continue
             weight = ' font-weight="700"' if bold else ""
             out.append(
                 f'<text x="{PAD + start * CELL:.1f}" y="{top + 14.5}" textLength="{(end - start) * CELL:.1f}" lengthAdjust="spacingAndGlyphs" fill="{fill}"{weight} xml:space="preserve">{escape(txt)}</text>'

@@ -557,6 +557,10 @@ def svg(cells, theme, title=None):
                         for i in range(len(run))]
             elif set(run) == {"█"}:
                 out.append(f'<rect x="{x0:.1f}" y="{top}" width="{w:.1f}" height="{ROW}" fill="{fill}"/>')
+            elif set(run) <= set("█▀▄"):
+                half = ROW / 2
+                out += [f'<rect x="{x0 + i * CELL:.1f}" y="{top + (half if ch == "▄" else 0):.1f}" width="{CELL:.1f}" height="{ROW if ch == "█" else half:.1f}" fill="{fill}"/>'
+                        for i, ch in enumerate(run)]
             else:
                 text = run.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 weight = ' font-weight="700"' if bold else ""
