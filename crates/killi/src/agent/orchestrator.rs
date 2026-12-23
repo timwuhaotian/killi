@@ -11,6 +11,17 @@ pub(super) const MAX_REVIEWS: u32 = 3;
 pub(super) enum Stage {
     Plan,
     Review,
+    Tool,
+}
+
+impl Stage {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Review => "review",
+            Self::Tool => "tool",
+        }
+    }
 }
 
 fn done(text: &str) -> bool {
@@ -45,6 +56,7 @@ impl Agent {
         request.push(json!({"role": "user", "content": match stage {
             Stage::Plan => PLAN_NOTE,
             Stage::Review => REVIEW_NOTE,
+            Stage::Tool => unreachable!("the advisor tool consults through consult_advisor"),
         }}));
         let started = Instant::now();
         let sink = self.sink.clone();
@@ -78,11 +90,11 @@ impl Agent {
         let text = match reply {
             Ok(reply) => {
                 let text = reply.text.trim().to_string();
-                self.account_advisor(&alias, Some(&reply.usage), took, text.is_empty());
+                self.account_advisor(stage, &alias, Some(&reply.usage), took, text.is_empty());
                 text
             }
             Err(error) => {
-                self.account_advisor(&alias, None, took, true);
+                self.account_advisor(stage, &alias, None, took, true);
                 self.drop_orchestrator(&alias, &format!("{error:#}"));
                 return None;
             }

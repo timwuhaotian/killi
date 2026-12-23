@@ -75,6 +75,16 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(stats["reasoning_all_output"], 2)
         self.assertEqual(stats["lost_no_field"], 3)
 
+    def test_advisor_entries_count_by_stage(self):
+        header = {"type": "session", "version": "0.14.1"}
+        self.log("1", header, {"type": "usage", "model": "sample", "prompt": 10},
+                 *({"type": "advisor", "stage": stage} for stage in ("plan", "review", "tool")),
+                 {"type": "advisor"})
+        self.log("2", header, {"type": "usage", "model": "sample", "prompt": 10}, {"type": "advisor", "stage": "plan"})
+        sessions = self.report()["sessions"]
+        self.assertEqual(sessions[0]["advisor"], {"plan": 1, "review": 1, "tool": 1, "unknown": 1})
+        self.assertIn("Advisor requests: 5 (plan 2, review 1, tool 1, unknown 1)", subprocess.check_output(self.cmd, text=True))
+
 
 if __name__ == "__main__":
     unittest.main()

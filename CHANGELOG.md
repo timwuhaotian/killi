@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.14.2 — 2026-12-23
+
+- An `advisor` log entry carries `stage`: `plan` or `review` for the orchestrator's automatic calls, `tool` for the model's own `advisor` call. `scripts/sessions.py` counts them per stage; entries from older versions read as unknown.
+
 ## 0.14.1 — 2026-12-22
 
 - `advisor_model` now orchestrates every session by default: the advisor reads the conversation before each root turn and before the turn ends, hands the agent its next task and reviews the result (up to three reviews a turn, none while background work runs or the reply asks the user something). A session whose advisor is unset, can't answer or fails goes on without it after one notice; `advisor_orchestrate = false` keeps only the `advisor` tool.

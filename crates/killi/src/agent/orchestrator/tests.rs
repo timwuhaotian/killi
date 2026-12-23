@@ -54,6 +54,10 @@ fn log_types(agent: &Agent) -> Vec<String> {
         .collect()
 }
 
+fn log_stages(agent: &Agent) -> Vec<Value> {
+    advisor::tests::log_stages(agent)
+}
+
 fn reminders(agent: &Agent) -> Vec<String> {
     agent
         .messages
@@ -131,6 +135,11 @@ async fn the_orchestrator_plans_the_turn_and_a_done_review_ends_it() {
         types.iter().filter(|t| *t == "advisor").count(),
         2,
         "{types:?}"
+    );
+    assert_eq!(
+        log_stages(&agent),
+        [json!("plan"), json!("review")],
+        "the log tells the plan from the review"
     );
     assert!(seen.borrow().is_empty(), "{:?}", seen.borrow());
 }
