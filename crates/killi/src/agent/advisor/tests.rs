@@ -7,6 +7,40 @@ fn billed(text: &str, prompt: u64) -> String {
     )
 }
 
+fn billed_as(text: &str, prompt: u64, completion: u64, finish_reason: &str) -> String {
+    format!(
+        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}},\"finish_reason\":\"{finish_reason}\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":{prompt},\"completion_tokens\":{completion}}}}}\n\ndata: [DONE]\n\n"
+    )
+}
+
+fn responses_text(text: &str, prompt: u64, completion: u64) -> String {
+    [
+        json!({"type": "response.output_text.delta", "delta": text}),
+        json!({"type": "response.completed", "response": {"usage": {"input_tokens": prompt, "output_tokens": completion}}}),
+    ]
+    .iter()
+    .map(|event| format!("data: {event}\n\n"))
+    .collect()
+}
+
+fn responses_tool_call(prompt: u64, completion: u64) -> String {
+    [
+        json!({"type": "response.output_item.added", "output_index": 0, "item": {"type": "function_call", "call_id": "c1", "name": "advisor", "arguments": ""}}),
+        json!({"type": "response.function_call_arguments.delta", "output_index": 0, "delta": "{}"}),
+        json!({"type": "response.completed", "response": {"usage": {"input_tokens": prompt, "output_tokens": completion}}}),
+    ]
+    .iter()
+    .map(|event| format!("data: {event}\n\n"))
+    .collect()
+}
+
+fn responses_truncated(prompt: u64, completion: u64) -> String {
+    format!(
+        "data: {}\n\n",
+        json!({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}, "usage": {"input_tokens": prompt, "output_tokens": completion}}})
+    )
+}
+
 fn advisor_call(id: &str) -> String {
     format!(
         "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"{id}\",\"function\":{{\"name\":\"advisor\",\"arguments\":\"{{}}\"}}}}]}}}}]}}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
@@ -210,10 +244,15 @@ async fn advice_is_the_calls_result_and_the_advisor_is_billed_apart() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_failing_or_silent_advisor_is_an_error_result_and_the_turn_goes_on() {
+async fn a_failing_or_truncated_advisor_is_an_error_result_and_the_turn_goes_on() {
     let refused = "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"model overloaded\"}}".to_string();
 
-    let (strong, _) = recording_stub(vec![refused.clone(), refused, ok(&sse("", "length"))]).await;
+    let (strong, _) = recording_stub(vec![
+        refused.clone(),
+        refused,
+        ok(&billed_as("", 700, 33, "length")),
+    ])
+    .await;
     let (main, _) = recording_stub(vec![
         ok(&advisor_call("a1")),
         ok(&advisor_call("a2")),
@@ -229,12 +268,111 @@ async fn a_failing_or_silent_advisor_is_an_error_result_and_the_turn_goes_on() {
         "{}",
         results[0]
     );
-    assert!(results[1].contains("sent no advice"), "{}", results[1]);
+    assert!(
+        results[1].contains("couldn't answer") && results[1].contains("output limit"),
+        "{}",
+        results[1]
+    );
+    assert_eq!(
+        agent.stats.usage.completion, 33,
+        "the truncated advisor reply was still billed"
+    );
     let types = log_types(&agent);
     assert_eq!(
         types.iter().filter(|t| *t == "advisor").count(),
         2,
         "{types:?}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn chatgpt_responses_advice_is_text_only_and_billed_even_when_invalid() {
+    let (strong, asked) = recording_stub(vec![
+        ok(&responses_text("Check the empty case.", 90_000, 5)),
+        ok(&responses_tool_call(80_000, 33)),
+        ok(&responses_truncated(70_000, 33)),
+    ])
+    .await;
+    let mut agent = advised_agent("advisor-responses", "http://127.0.0.1:1", Some(&strong));
+    Rc::get_mut(agent.advisor.as_mut().unwrap())
+        .unwrap()
+        .model
+        .protocol = crate::config::Protocol::Responses;
+
+    let normal = agent.consult_advisor().await;
+    assert!(!normal.is_error && normal.text.ends_with("Check the empty case."));
+    let tool_only = agent.consult_advisor().await;
+    assert!(
+        tool_only.is_error
+            && tool_only.text.contains("tool call instead of text")
+            && tool_only.text.contains("33 output tokens"),
+        "{}",
+        tool_only.text
+    );
+    let truncated = agent.consult_advisor().await;
+    assert!(
+        truncated.is_error
+            && truncated.text.contains("output limit")
+            && truncated.text.contains("33 output tokens"),
+        "{}",
+        truncated.text
+    );
+
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 3);
+    for body in asked.iter() {
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["tool_choice"], "none");
+        assert!(body["input"].is_array());
+    }
+    let entries: Vec<Value> = std::fs::read_to_string(&agent.session.log_path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == "advisor")
+        .collect();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["prompt"].clone())
+            .collect::<Vec<_>>(),
+        [json!(90_000), json!(80_000), json!(70_000)]
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["completion"].clone())
+            .collect::<Vec<_>>(),
+        [json!(5), json!(33), json!(33)]
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["is_error"].clone())
+            .collect::<Vec<_>>(),
+        [json!(false), json!(true), json!(true)]
+    );
+    assert_eq!(agent.stats.usage.prompt, 240_000);
+    assert_eq!(agent.stats.usage.completion, 71);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_tool_only_advisor_answer_is_not_retried() {
+    let (strong, asked) = recording_stub(vec![ok(&advisor_call("unexpected"))]).await;
+    let (main, _) = recording_stub(vec![ok(&advisor_call("a1")), ok(&sse("Done.", "stop"))]).await;
+    let mut agent = advised_agent("advisor-retry-empty", &main, Some(&strong));
+    let (text, _) = agent.run("fix it", &[]).await.unwrap();
+    assert_eq!(text, "Done.");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    for body in asked.lock().unwrap().iter() {
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["tool_choice"], "none");
+    }
+    let result = &tool_results(&agent)[0];
+    assert!(
+        result.contains("couldn't answer") && result.contains("tool call instead of text"),
+        "{result}"
     );
 }
 

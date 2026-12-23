@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.15.1 — 2026-12-23
+
+- Advisor and orchestrator requests now forbid tool calls while keeping tool definitions needed to replay history. Tool-only, empty and output-truncated replies report the actual problem instead of `no answer`, and their provider usage is still billed and logged.
+
 ## 0.15.0 — 2026-12-23
 
 - `/skydive` replaces `/computer-use` on macOS 14+: a voice panel above every app listens, and the agent opens apps, clicks and types for you. The open panel is the permission, so there is no approval prompt per action and no bundle id to name; closing it (`/skydive` again, its close button) revokes access. Mute and stop are on the panel; Esc twice stops the task. `/skydive zh-CN` picks the language.

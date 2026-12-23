@@ -119,11 +119,9 @@ async fn the_orchestrator_plans_the_turn_and_a_done_review_ends_it() {
         REVIEW_NOTE
     );
     assert_eq!(first["tools"].as_array().map(Vec::len), Some(1));
-    assert_eq!(
-        second["tools"].as_array().map(Vec::len),
-        Some(1),
-        "a tool-capable advisor keeps the session's tool list, as the advisor tool does"
-    );
+    assert_eq!(second["tools"].as_array().map(Vec::len), Some(1));
+    assert_eq!(first["tool_choice"], "none");
+    assert_eq!(second["tool_choice"], "none");
     let sent = sent.lock().unwrap();
     assert!(
         sent.iter()
@@ -358,26 +356,41 @@ async fn esc_while_the_orchestrator_plans_still_takes_the_prompt_back() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_silent_orchestrator_is_dropped() {
-    let (strong, _) = recording_stub(vec![
-        ok(&sse("", "length")),
-        ok(&sse("", "length")),
-        ok(&sse("", "length")),
-    ])
-    .await;
+async fn a_tool_only_orchestrator_answer_is_reported_and_dropped() {
+    let tool_only = "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"advisor\",\"arguments\":\"\"}}\n\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{}\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":90000,\"output_tokens\":33}}}\n\n";
+    let (strong, asked) = recording_stub(vec![ok(tool_only)]).await;
     let (sink, seen) = notes();
     let mut agent = orchestrated(
-        "orchestrator-silent",
+        "orchestrator-retry-empty",
         "http://127.0.0.1:1",
         Some(&strong),
         sink,
     );
+    Rc::get_mut(agent.advisor.as_mut().unwrap())
+        .unwrap()
+        .model
+        .protocol = crate::config::Protocol::Responses;
     assert!(agent.orchestrate(Stage::Plan).await.is_none());
     assert!(agent.advisor.is_none());
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let body: Value = serde_json::from_str(&asked.lock().unwrap()[0]).unwrap();
+    assert_eq!(body["tool_choice"], "none");
+    assert_eq!(agent.stats.usage.prompt, 90_000);
+    assert_eq!(agent.stats.usage.completion, 33);
+    let entries: Vec<Value> = std::fs::read_to_string(&agent.session.log_path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == "advisor")
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["prompt"], 90_000);
+    assert_eq!(entries[0]["completion"], 33);
+    assert_eq!(entries[0]["is_error"], true);
     assert!(
         seen.borrow()
             .iter()
-            .any(|note| note.contains("unavailable")),
+            .any(|note| note.contains("tool call instead of text")),
         "{:?}",
         seen.borrow()
     );

@@ -276,8 +276,15 @@ impl Client {
         self
     }
 
+    #[cfg(test)]
     fn prepare(&self, messages: &[Value], tools: &[Value], cache_key: &str) -> Result<Prepared> {
-        self.prepare_with(messages, tools, cache_key, RequestCapabilities::default())
+        self.prepare_with(
+            messages,
+            tools,
+            cache_key,
+            RequestCapabilities::default(),
+            false,
+        )
     }
 
     fn prepare_with(
@@ -286,6 +293,7 @@ impl Client {
         tools: &[Value],
         cache_key: &str,
         requested: RequestCapabilities,
+        text_only: bool,
     ) -> Result<Prepared> {
         capability::validate(&self.model, self.surface, messages, tools, requested)?;
         let mut prepared = match self.model.protocol {
@@ -296,6 +304,18 @@ impl Client {
             Protocol::Responses => responses::prepare(&self.model, messages, tools, cache_key),
             Protocol::CommandCode => commandcode::prepare(&self.model, messages, tools, cache_key),
         }?;
+        if text_only && !tools.is_empty() {
+            let mut body: Value = serde_json::from_slice(&prepared.body)?;
+            let choice = match self.model.protocol {
+                Protocol::Anthropic => Some(json!({"type": "none"})),
+                Protocol::CommandCode => None,
+                Protocol::OpenAi | Protocol::Responses => Some(json!("none")),
+            };
+            if let Some(choice) = choice {
+                body["tool_choice"] = choice;
+                prepared.body = serde_json::to_vec(&body)?;
+            }
+        }
         if let Some(name) = &self.model.session_header {
             prepared.headers.push((name.clone(), cache_key.to_string()));
         }
@@ -309,6 +329,29 @@ impl Client {
         cache_key: &str,
         on_delta: &mut dyn FnMut(Delta),
     ) -> Result<Reply> {
+        self.complete_with(messages, tools, cache_key, on_delta, false)
+            .await
+    }
+
+    pub async fn complete_text(
+        &self,
+        messages: &[Value],
+        tools: &[Value],
+        cache_key: &str,
+        on_delta: &mut dyn FnMut(Delta),
+    ) -> Result<Reply> {
+        self.complete_with(messages, tools, cache_key, on_delta, true)
+            .await
+    }
+
+    async fn complete_with(
+        &self,
+        messages: &[Value],
+        tools: &[Value],
+        cache_key: &str,
+        on_delta: &mut dyn FnMut(Delta),
+        text_only: bool,
+    ) -> Result<Reply> {
         if self.model.alias.is_empty() {
             bail!("no model is configured yet; type /provider to add one, then /model picks it");
         }
@@ -318,7 +361,13 @@ impl Client {
                 self.model.alias
             );
         }
-        let mut prepared = self.prepare(messages, tools, cache_key)?;
+        let mut prepared = self.prepare_with(
+            messages,
+            tools,
+            cache_key,
+            RequestCapabilities::default(),
+            text_only,
+        )?;
         let mut attempt = 1;
         let mut renewed = false;
         let mut retried_signature = false;
@@ -380,7 +429,13 @@ impl Client {
                 && failure.pre_stream
                 && failure.kind == ErrorKind::Invalid
                 && matches!(failure.status, Some(400 | 422))
-                && let Ok(projected) = self.prepare(&strict_projection(messages), tools, cache_key)
+                && let Ok(projected) = self.prepare_with(
+                    &strict_projection(messages),
+                    tools,
+                    cache_key,
+                    RequestCapabilities::default(),
+                    text_only,
+                )
             {
                 retried_projection = true;
                 prepared = projected;

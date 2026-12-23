@@ -118,7 +118,7 @@ mod tests {
         let messages = messages.as_array().unwrap();
         let ordinary = client.prepare(messages, &[], "key").unwrap();
         let requested_wire = client
-            .prepare_with(messages, &[], "key", requested)
+            .prepare_with(messages, &[], "key", requested, false)
             .unwrap();
         assert_eq!(ordinary.body, requested_wire.body);
         model.capabilities.fast = crate::config::Support::Unsupported;

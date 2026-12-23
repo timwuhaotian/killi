@@ -35,6 +35,31 @@ pub(super) fn advisor_request(history: &[Value]) -> Vec<Value> {
     request
 }
 
+pub(super) fn text_problem(reply: &Reply) -> Option<String> {
+    if !reply.text.trim().is_empty() {
+        return None;
+    }
+    let ended = reply
+        .finish_reason
+        .as_deref()
+        .map_or_else(String::new, |reason| {
+            format!(" with finish reason `{reason}`")
+        });
+    let what = if reply.finish_reason.as_deref() == Some("length") {
+        "output limit reached before any text"
+    } else if !reply.tool_calls.is_empty() {
+        "tool call instead of text"
+    } else if reply.reasoning_kept() {
+        "reasoning-only response"
+    } else {
+        "empty response"
+    };
+    Some(format!(
+        "{what}{ended} ({} output tokens, {} reasoning)",
+        reply.usage.completion, reply.usage.reasoning
+    ))
+}
+
 pub(super) fn advice_output(alias: &str, text: &str) -> tools::Output {
     let advice = text.trim();
     if advice.is_empty() {
@@ -122,12 +147,17 @@ impl Agent {
             &[]
         };
         let reply = advisor
-            .complete(&request, tools, &self.cache_key, &mut on_delta)
+            .complete_text(&request, tools, &self.cache_key, &mut on_delta)
             .await;
         let took = started.elapsed();
         match reply {
             Ok(reply) => {
-                let output = advice_output(&alias, &reply.text);
+                let output = match text_problem(&reply) {
+                    Some(problem) => tools::Output::error(format!(
+                        "The advisor ({alias}) couldn't answer: {problem}. Carry on without it."
+                    )),
+                    None => advice_output(&alias, &reply.text),
+                };
                 self.account_advisor(
                     Stage::Tool,
                     &alias,

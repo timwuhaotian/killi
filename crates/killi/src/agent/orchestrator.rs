@@ -1,4 +1,4 @@
-use super::advisor::marked_request;
+use super::advisor::{marked_request, text_problem};
 use super::*;
 
 const PLAN_NOTE: &str = "<system-reminder>You are now the orchestrator, not the agent: a stronger model that hands the agent in this conversation its next task and watches the result. You can't run tools, so answer in text only. Read the whole conversation, then tell the agent what to do now: the steps in order, what to check before calling the work done, and anything it misread or missed in the request. Be concrete, rank the steps by importance and keep them brief. If the request needs no work, say so in a line. Address the agent, not the user.</system-reminder>";
@@ -84,13 +84,18 @@ impl Agent {
             &[]
         };
         let reply = advisor
-            .complete(&request, tools, &self.cache_key, &mut on_delta)
+            .complete_text(&request, tools, &self.cache_key, &mut on_delta)
             .await;
         let took = started.elapsed();
         let text = match reply {
             Ok(reply) => {
                 let text = reply.text.trim().to_string();
-                self.account_advisor(stage, &alias, Some(&reply.usage), took, text.is_empty());
+                let problem = text_problem(&reply);
+                self.account_advisor(stage, &alias, Some(&reply.usage), took, problem.is_some());
+                if let Some(problem) = problem {
+                    self.drop_orchestrator(&alias, &problem);
+                    return None;
+                }
                 text
             }
             Err(error) => {
@@ -99,10 +104,6 @@ impl Agent {
                 return None;
             }
         };
-        if text.is_empty() {
-            self.drop_orchestrator(&alias, "it sent no answer");
-            return None;
-        }
         if stage == Stage::Review && done(&text) {
             return None;
         }
