@@ -8,6 +8,7 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 ## 0.14.2 — 2026-12-23
 
 - An `advisor` log entry carries `stage`: `plan` or `review` for the orchestrator's automatic calls, `tool` for the model's own `advisor` call. `scripts/sessions.py` counts them per stage; entries from older versions read as unknown.
+- The startup banner hides the model, folder and setup detail lines, enlarges the KILLI logo, and gives the idle turning mark more room (up to 28 rows).
 
 ## 0.14.1 — 2026-12-22
 
