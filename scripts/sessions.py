@@ -143,7 +143,7 @@ def count_reasoning(stats, usage, kept):
 
 def reportable(s):
     """A request can fail before usage is logged, including in a child."""
-    return any((s["turns"], s["errors"], s["warns"], s["retries"], s["aborts"], s["children"]))
+    return any((s["turns"], s["errors"], s["warns"], s["retries"], s["aborts"], s["children"], s["advisor"]))
 
 
 def analyze(path, child=False):
