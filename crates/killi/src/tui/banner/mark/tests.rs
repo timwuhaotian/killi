@@ -19,7 +19,7 @@ fn the_mark_fills_its_canvas_and_never_runs_past_it() {
                 canvas.iter().all(|row| width(row) <= columns),
                 "{rows}x{columns}"
             );
-            let size = (rows - 2).min(MOST_ROWS);
+            let size = rows.min(MOST_ROWS);
             assert!(
                 drawn(&canvas) >= size,
                 "{rows}x{columns} at {seconds}s: the mark is drawn, edge-on too"
@@ -128,7 +128,7 @@ fn the_k_shows_its_coral_dot_and_the_cube_none() {
 
 #[test]
 fn a_canvas_too_small_for_the_mark_stays_blank() {
-    for (rows, columns) in [(0, 80), (LEAST_ROWS + 1, 80), (20, 15)] {
+    for (rows, columns) in [(0, 80), (LEAST_ROWS - 1, 80), (20, 15)] {
         let canvas = mark(3.0, None, rows, columns);
         assert_eq!(canvas.len(), rows);
         assert!(canvas.iter().all(String::is_empty), "{rows}x{columns}");
@@ -152,16 +152,16 @@ fn the_mark_breathes_once_a_turn_full_and_bright_facing_the_viewer() {
     }
 
     assert_eq!(
-        place(20, 80),
+        place(MOST_ROWS, 80),
         Some(Place {
-            row: 1,
+            row: 0,
             rows: MOST_ROWS,
-            column: 22,
+            column: (80 - 2 * MOST_ROWS) / 2,
             columns: 2 * MOST_ROWS
         })
     );
-    assert_eq!(place(LEAST_ROWS + 1, 80), None);
-    assert_eq!(place(20, 2 * MOST_ROWS + 1), None);
+    assert_eq!(place(LEAST_ROWS - 1, 80), None);
+    assert_eq!(place(MOST_ROWS, 2 * MOST_ROWS + 1), None);
 }
 
 #[test]

@@ -72,7 +72,7 @@ use crate::llm::{Client, ErrorKind, ProviderError, Usage};
 use crate::mcp::Mcp;
 use crate::mode::Mode;
 use crate::session::{Choice, Replayed};
-use crate::setup::{Overview, Setup};
+use crate::setup::Setup;
 use crate::snapshot::Snapshots;
 use crate::tools::{CONTAINER, image_type, image_url_async};
 use crate::verbosity::Verbosity;
@@ -99,9 +99,9 @@ use pair::{pair_kickoff, pair_pick, pair_turn};
 use picker::{CustomFlow, ImageFlow, ModelPick, Picker, PickerChoice, ProviderFlow, SearchFlow};
 use rows::{
     aside_rows, ask_rows, choice_rows, diff_rows, first_sentence, handoff, help_rows, hidden_row,
-    hint_row, is_bookkeeping, key_hints, label, overview_rows, placeholder, prompt_rows,
-    question_rows, queued_row, recap_rows, rule, shorten_path, snapshot_rows, tilde, title_rule,
-    tool_icon, tool_summary, tool_text, working_rows, wrap_items,
+    hint_row, is_bookkeeping, key_hints, label, placeholder, prompt_rows, question_rows,
+    queued_row, recap_rows, rule, shorten_path, snapshot_rows, tilde, title_rule, tool_icon,
+    tool_summary, tool_text, working_rows, wrap_items,
 };
 use run::{
     command_turn, flush_recap, handle_command, next_incoming, peer_label, prompt_turn,

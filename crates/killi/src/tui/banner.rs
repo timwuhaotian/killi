@@ -6,15 +6,45 @@ mod mark;
 pub use highlight::DURATION as HIGHLIGHT_DURATION;
 pub use mark::{Click, Place, mark, place};
 
-const LOGO: [&str; 6] = [
-    "██╗  ██╗██╗██╗     ██╗     ██╗",
-    "██║ ██╔╝██║██║     ██║     ██║",
-    "█████╔╝ ██║██║     ██║     ██║",
-    "██╔═██╗ ██║██║     ██║     ██║",
-    "██║  ██╗██║███████╗███████╗██║",
-    "╚═╝  ╚═╝╚═╝╚══════╝╚══════╝╚═╝",
+const GLYPHS: [&str; 5] = [
+    "#...#,#..#.,##...,#.#..,#..#.",
+    "###,.#.,.#.,.#.,###",
+    "#....,#....,#....,#....,#####",
+    "#....,#....,#....,#....,#####",
+    "###,.#.,.#.,.#.,###",
 ];
-const LOGO_WIDTH: usize = 30;
+const BASE_WIDTH: usize = 29;
+const BASE_HEIGHT: usize = 5;
+pub(super) const LOGO_WIDTH: usize = BASE_WIDTH * 2;
+const LOGO_HEIGHT: usize = BASE_HEIGHT * 2;
+
+fn logo() -> &'static [String] {
+    static LOGO: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| {
+        let base: Vec<String> = (0..BASE_HEIGHT)
+            .map(|y| {
+                let mut line = String::new();
+                for (g, glyph) in GLYPHS.iter().enumerate() {
+                    if g > 0 {
+                        line.push_str("..");
+                    }
+                    line.push_str(glyph.split(',').nth(y).unwrap());
+                }
+                line
+            })
+            .collect();
+        let mut out = Vec::with_capacity(LOGO_HEIGHT);
+        for row in &base {
+            let wide: String = row
+                .chars()
+                .map(|c| if c == '#' { "██" } else { "  " })
+                .collect();
+            out.push(wide.clone());
+            out.push(wide);
+        }
+        out
+    })
+}
 const GAP: &str = "    ";
 type Stops = [(f32, f32, f32); 3];
 
@@ -70,7 +100,7 @@ const STOPS_SNOW_ICE: Stops = [
 
 pub const COMPACT_ROWS: usize = 30;
 
-const COMPACT_COLUMNS: usize = 70;
+const COMPACT_COLUMNS: usize = LOGO_WIDTH + GAP.len() + 31;
 
 pub fn compact(columns: usize, tall: bool) -> bool {
     columns < COMPACT_COLUMNS || !tall
@@ -207,7 +237,7 @@ pub fn render(
         return side.to_vec();
     }
     let truecolor = truecolor();
-    let logo: Vec<String> = LOGO
+    let logo: Vec<String> = logo()
         .iter()
         .enumerate()
         .map(|(y, row)| paint(row, y, truecolor, elapsed))
@@ -234,19 +264,15 @@ fn paint(row: &str, y: usize, truecolor: bool, elapsed: Option<std::time::Durati
     let mut out = String::new();
     for (x, c) in row.chars().enumerate() {
         if c == ' ' {
+            out.push_str(RESET);
             out.push(c);
             continue;
         }
-        let (r, g, b) = gradient((x + 2 * y) as f32 / (LOGO_WIDTH + 2 * (LOGO.len() - 1)) as f32);
-        let shade = if c == '█' { 1.0 } else { 0.5 };
-        let base = (r * shade, g * shade, b * shade);
+        let rows = logo().len();
+        let (r, g, b) = gradient((x + 2 * y) as f32 / (LOGO_WIDTH + 2 * (rows - 1)) as f32);
+        let base = (r, g, b);
         let (r, g, b) = elapsed.map_or(base, |elapsed| {
-            highlight::color(
-                base,
-                x + LOGO.len() - 1 - y,
-                LOGO_WIDTH + LOGO.len() - 1,
-                elapsed,
-            )
+            highlight::color(base, x + rows - 1 - y, LOGO_WIDTH + rows - 1, elapsed)
         });
         out.push_str(&color(r, g, b, truecolor));
         out.push(c);
@@ -301,7 +327,7 @@ mod tests {
 
     #[test]
     fn the_logo_rows_are_all_one_width() {
-        assert!(LOGO.iter().all(|row| width(row) == LOGO_WIDTH));
+        assert!(logo().iter().all(|row| width(row) == LOGO_WIDTH));
     }
 
     fn with_dots(line: &str) -> String {
@@ -465,12 +491,12 @@ mod tests {
     #[test]
     fn the_logo_gives_way_to_the_wordmark_in_a_small_window() {
         assert!(!compact(118, true));
-        assert!(compact(118, false), "too few rows for six of logo");
+        assert!(compact(118, false), "too few rows for the full logo");
         assert!(
-            compact(69, true),
-            "too narrow for the setup lines beside it"
+            compact(COMPACT_COLUMNS - 1, true),
+            "too narrow for the text beside it"
         );
-        assert!(!compact(70, true));
+        assert!(!compact(COMPACT_COLUMNS, true));
         let mark = wordmark("0.3.0", None);
         assert_eq!(width(&mark), WORD.len() + 1 + 5);
         assert!(mark.contains(BOLD) && mark.ends_with(RESET));
@@ -547,13 +573,13 @@ mod tests {
     #[test]
     fn side_lines_sit_beside_the_logo_or_under_it() {
         let side = vec!["killi 0.2.2".to_string(), "model  m".to_string()];
-        let wide = render(100, &side, None);
-        assert_eq!(wide.len(), 6);
+        let wide = render(110, &side, None);
+        assert_eq!(wide.len(), LOGO_HEIGHT);
         assert!(wide[1].ends_with("killi 0.2.2") && wide[2].ends_with("model  m"));
-        assert!(wide.iter().all(|row| width(row) <= 100));
-        let narrow = render(40, &side, None);
-        assert_eq!(narrow.len(), 8);
-        assert_eq!(narrow[6], "killi 0.2.2");
+        assert!(wide.iter().all(|row| width(row) <= 110));
+        let narrow = render(60, &side, None);
+        assert_eq!(narrow.len(), LOGO_HEIGHT + 2);
+        assert_eq!(narrow[LOGO_HEIGHT], "killi 0.2.2");
         assert_eq!(render(20, &side, None), side);
     }
 }

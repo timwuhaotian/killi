@@ -107,34 +107,7 @@ fn the_live_area_is_padded_down_to_the_bottom_row_until_the_conversation_fills_t
 }
 
 #[test]
-fn the_banner_lists_the_setup_in_its_column() {
-    let overview = Overview {
-        custom_prompt: true,
-        instructions: vec![
-            crate::config::home().join(".agents/AGENTS.md"),
-            PathBuf::from("AGENTS.md"),
-        ],
-        instruction_tokens: 4551,
-        memory: 3,
-        skills: 204,
-        later: 2,
-        ..Overview::default()
-    };
-    let rows: Vec<String> = overview_rows(&overview)
-        .iter()
-        .map(|row| unstyled(row))
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            "rules  ~/.agents/AGENTS.md, AGENTS.md · ~4.6k tokens",
-            "memory 3 saved · /memory",
-            "skills 204",
-            "prompt custom · [prompt] in config.toml",
-            "later  2 noted · /later",
-        ]
-    );
-    assert!(overview_rows(&Overview::default()).is_empty());
+fn key_hints_describe_the_input_shortcuts() {
     let hints: Vec<String> = key_hints(true).iter().map(|hint| unstyled(hint)).collect();
     assert_eq!(
         hints.join(" · "),

@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 
 use super::{RESET, color, gradient, is_light, truecolor};
 
-const MOST_ROWS: usize = 18;
+const MOST_ROWS: usize = 28;
 
 const LEAST_ROWS: usize = 7;
 
@@ -66,7 +66,7 @@ pub struct Place {
 }
 
 pub fn place(rows: usize, columns: usize) -> Option<Place> {
-    let size = rows.saturating_sub(2).min(MOST_ROWS);
+    let size = rows.min(MOST_ROWS);
     (size >= LEAST_ROWS && columns >= 2 * size + 2).then(|| Place {
         row: (rows - size) / 2,
         rows: size,
