@@ -1,23 +1,23 @@
 use super::*;
 
-fn computer() -> ToolCall {
+fn skydive() -> ToolCall {
     ToolCall {
-        name: "computer".into(),
+        name: "skydive".into(),
         ..call(r#"{"action":"invalid"}"#)
     }
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn computer_rejects_the_whole_batch_before_any_call_runs() {
-    let mut agent = idle_agent("computer-batch", Controls::default(), Rc::new(|_| {}));
+async fn skydive_rejects_the_whole_batch_before_any_call_runs() {
+    let mut agent = idle_agent("skydive-batch", Controls::default(), Rc::new(|_| {}));
     let write = ToolCall {
         name: "write".into(),
         ..call(r#"{"path":"unexpected","content":"ran"}"#)
     };
     for pair in [
-        [write.clone(), computer()],
-        [computer(), write],
-        [computer(), computer()],
+        [write.clone(), skydive()],
+        [skydive(), write],
+        [skydive(), skydive()],
     ] {
         let calls = pair
             .into_iter()
@@ -43,11 +43,10 @@ async fn computer_rejects_the_whole_batch_before_any_call_runs() {
     assert!(!agent.ctx.cwd.join("unexpected").exists());
 }
 
-#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "current_thread")]
-async fn computer_requires_the_main_session_outside_plan_mode_and_vision() {
-    let mut agent = idle_agent("computer-access", Controls::default(), Rc::new(|_| {}));
-    let call = computer();
+async fn skydive_requires_the_main_session_outside_plan_mode_and_vision() {
+    let mut agent = idle_agent("skydive-access", Controls::default(), Rc::new(|_| {}));
+    let call = skydive();
     let args = parse_args(&call).unwrap();
     for (depth, peer, plan, images, reason) in [
         (1, false, false, true, "main session"),
@@ -71,7 +70,7 @@ async fn computer_requires_the_main_session_outside_plan_mode_and_vision() {
 #[tokio::test(flavor = "current_thread")]
 async fn only_the_next_request_sees_the_screen_and_other_images_stay() {
     let (url, bodies) = recording_stub(vec![ok(&sse("Anything else?", "stop")); 4]).await;
-    let mut agent = idle_agent("computer-screen", Controls::default(), Rc::new(|_| {}));
+    let mut agent = idle_agent("skydive-screen", Controls::default(), Rc::new(|_| {}));
     let client = Rc::get_mut(&mut agent.client).unwrap();
     client.model.base_url = url;
     client.model.capabilities.image_in = true;
@@ -94,17 +93,17 @@ async fn only_the_next_request_sees_the_screen_and_other_images_stay() {
         let mut batch = dispatch::Batch::default();
         let mut output = tools::Output::ok("Captured.");
         output.image = Some(url.to_string());
-        batch.take_screen(&computer(), &mut output);
+        batch.take_screen(&skydive(), &mut output);
         assert!(output.image.is_none());
         agent
-            .finish_call(&i.to_string(), &computer(), output, Duration::ZERO, None)
+            .finish_call(&i.to_string(), &skydive(), output, Duration::ZERO, None)
             .unwrap();
         let history = agent.messages.clone();
         let reply = agent.request(batch.screen).await.unwrap();
         assert!(Rc::ptr_eq(&history, &agent.messages));
         agent.record_reply(&reply).unwrap();
     }
-    assert!(agent.repeat_block(&computer()).is_none());
+    assert!(agent.repeat_block(&skydive()).is_none());
     agent.run("next turn", &[]).await.unwrap();
     agent.compact(None).await.unwrap();
     let bodies = bodies.lock().unwrap();
@@ -120,70 +119,44 @@ async fn only_the_next_request_sees_the_screen_and_other_images_stay() {
     assert!(log.contains(pasted));
 }
 
-#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "current_thread")]
-async fn computer_grants_are_scoped_to_user_turns() {
-    let mut agent = idle_agent("computer-grants", Controls::default(), Rc::new(|_| {}));
+async fn the_open_panel_grants_skydive_and_each_change_is_told_once() {
+    let mut agent = idle_agent("skydive-grant", Controls::default(), Rc::new(|_| {}));
     Rc::get_mut(&mut agent.client).unwrap().model.base_url =
-        stub_replies(vec![sse("Anything else?", "stop"); 6]).await;
+        stub_replies(vec![sse("Anything else?", "stop"); 5]).await;
     agent
         .push(json!({"role":"system", "content":"sys"}))
         .unwrap();
-    let id = "com.example.Editor";
-    agent.computer_use("once com.example.Editor");
-    for invalid in ["once", "once bad/id", "off extra", "once a b"] {
-        assert!(agent.computer_use(invalid).contains("Usage"));
-    }
-    agent.wake().await.unwrap();
-    assert!(!agent.messages.iter().any(|m| m.to_string().contains(id)));
-    let status = agent.computer_use("");
-    assert!(status.contains(id) && status.contains("next task") && status.contains("Usage"));
-    for (command, enabled) in [
-        ("", true),
-        ("", false),
-        (id, true),
-        ("", true),
-        ("off", false),
-    ] {
-        agent.computer_use(command);
-        let start = agent.messages.len();
-        agent.run("look", &[]).await.unwrap();
-        let reminded = agent.messages[start..]
-            .iter()
-            .any(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|s| s.contains(id)));
-        assert_eq!(reminded, enabled);
-        assert!(agent.computer.active.upgrade().is_none());
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test(flavor = "current_thread")]
-async fn cancelling_a_prompt_revokes_its_computer_grant() {
-    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut agent = idle_agent("computer-cancel", Controls::default(), Rc::new(|_| {}));
-    Rc::get_mut(&mut agent.client).unwrap().model.base_url =
-        format!("http://{}", silent.local_addr().unwrap());
-    agent
-        .push(json!({"role":"system", "content":"sys"}))
-        .unwrap();
-    agent.computer_use("once com.example.Editor");
-    tokio::select! {
-        _ = agent.run("look", &[]) => panic!("the stub never answers"),
-        result = silent.accept() => { result.unwrap(); }
-    }
-    assert!(agent.retract().unwrap());
-    assert!(
-        !agent
+    agent.ctx.images.set(true);
+    let told = |agent: &Agent, note: &str| {
+        agent
             .messages
             .iter()
-            .any(|m| m.to_string().contains("com.example.Editor"))
-    );
-    assert!(agent.computer_use("").starts_with("Computer use: off"));
-    agent.ctx.images.set(true);
-    let output = agent
-        .dispatch(&computer(), &json!({"action":"invalid"}))
-        .await;
-    assert!(output.is_error && output.text.contains("disabled"));
+            .filter(|m| m["content"] == note)
+            .count()
+    };
+    for (host, on, off, reason) in [
+        (None, 0, 0, "Skydive is off"),
+        (Some(1), 1, 0, "Take a screenshot first"),
+        (Some(1), 1, 0, "Take a screenshot first"),
+        (None, 1, 1, "Skydive is off"),
+        (Some(1), 2, 1, "Take a screenshot first"),
+    ] {
+        agent.controls.skydive.set(host);
+        agent.run("look", &[]).await.unwrap();
+        assert_eq!(told(&agent, crate::agent::skydive::ON), on);
+        assert_eq!(told(&agent, crate::agent::skydive::OFF), off);
+        assert_eq!(
+            crate::agent::skydive::last_skydive_state(&agent.messages),
+            host.is_some()
+        );
+        let output = agent.dispatch(&skydive(), &json!({"action":"click"})).await;
+        assert!(
+            output.is_error && output.text.contains(reason),
+            "{}",
+            output.text
+        );
+    }
 }
 
 #[test]

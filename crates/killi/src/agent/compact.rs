@@ -220,6 +220,7 @@ impl Agent {
         self.swarm_announced = false;
         self.swarm_cap.set(0);
         self.concise_announced = false;
+        self.skydive_announced = false;
         self.orchestrate_announced = false;
         self.goal_announced = None;
         self.model_announced = None;

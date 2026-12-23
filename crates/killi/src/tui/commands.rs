@@ -81,6 +81,8 @@ pub(super) const BUSY_COMMANDS: &[&str] = &[
     "sessions",
     "help",
     "effort",
+    #[cfg(target_os = "macos")]
+    "skydive",
 ];
 
 pub(super) fn effort_named(model: &str, efforts: &[&str], arg: &str) -> Result<String, String> {
@@ -133,10 +135,10 @@ pub(super) const COMMANDS: &[Command] = &[
     },
     #[cfg(target_os = "macos")]
     Command {
-        name: "computer-use",
+        name: "skydive",
         aliases: &[],
-        args: "[[once] <bundle-id>|off]",
-        about: "Show status or allow control of a Mac app for this session (once: next task only)",
+        args: "[language]",
+        about: "Open or close the voice panel: say what to do and the agent does it in your Mac apps",
     },
     Command {
         name: "image",
@@ -366,6 +368,8 @@ impl App {
             ("mode", name) if !name.is_empty() => self.set_mode(name),
             ("verbosity", "") if self.busy.is_none() => self.open_verbosity_picker(),
             ("verbosity", name) if !name.is_empty() => self.set_verbosity(name),
+            #[cfg(target_os = "macos")]
+            ("skydive", language) => self.skydive_command(language),
             ("later", "") => self.show_later(),
             ("sessions", _) => self.show_sessions(),
             ("pair", "stop") if self.pair_driving && self.pair_ctl.is_some() => {

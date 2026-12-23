@@ -3,8 +3,6 @@ mod ask;
 mod background;
 mod budget;
 mod compact;
-#[cfg(target_os = "macos")]
-mod computer;
 mod dispatch;
 mod ending;
 mod held;
@@ -16,6 +14,7 @@ mod pair;
 mod peer_guard;
 mod request;
 mod restore;
+mod skydive;
 mod step_limit;
 mod subagent;
 mod task;
@@ -156,6 +155,7 @@ pub struct Agent {
     swarm_announced: bool,
 
     concise_announced: bool,
+    skydive_announced: bool,
 
     orchestrate_announced: bool,
 
@@ -195,9 +195,7 @@ pub struct Agent {
 
     snapshot_wait: Option<oneshot::Receiver<()>>,
     #[cfg(target_os = "macos")]
-    computer_window: tools::computer::Window,
-    #[cfg(target_os = "macos")]
-    computer: computer::ComputerUse,
+    skydive_window: tools::skydive::Window,
     instructions: crate::prompt::Instructions,
 }
 

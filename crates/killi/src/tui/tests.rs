@@ -97,6 +97,7 @@ pub(super) fn test_app() -> App {
         provider: None,
         custom: None,
         searxng: None,
+        skydive: None,
         updates: Updates::default(),
         next_input: None,
         schedules: Schedule::default(),

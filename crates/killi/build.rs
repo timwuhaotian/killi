@@ -8,7 +8,9 @@ fn run(command: &mut Command) {
 fn main() {
     println!("cargo::rerun-if-changed=native/capture.m");
     println!("cargo::rerun-if-changed=native/input.m");
-    println!("cargo::rerun-if-changed=native/computer.m");
+    println!("cargo::rerun-if-changed=native/skydive.m");
+    println!("cargo::rerun-if-changed=native/panel.m");
+    println!("cargo::rerun-if-changed=native/Info.plist");
     if env::var("CARGO_CFG_TARGET_OS").unwrap() != "macos" {
         return;
     }
@@ -23,7 +25,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut archive = Command::new("/usr/bin/libtool");
     archive.args(["-static", "-o"]).arg(out.join("libkil.a"));
-    for name in ["capture", "input", "computer"] {
+    for name in ["capture", "input", "skydive", "panel"] {
         let object = out.join(format!("{name}.o"));
         run(Command::new("/usr/bin/clang")
             .args([
@@ -61,8 +63,15 @@ fn main() {
         "ApplicationServices",
         "CoreGraphics",
         "ImageIO",
+        "AVFoundation",
+        "Speech",
     ] {
         println!("cargo::rustc-link-lib=framework={framework}");
     }
     println!("cargo::rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
+    let plist = env::current_dir().unwrap().join("native/Info.plist");
+    println!(
+        "cargo::rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+        plist.display()
+    );
 }

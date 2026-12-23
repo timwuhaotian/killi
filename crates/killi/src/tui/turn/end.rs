@@ -14,6 +14,9 @@ impl App {
     }
 
     pub(in crate::tui) fn begin_busy(&mut self) {
+        if let Some(panel) = &mut self.skydive {
+            panel.acted = false;
+        }
         self.idle_mark = None;
         self.busy = Some(Instant::now());
         self.spinner = 0;
@@ -114,6 +117,9 @@ impl App {
                     self.notice("The reply leaves something for later that wasn't noted; ask killi to note it with `later`, or see /later.");
                 }
             }
+        }
+        if let Some(panel) = &mut self.skydive {
+            panel.reply = notice_line.clone();
         }
         if self.send_now {
             self.queued = typed;

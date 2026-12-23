@@ -103,7 +103,7 @@ pub(in crate::tui) fn tool_icon(name: &str) -> &'static str {
         "agent_swarm" => "⁙",
         "skill" => "✦",
         "advisor" => "☼",
-        "computer" => "▣",
+        "skydive" => "▣",
         _ if name.starts_with("mcp__") => "⌘",
         "mcp" => "⌘",
         _ => "◇",

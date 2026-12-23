@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.killi.cli</string>
+	<key>CFBundleName</key>
+	<string>killi</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Skydive listens while its panel is open, so you can tell killi what to do by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Skydive turns what you say into text for killi. Languages without on-device recognition use Apple's servers.</string>
+</dict>
+</plist>

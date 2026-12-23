@@ -40,7 +40,7 @@ pub const MCP: &str = "mcp";
 
 pub const ADVISOR: &str = "advisor";
 #[cfg(target_os = "macos")]
-pub const COMPUTER: &str = "computer";
+pub const SKYDIVE: &str = "skydive";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -89,7 +89,7 @@ pub enum Route {
     Advisor,
 
     #[cfg(target_os = "macos")]
-    Computer,
+    Skydive,
     Unknown,
 }
 
@@ -117,7 +117,7 @@ pub fn route(name: &str, native: bool) -> Route {
         MCP => Route::Mcp,
         ADVISOR => Route::Advisor,
         #[cfg(target_os = "macos")]
-        COMPUTER => Route::Computer,
+        SKYDIVE => Route::Skydive,
         _ if native => Route::McpNative,
         _ => Route::Unknown,
     }
@@ -165,7 +165,7 @@ mod tests {
         Route::McpNative,
         Route::Advisor,
         #[cfg(target_os = "macos")]
-        Route::Computer,
+        Route::Skydive,
     ];
 
     fn number(route: Route) -> usize {
@@ -193,7 +193,7 @@ mod tests {
             Route::McpNative => 20,
             Route::Advisor => 21,
             #[cfg(target_os = "macos")]
-            Route::Computer => 22,
+            Route::Skydive => 22,
             Route::Unknown => 22 + usize::from(cfg!(target_os = "macos")),
         }
     }

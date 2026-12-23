@@ -2,10 +2,11 @@ use super::*;
 
 mod background;
 mod compaction;
-mod computer;
 mod crew;
 mod ending;
 mod session;
+#[cfg(target_os = "macos")]
+mod skydive;
 mod turn;
 mod units;
 

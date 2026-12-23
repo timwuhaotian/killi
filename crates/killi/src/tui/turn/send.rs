@@ -55,6 +55,10 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
+        self.steer(text, images);
+    }
+
+    pub(in crate::tui) fn steer(&mut self, text: String, images: Vec<Image>) {
         if self.pair_ctl.is_some() && self.pair_driving {
             self.pair_interject(mention::expand(&self.cwd, &text), images, &text);
             return;

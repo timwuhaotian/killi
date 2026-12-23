@@ -241,7 +241,7 @@ impl App {
         }
     }
 
-    fn answer(&mut self, typed: Option<String>) {
+    pub(in crate::tui) fn answer(&mut self, typed: Option<String>) {
         let asking = self.asking.take().expect("a question is open");
         let answer = typed.unwrap_or_else(|| {
             asking

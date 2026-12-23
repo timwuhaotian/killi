@@ -83,6 +83,11 @@ impl App {
                 self.notice(&format!("the partial reply was discarded; {reason}"));
             }
             Event::ToolStart { id, name, summary } => {
+                if name == "skydive"
+                    && let Some(panel) = &mut self.skydive
+                {
+                    panel.acted = true;
+                }
                 let summary = text::sanitize_row(&summary).into_owned();
                 if summary == "later" || summary.starts_with("later ") {
                     self.later_noted = true;

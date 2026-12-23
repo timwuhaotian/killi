@@ -160,6 +160,7 @@ impl Agent {
                 swarm: Rc::default(),
                 verbosity: Rc::default(),
                 mode: Rc::default(),
+                skydive: Rc::default(),
                 goal: Rc::default(),
                 interactive: false,
                 aside: Rc::default(),
@@ -188,6 +189,7 @@ impl Agent {
             plan_announced: self.plan_announced,
             swarm_announced: false,
             concise_announced: false,
+            skydive_announced: false,
             orchestrate_announced: false,
             goal_announced: None,
             model_announced: self.model_announced.clone(),
@@ -206,9 +208,7 @@ impl Agent {
             date: self.date.clone(),
             snapshot_wait: None,
             #[cfg(target_os = "macos")]
-            computer_window: Default::default(),
-            #[cfg(target_os = "macos")]
-            computer: Default::default(),
+            skydive_window: Default::default(),
             instructions: self.instructions.clone(),
             next_notes: Vec::new(),
             pending_prompt: None,

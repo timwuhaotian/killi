@@ -79,8 +79,6 @@ impl Agent {
         if let Some(reason) = submitted.block {
             return Err(anyhow!("a hook blocked this prompt: {reason}"));
         }
-        #[cfg(target_os = "macos")]
-        let computer = typed.then(|| self.computer.begin_turn()).flatten();
         let mut notes = Vec::new();
         let failed_on = self.failed_on.take();
         if std::mem::take(&mut self.interrupted) {
@@ -153,10 +151,6 @@ impl Agent {
             self.push(json!({"role": "user", "content": verbosity::ON}))?;
             self.concise_announced = true;
         }
-        #[cfg(target_os = "macos")]
-        if let Some(app) = &computer {
-            self.push(json!({"role": "user", "content": format!("<system-reminder>Computer enabled for {app} only this turn.</system-reminder>")}))?;
-        }
         if let Some(prompt) = self.pending_prompt.as_mut() {
             prompt.count = self.messages.len() - prompt.at;
         }
@@ -168,7 +162,7 @@ impl Agent {
         let mut overflow_compacted = false;
         let mut media_stripped = false;
         let mut screen = None;
-        let mut computer_only = false;
+        let mut skydive_only = false;
         let mut stop_blocks = 0;
         let mut told_unfinished = 0;
         let mut told_left_running = false;
@@ -186,6 +180,9 @@ impl Agent {
         let mut steps: u32 = 0;
         let mut wrapping = false;
         loop {
+            if self.pending_steer() {
+                skydive_only = false;
+            }
             self.before_request().await?;
             if !wrapping && let Some(cap) = cap.filter(|cap| steps >= *cap) {
                 wrapping = true;
@@ -194,7 +191,7 @@ impl Agent {
             let sent_screen = screen.is_some();
             #[cfg(target_os = "macos")]
             if !sent_screen {
-                self.computer_window = Default::default();
+                self.skydive_window = Default::default();
             }
             let reply = match self.request(screen.take()).await {
                 Ok(reply) => reply,
@@ -214,7 +211,7 @@ impl Agent {
                     continue;
                 }
                 Err(error) if sent_screen && is_media(&error) => {
-                    self.push(json!({"role": "user", "content": "<system-reminder>The provider rejected the computer screenshot. Retrying without it.</system-reminder>"}))?;
+                    self.push(json!({"role": "user", "content": "<system-reminder>The provider rejected the Skydive screenshot. Retrying without it.</system-reminder>"}))?;
                     continue;
                 }
                 Err(error) if !media_stripped && is_media(&error) && self.has_images() => {
@@ -401,18 +398,18 @@ impl Agent {
             told_unfinished = 0;
             goal_check_due = true;
             let ran_from = self.messages.len();
-            if computer_only && calls.iter().any(|(_, call)| call.name != "computer") {
+            if skydive_only && calls.iter().any(|(_, call)| call.name != "skydive") {
                 for (id, _) in calls {
-                    self.push(json!({"role":"tool", "tool_call_id":id, "content":"Not run: after seeing a window, only computer is allowed until a new user turn."}))?;
+                    self.push(json!({"role":"tool", "tool_call_id":id, "content":"Not run: after seeing a window, only skydive is allowed until the user sends a message."}))?;
                 }
                 return Ok((
-                    "Window control stopped. Start a new turn to use other tools.".into(),
+                    "Skydive stopped: other tools need a new message from you.".into(),
                     Stop::Completed,
                 ));
             }
             let batch = self.execute_calls(calls, truncated).await?;
             screen = batch.screen;
-            computer_only |= screen.is_some();
+            skydive_only |= screen.is_some();
             if self
                 .messages
                 .get(ran_from..)
@@ -492,6 +489,11 @@ impl Agent {
         if concise != self.concise_announced && self.depth == 0 {
             self.concise_announced = concise;
             self.push(json!({"role": "user", "content": if concise { verbosity::ON } else { verbosity::OFF }}))?;
+        }
+        let skydive = self.controls.skydive.get().is_some();
+        if skydive != self.skydive_announced && self.depth == 0 && !self.settings.peer_task {
+            self.skydive_announced = skydive;
+            self.push(json!({"role": "user", "content": if skydive { skydive::ON } else { skydive::OFF }}))?;
         }
         let orchestrate = self.orchestrating();
         if orchestrate != self.orchestrate_announced && self.depth == 0 {

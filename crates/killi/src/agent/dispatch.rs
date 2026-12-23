@@ -26,7 +26,7 @@ pub(super) struct Batch {
 
 impl Batch {
     pub(super) fn take_screen(&mut self, call: &ToolCall, output: &mut tools::Output) {
-        if call.name == "computer" {
+        if call.name == "skydive" {
             self.screen = output.image.take();
         }
     }
@@ -42,10 +42,10 @@ impl Agent {
             let _ = wait.await;
         }
         let mut batch = Batch::default();
-        if calls.len() > 1 && calls.iter().any(|(_, call)| call.name == "computer") {
+        if calls.len() > 1 && calls.iter().any(|(_, call)| call.name == "skydive") {
             for (id, call) in calls {
                 self.push_meta(
-                    json!({"role": "tool", "tool_call_id": id, "content": "Not run: computer must be the only tool call in a reply. Nothing in this batch ran. Send one computer call at a time."}),
+                    json!({"role": "tool", "tool_call_id": id, "content": "Not run: skydive must be the only tool call in a reply. Nothing in this batch ran. Send one skydive call at a time."}),
                     Some(json!({"name": call.name, "is_error": true})),
                 )?;
             }
@@ -302,7 +302,7 @@ const REPEAT_READ: u64 = 1 << 62;
 const REPEAT_BASH: u64 = 2 << 62;
 
 fn answer_keyed(call: &ToolCall) -> bool {
-    call.name == "computer"
+    call.name == "skydive"
         || matches!(
             tools::route::route(&call.name, false),
             tools::route::Route::TaskOutput | tools::route::Route::Advisor

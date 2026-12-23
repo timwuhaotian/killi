@@ -148,6 +148,7 @@ impl App {
     }
 
     pub(super) fn draw(&mut self) -> Result<()> {
+        self.sync_skydive();
         self.sync_title();
         self.sync_files();
         if self.fullscreen {

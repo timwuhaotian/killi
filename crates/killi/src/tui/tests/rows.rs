@@ -182,7 +182,7 @@ fn tool_icons_distinguish_builtins_mcp_and_unknown_tools_in_one_cell() {
         ("agent_swarm", "⁙"),
         ("skill", "✦"),
         ("advisor", "☼"),
-        ("computer", "▣"),
+        ("skydive", "▣"),
     ];
     for (name, expected) in builtins {
         assert_eq!(tool_icon(name), expected, "{name}");

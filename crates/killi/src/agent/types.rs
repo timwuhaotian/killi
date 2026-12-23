@@ -100,6 +100,8 @@ pub struct Controls {
 
     pub verbosity: Rc<Cell<crate::verbosity::Verbosity>>,
 
+    pub skydive: Rc<Cell<Option<i32>>>,
+
     pub mode: Rc<Cell<crate::mode::Mode>>,
 
     pub goal: Rc<RefCell<Option<crate::goal::Goal>>>,

@@ -32,6 +32,7 @@ pub(crate) fn task_agent(
 
         verbosity: Rc::default(),
         mode: Rc::default(),
+        skydive: Rc::default(),
         goal: Rc::default(),
         interactive: false,
         aside: Rc::default(),

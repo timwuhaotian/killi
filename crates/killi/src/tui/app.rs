@@ -42,6 +42,7 @@ impl App {
             provider: None,
             custom: None,
             searxng: None,
+            skydive: None,
             updates: Updates::new(),
             next_input: None,
             schedules: Schedule::default(),

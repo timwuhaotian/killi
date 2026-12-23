@@ -83,9 +83,9 @@ pub fn suggest(
 fn subcommands(name: &str) -> &'static [(&'static str, &'static str)] {
     match name {
         #[cfg(target_os = "macos")]
-        "computer-use" => &[
-            ("once", "Allow <bundle-id> for the next task only"),
-            ("off", "Stop allowing app control"),
+        "skydive" => &[
+            ("en-US", "Listen in English"),
+            ("zh-CN", "Listen in Mandarin Chinese"),
         ],
         "pair" => &[
             ("mentor", "Configure the mentor model"),

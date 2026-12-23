@@ -4,9 +4,9 @@ impl Agent {
     pub(super) fn plan_block(&self, call: &ToolCall, args: &Value) -> Option<tools::Output> {
         let route = self.route(&call.name);
         #[cfg(target_os = "macos")]
-        if route == tools::route::Route::Computer {
+        if route == tools::route::Route::Skydive {
             return Some(tools::Output::error(
-                "Plan mode is on, so computer is blocked. Finish the plan and call exit_plan_mode.",
+                "Plan mode is on, so skydive is blocked. Finish the plan and call exit_plan_mode.",
             ));
         }
         if route == tools::route::Route::Mcp {

@@ -8,13 +8,9 @@ static BOOL validFrame(CGRect frame) {
            frame.size.width > 0 && frame.size.height > 0;
 }
 
-BOOL KilWindow(NSString *bundle, pid_t *pid, CGWindowID *wid, CGRect *frame) {
+BOOL KilWindow(pid_t *pid, CGWindowID *wid, CGRect *frame) {
     @autoreleasepool {
         @try {
-            NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
-            pid_t owner = app.processIdentifier;
-            if (owner <= 0 || ![app.bundleIdentifier isEqualToString:bundle]) return NO;
-
             NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
                 kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
                 kCGNullWindowID));
@@ -27,7 +23,8 @@ BOOL KilWindow(NSString *bundle, pid_t *pid, CGWindowID *wid, CGRect *frame) {
                 if (!rect || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rect, &bounds) ||
                     !validFrame(bounds)) continue;
                 CGWindowID number = [window[(__bridge id)kCGWindowNumber] unsignedIntValue];
-                if (!number || [window[(__bridge id)kCGWindowOwnerPID] intValue] != owner) return NO;
+                pid_t owner = [window[(__bridge id)kCGWindowOwnerPID] intValue];
+                if (!number || owner <= 0) continue;
                 *pid = owner;
                 *wid = number;
                 *frame = bounds;

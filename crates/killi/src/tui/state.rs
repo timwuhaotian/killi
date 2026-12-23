@@ -219,6 +219,8 @@ pub(super) struct App {
 
     pub(super) searxng: Option<PendingSearxng>,
 
+    pub(super) skydive: Option<skydive::Panel>,
+
     pub(super) updates: Updates,
 
     pub(super) next_input: Option<Input>,

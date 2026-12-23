@@ -75,6 +75,11 @@ where
                     break done.take().map_or(Ended::Interrupted, Ended::Done);
                 }
             }
+            heard = skydive::next_heard(&mut app.skydive) => {
+                if app.on_heard_busy(heard) {
+                    break done.take().map_or(Ended::Interrupted, Ended::Done);
+                }
+            }
             Some(incoming) = next_incoming(&mut app.peers) => app.on_peer(incoming),
             Some(answered) = app.peer_asks.next(), if !app.peer_asks.is_empty() => app.on_peer_answer(answered),
             Some(done) = app.peer_running.next(), if !app.peer_running.is_empty() => app.on_peer_task_done(done),
@@ -405,12 +410,6 @@ pub(super) async fn handle_command(
             Ok(keep) => app.next_input = Some(Input::Prune(keep)),
             Err(_) => app.error("Say how many of the newest sessions to keep: /prune 20."),
         },
-        #[cfg(target_os = "macos")]
-        "computer-use" => {
-            for line in agent.computer_use(arg).lines() {
-                app.notice(line);
-            }
-        }
         "mcp" if arg.is_empty() => app.open_mcp_picker(session.mcp(), None),
         "mcp" if arg == "auth" || arg.starts_with("auth ") => {
             let name = arg["auth".len()..].trim();

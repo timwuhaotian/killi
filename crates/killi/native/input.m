@@ -1,13 +1,13 @@
 #import <Foundation/Foundation.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Carbon/Carbon.h>
 
-extern BOOL KilWindow(NSString *bundle, pid_t *pid, CGWindowID *wid, CGRect *frame);
+extern BOOL KilWindow(pid_t *pid, CGWindowID *wid, CGRect *frame);
 extern BOOL KilStopped(void);
 extern CGSize KilSize(CGSize size);
 
 typedef struct {
-    __unsafe_unretained NSString *bundle;
     pid_t pid;
     CGWindowID wid;
     CGRect frame;
@@ -23,7 +23,7 @@ static BOOL ready(Target target, NSString **error) {
     pid_t pid;
     CGWindowID wid;
     CGRect frame;
-    if (!KilWindow(target.bundle, &pid, &wid, &frame) || pid != target.pid ||
+    if (!KilWindow(&pid, &wid, &frame) || pid != target.pid ||
         wid != target.wid || !CGRectEqualToRect(frame, target.frame))
         return fail(error, @"front window changed; capture again");
     return !KilStopped() || fail(error, @"cancelled");
@@ -49,6 +49,51 @@ static BOOL point(CGRect frame, id x, id y, CGPoint *out) {
     return CGRectContainsPoint(frame, *out);
 }
 
+static BOOL isKey(CGEventRef event) {
+    CGEventType type = CGEventGetType(event);
+    return type == kCGEventKeyDown || type == kCGEventKeyUp;
+}
+
+static BOOL hits(pid_t pid, CGPoint at) {
+    AXUIElementRef system = AXUIElementCreateSystemWide(), element = NULL;
+    pid_t owner = 0;
+    if (AXUIElementCopyElementAtPosition(system, at.x, at.y, &element) == kAXErrorSuccess && element)
+        AXUIElementGetPid(element, &owner);
+    if (element) CFRelease(element);
+    CFRelease(system);
+    return owner == pid;
+}
+
+static BOOL reaches(Target target, CGPoint at) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *window in windows) {
+        CGRect bounds;
+        NSDictionary *rect = window[(__bridge id)kCGWindowBounds];
+        if ([window[(__bridge id)kCGWindowLayer] intValue] >= CGWindowLevelForKey(kCGCursorWindowLevelKey) ||
+            [window[(__bridge id)kCGWindowAlpha] doubleValue] <= 0 || !rect ||
+            !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rect, &bounds) ||
+            !CGRectContainsPoint(bounds, at)) continue;
+        return [window[(__bridge id)kCGWindowOwnerPID] intValue] == target.pid || hits(target.pid, at);
+    }
+    return NO;
+}
+
+static void post(Target target, CGEventRef event) {
+    if (isKey(event)) CGEventPostToPid(target.pid, event);
+    else CGEventPost(kCGHIDEventTap, event);
+}
+
+static BOOL hover(Target target, CGPoint at) {
+    CGEventRef event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, at, kCGMouseButtonLeft);
+    if (!event) return NO;
+    CGEventSetFlags(event, 0);
+    post(target, event);
+    CFRelease(event);
+    usleep(20000);
+    return YES;
+}
+
 static BOOL sendEvent(Target target, CF_CONSUMED CGEventRef event, CF_CONSUMED CGEventRef up,
                       int steps, NSString **error) {
     if (!event || (steps && !up)) {
@@ -57,8 +102,13 @@ static BOOL sendEvent(Target target, CF_CONSUMED CGEventRef event, CF_CONSUMED C
         return fail(error, @"cannot create input event");
     }
     BOOL ok = ready(target, error);
+    if (ok && !isKey(event)) {
+        CGPoint at = CGEventGetLocation(event);
+        if (!reaches(target, at)) ok = fail(error, @"another window, such as the Skydive panel, covers that point");
+        else if (!hover(target, at)) ok = fail(error, @"cannot create input event");
+    }
     if (ok) {
-        CGEventPostToPid(target.pid, event);
+        post(target, event);
         if (steps > 1) {
             CGPoint from = CGEventGetLocation(event), to = CGEventGetLocation(up);
             CGEventSetType(event, kCGEventLeftMouseDragged);
@@ -70,13 +120,14 @@ static BOOL sendEvent(Target target, CF_CONSUMED CGEventRef event, CF_CONSUMED C
                 CGEventSetLocation(event, p);
                 CGEventSetLocation(up, p);
                 CGEventSetTimestamp(event, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
-                CGEventPostToPid(target.pid, event);
+                post(target, event);
+                usleep(8000);
             }
         }
         if (up) {
             if (KilStopped()) ok = fail(error, @"cancelled");
             CGEventSetTimestamp(up, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
-            CGEventPostToPid(target.pid, up);
+            post(target, up);
         }
         if (KilStopped()) ok = fail(error, @"cancelled");
     }
@@ -102,7 +153,8 @@ static BOOL keyboard(Target target, CGKeyCode code, CGEventFlags flags,
 
 static BOOL sendText(Target target, NSString *text, NSString **error) {
     if (![text isKindOfClass:NSString.class] || !text.length || text.length > 640 ||
-        ![text canBeConvertedToEncoding:NSUTF8StringEncoding]) return fail(error, @"invalid text");
+        ![text canBeConvertedToEncoding:NSUTF8StringEncoding])
+        return fail(error, @"text must be 1 to 640 characters");
     for (NSUInteger i = 0; i < text.length; i++) {
         unichar c = [text characterAtIndex:i];
         if (c < 32 || (c >= 127 && c <= 159) || (c >= 0xf700 && c <= 0xf8ff))
@@ -163,10 +215,9 @@ BOOL KilInput(NSDictionary *args, pid_t pid, CGWindowID wid, CGRect frame, NSStr
         !isfinite(frame.origin.x) || !isfinite(frame.origin.y) ||
         !isfinite(frame.size.width) || !isfinite(frame.size.height) ||
         frame.size.width <= 0 || frame.size.height <= 0) return fail(error, @"invalid target");
-    NSString *bundle = args[@"app"], *action = args[@"action"];
-    if (![bundle isKindOfClass:NSString.class] || !bundle.length || ![action isKindOfClass:NSString.class])
-        return fail(error, @"invalid app or action");
-    Target target = {bundle, pid, wid, frame};
+    NSString *action = args[@"action"];
+    if (![action isKindOfClass:NSString.class]) return fail(error, @"invalid action");
+    Target target = {pid, wid, frame};
     if (KilStopped()) return fail(error, @"cancelled");
     if ([action isEqual:@"type"]) return sendText(target, args[@"text"], error);
     if ([action isEqual:@"key"]) return key(target, args[@"key"], error);

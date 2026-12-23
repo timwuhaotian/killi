@@ -5,8 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
-## 0.14.4 — 2026-12-23
+## 0.15.0 — 2026-12-23
 
+- `/skydive` replaces `/computer-use` on macOS 14+: a voice panel above every app listens, and the agent opens apps, clicks and types for you. The open panel is the permission, so there is no approval prompt per action and no bundle id to name; closing it (`/skydive` again, its close button) revokes access. Mute and stop are on the panel; Esc twice stops the task. `/skydive zh-CN` picks the language.
+- The `computer` tool is now `skydive` and has an `open` action. `/computer-use` and `KILLI_COMPUTER_APP` are gone.
 - The large banner logo is uppercase `KILLI` again, drawn in the same half blocks with the one-pixel bevel shadow and smooth gradient, ten rows tall and thirty-seven columns wide so windows from 72 columns up still get the full logo.
 
 ## 0.14.3 — 2026-12-23

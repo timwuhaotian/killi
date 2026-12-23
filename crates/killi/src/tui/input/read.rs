@@ -63,6 +63,13 @@ impl App {
                     self.draw()?;
                     continue;
                 }
+                heard = skydive::next_heard(&mut self.skydive) => {
+                    if let Some(input) = self.on_heard_idle(heard) {
+                        return Ok(Some(input));
+                    }
+                    self.draw()?;
+                    continue;
+                }
                 Some(incoming) = next_incoming(&mut self.peers) => {
                     self.on_peer(incoming);
                     self.draw()?;

@@ -25,23 +25,32 @@ trade-offs on purpose:
 - **Cache first.** The system prompt and tool list are fixed for a session, so tools can't be
   added or removed mid-session. MCP servers are reached through one gateway tool.
 - **No approval prompts by default.** killi runs commands and edits files without asking.
-  `/undo` and git are the safety net. Optional Mac window control asks before every action.
+  `/undo` and git are the safety net. Mac app control works only while you keep the Skydive
+  panel open.
 - **macOS and Linux only.** No Windows, no Intel Macs, and no LSP.
 
 If you need per-command approval, Windows, or a toolset you can change mid-session, another
 agent will fit better.
 
-**Mac window control (opt-in, macOS 14+).** With a vision model, run `/computer-use` for status,
-`/computer-use once com.apple.TextEdit` for the next user turn, `/computer-use com.apple.TextEdit`
-for this session, or `/computer-use off` to revoke. Command grants aren't saved. The optional
-`KILLI_COMPUTER_APP` environment variable sets the starting grant for each new session.
-Ask for a screenshot, then bring TextEdit to the front. Grant your terminal
-Screen Recording and, for input, Accessibility. Review each system prompt before allowing it.
-Hold Esc during input to interrupt. After capture, other tools need a new user turn.
-Only the configured foreground app is targeted; this is not a sandbox.
-Each approved action shares a window JPEG (long edge ≤1280 px) with the next model request,
-including retries and configured fallback. Screenshots aren't written to session history; tool arguments
-(including typed text) and model replies are. Don't use it with secrets or sensitive windows.
+**Skydive (macOS 14+): say it, and killi does it in your apps.** With a vision model, run
+`/skydive`. A small panel opens at the top of the screen, stays above every app and Space, and
+listens. Say what you want and pause: each sentence starts a turn, or steers the one that runs.
+The panel shows what it heard, what the agent does and its reply. Its buttons mute, stop the
+task and close; Esc twice within a second also stops the task. `/skydive` again closes the panel,
+also while the agent works. It listens in your Mac's first language; `/skydive zh-CN` picks another.
+
+- **The open panel is the permission.** While it is open the agent opens apps, clicks and types
+  in whatever window is in front, *without asking before each action*. Closing it revokes that.
+  The terminal running killi is off limits; nothing else is, and this is not a sandbox.
+- Clicks, drags and scrolls move your real pointer. killi doesn't click where another window, such
+  as the panel, covers the target.
+- macOS asks once for Microphone and Speech Recognition (for killi, again after an update), and
+  for Screen Recording and Accessibility (for your terminal).
+- Speech is recognized on your Mac when macOS has the language; otherwise Apple's servers do it,
+  and killi says which. Only the text reaches the model.
+- Each action shares a window JPEG (long edge ≤1280 px) with the next model request, including
+  retries and configured fallback. Screenshots aren't written to session history; what you said,
+  tool arguments (including typed text) and replies are. Keep secrets off the screen.
 
 **killi at a glance**
 

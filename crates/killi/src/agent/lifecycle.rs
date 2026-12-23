@@ -84,6 +84,7 @@ impl Agent {
             .swarm_cap
             .set(swarm::last_swarm_cap(&loaded.messages).unwrap_or(0));
         agent.concise_announced = crate::verbosity::last_concise_state(&loaded.messages);
+        agent.skydive_announced = skydive::last_skydive_state(&loaded.messages);
         agent.orchestrate_announced = crate::mode::last_orchestrate_state(&loaded.messages);
         for message in &loaded.messages {
             for call in message["tool_calls"].as_array().into_iter().flatten() {
@@ -220,8 +221,6 @@ impl Agent {
             session,
             stats: Stats::default(),
             controls,
-            #[cfg(target_os = "macos")]
-            computer: computer::ComputerUse::new(settings.peer_task),
             settings: Rc::new(settings),
             budget: None,
             swarm_parallel,
@@ -244,6 +243,7 @@ impl Agent {
             plan_announced: false,
             swarm_announced: false,
             concise_announced: false,
+            skydive_announced: false,
             orchestrate_announced: false,
             goal_announced: None,
             model_announced: None,
@@ -265,7 +265,7 @@ impl Agent {
             date: String::new(),
             snapshot_wait: None,
             #[cfg(target_os = "macos")]
-            computer_window: Default::default(),
+            skydive_window: Default::default(),
             instructions: crate::prompt::Instructions::new(
                 cwd,
                 &settings_files,

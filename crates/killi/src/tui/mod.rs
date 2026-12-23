@@ -25,6 +25,8 @@ mod run;
 mod schedule;
 mod select;
 mod shell;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod skydive;
 mod start;
 mod state;
 mod suggest;

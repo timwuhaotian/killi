@@ -84,6 +84,11 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "macos")]
+    if args.first().is_some_and(|arg| arg == "skydive-panel") {
+        let language = args.get(1).map_or("", String::as_str);
+        return ExitCode::from(tools::skydive::panel(language) as u8);
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
