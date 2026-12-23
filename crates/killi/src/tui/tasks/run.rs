@@ -34,6 +34,7 @@ pub(super) async fn run_peer_task(
             return id;
         }
     };
+    agent.begin_budget();
     let asked = crate::agent::subagent_prompt(&prompt);
     let outcome = tokio::select! {
         result = agent.run(&asked, &[]) => match result {
@@ -76,22 +77,26 @@ pub(super) async fn run_peer_task(
 
 pub(super) fn ended_with(text: String, stop: Stop) -> (live::TaskState, Option<String>, String) {
     let (state, message) = outcome_of(&text);
-    if stop != Stop::StepLimit {
-        return (state, message, text);
-    }
+    let (suffix, stopped) = match stop {
+        Stop::StepLimit => (
+            "(stopped at the step limit)".to_string(),
+            "stopped at the step limit".to_string(),
+        ),
+        Stop::Budget(reason) => (
+            format!("(stopped because {reason})"),
+            format!("stopped because {reason}"),
+        ),
+        _ => return (state, message, text),
+    };
     let state = match state {
         live::TaskState::InputRequired => state,
         _ => live::TaskState::Failed,
     };
     let message = match message {
-        Some(why) => format!("{why} (stopped at the step limit)"),
-        None => "it stopped at the step limit before it finished".to_string(),
+        Some(why) => format!("{why} ({stopped})"),
+        None => format!("it {stopped} before it finished"),
     };
-    (
-        state,
-        Some(message),
-        format!("{text}\n\n(stopped at the step limit)"),
-    )
+    (state, Some(message), format!("{text}\n\n{suffix}"))
 }
 
 pub(super) fn outcome_of(text: &str) -> (live::TaskState, Option<String>) {

@@ -636,6 +636,7 @@ fn cmd_models(entries: &[Value]) -> Vec<NewModel> {
                 default_effort: None,
                 efforts,
                 more_capabilities: Vec::new(),
+                capabilities: crate::config::CapabilityPatch::from_catalog(entry),
                 display: None,
             })
         })

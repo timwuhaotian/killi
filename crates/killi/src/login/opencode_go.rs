@@ -259,6 +259,7 @@ fn go_models(
                 .map(String::from)
                 .collect(),
             more_capabilities: Vec::new(),
+            capabilities: crate::config::CapabilityPatch::from_catalog(entry),
             display: None,
         });
     }

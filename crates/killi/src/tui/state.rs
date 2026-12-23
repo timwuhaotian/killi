@@ -108,6 +108,8 @@ pub(super) enum Input {
     PairEffort(Role, String),
 
     Wake,
+    GoalResume,
+    GoalDeadline,
 
     Quit(bool),
 }

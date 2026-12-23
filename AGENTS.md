@@ -37,8 +37,9 @@ behind it are in `docs/decisions.md`.
 
 ## Code
 
-- Keep comments out of code; preserve only critical highlights such as `SAFETY`, `TODO`,
-  `FIXME`, `HACK`, `XXX`, and `CRITICAL`.
+- Never add comments to code, not even `///` doc comments, in new or changed code; name things
+  well enough to read without them. Existing `// SAFETY:` notes stay, and `TODO`, `FIXME`,
+  `HACK`, `XXX` and `CRITICAL` are the only other markers allowed.
 - Keep tool descriptions short; `main.rs` has a test that keeps the system prompt and tools
   under about 3k tokens.
 - The prompt's guidance is `prompt/system.md`, and users can replace it with `[prompt] system`

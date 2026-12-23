@@ -216,6 +216,10 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
             Input::Wake => {
                 wake_turn(&mut app, &mut agent, &mut snapshots, &mut keys, &mut rx).await?;
             }
+            Input::GoalResume => {
+                goal_turn(&mut app, &mut agent, &mut snapshots, &mut keys, &mut rx).await?;
+            }
+            Input::GoalDeadline => goal::goal_expired(&mut app, agent.expire_goal()),
             Input::Quit(pause) => {
                 if !pause {
                     let stopped = agent.stop_background();
@@ -270,7 +274,11 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                 shell::run_interactive_shell(&mut app)?;
             }
             Input::Shell(cmd) => shell::run_shell_once(&mut app, &cmd),
-            Input::Resume(_) if agent.goal().is_some() => {
+            Input::Resume(_)
+                if agent
+                    .goal()
+                    .is_some_and(|goal| goal.status == crate::goal::GoalStatus::Working) =>
+            {
                 let note = crate::goal::blocks("Resuming another session", agent.goal())
                     .expect("a goal stands");
                 app.notice(&note);

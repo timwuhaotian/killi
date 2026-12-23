@@ -28,7 +28,7 @@ pub(in crate::tui) async fn prompt_turn(
         keys,
         rx,
         shown,
-        Some((prompt, images)),
+        TurnStart::Prompt(prompt, images),
     )
     .await
 }
@@ -53,7 +53,32 @@ pub(in crate::tui) async fn wake_turn(
         keys,
         rx,
         "background work ended",
-        None,
+        TurnStart::Wake,
+    )
+    .await
+}
+
+pub(in crate::tui) async fn goal_turn(
+    app: &mut App,
+    agent: &mut Agent,
+    snapshots: &mut Snapshots,
+    keys: &mut EventStream,
+    rx: &mut mpsc::UnboundedReceiver<Event>,
+) -> Result<()> {
+    app.wakes = 0;
+    app.wake_held = false;
+    app.undo_wake = false;
+    app.drop_suggestion();
+    app.begin_busy();
+    app.draw()?;
+    drive_turn(
+        app,
+        agent,
+        snapshots,
+        keys,
+        rx,
+        "goal resumed",
+        TurnStart::Goal,
     )
     .await
 }
@@ -65,7 +90,7 @@ async fn drive_turn(
     keys: &mut EventStream,
     rx: &mut mpsc::UnboundedReceiver<Event>,
     shown: &str,
-    prompt: Option<(&str, &[Image])>,
+    start_kind: TurnStart<'_>,
 ) -> Result<()> {
     app.undo_warned = false;
     app.live_turn(Some(shown));
@@ -83,7 +108,7 @@ async fn drive_turn(
         let mut snap = Some(tokio::task::spawn_blocking(move || work.run()));
         let mut snap_tx = Some(snap_tx);
         let ended = {
-            let turn = run_turn(app, keys, rx, start(agent, prompt));
+            let turn = run_turn(app, keys, rx, start(agent, start_kind));
             tokio::pin!(turn);
             loop {
                 tokio::select! {
@@ -118,7 +143,7 @@ async fn drive_turn(
         }
         ended?
     } else {
-        run_turn(app, keys, rx, start(agent, prompt)).await?
+        run_turn(app, keys, rx, start(agent, start_kind)).await?
     };
     if matches!(ended, Ended::Interrupted) && app.take_back(agent)? {
         app.wake_held = true;
@@ -152,14 +177,19 @@ async fn drive_turn(
         None if !matches!(app.last_end, Some(LastEnd::Done)) => agent.recover()?,
         None => {}
     }
-    if wants_recap(
-        app.auto_recap,
-        completed,
-        Totals::of(agent).tool_calls - before.tool_calls,
-    ) {
+    let goal_active = agent
+        .goal()
+        .is_none_or(|goal| goal.status == crate::goal::GoalStatus::Working);
+    if goal_active
+        && wants_recap(
+            app.auto_recap,
+            completed,
+            Totals::of(agent).tool_calls - before.tool_calls,
+        )
+    {
         app.recap = Some(Box::pin(app.controls.aside.borrow().recap()));
     }
-    if answered {
+    if answered && goal_active {
         app.ask_suggestion();
     }
     Ok(())
@@ -286,10 +316,18 @@ async fn snapshot_key(app: &mut App, event: TermEvent) -> bool {
 
 type TurnRun<'a> = Pin<Box<dyn Future<Output = Result<(String, Stop)>> + 'a>>;
 
-fn start<'a>(agent: &'a mut Agent, prompt: Option<(&'a str, &'a [Image])>) -> TurnRun<'a> {
-    match prompt {
-        Some((prompt, images)) => Box::pin(agent.run(prompt, images)),
-        None => Box::pin(agent.wake()),
+#[derive(Clone, Copy)]
+enum TurnStart<'a> {
+    Prompt(&'a str, &'a [Image]),
+    Wake,
+    Goal,
+}
+
+fn start<'a>(agent: &'a mut Agent, kind: TurnStart<'a>) -> TurnRun<'a> {
+    match kind {
+        TurnStart::Prompt(prompt, images) => Box::pin(agent.run(prompt, images)),
+        TurnStart::Wake => Box::pin(agent.wake()),
+        TurnStart::Goal => Box::pin(agent.continue_goal()),
     }
 }
 

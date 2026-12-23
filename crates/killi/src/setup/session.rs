@@ -103,6 +103,7 @@ impl Setup {
         }
         let settings = Settings {
             compact_at: config.agent.compact_at,
+            budget: config.agent.budget(),
             plan_allow: config.agent.plan_allow.clone(),
             swarm_parallel: config
                 .agent
@@ -118,6 +119,7 @@ impl Setup {
             max_steps: config.agent.max_steps(),
             max_steps_interactive: config.agent.max_steps_interactive(),
             peer_task: false,
+            orchestrator: config.advisor_orchestrate,
         };
         Ok(Self {
             config,

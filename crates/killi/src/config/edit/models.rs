@@ -67,6 +67,85 @@ fn set_top_string(path: &Path, key: &str, value: Option<&str>) -> Result<()> {
         .with_context(|| format!("could not write {}", path.display()))
 }
 
+pub(crate) fn with_model_field(
+    text: &str,
+    alias: &str,
+    key: &str,
+    value: toml::Value,
+) -> Result<String> {
+    let line = format!("{key} = {value}");
+    let spans = table_spans(text);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut written = false;
+    let mut n = 0;
+    while n < lines.len() {
+        let text_line = lines[n];
+        let in_table = table_of(&spans, n).is_some_and(|name| is_model_table(name, alias));
+        if in_table && sets_key(text_line.trim(), key) {
+            if !written {
+                out.push(line.clone());
+                written = true;
+            }
+            n = assignment_end(&lines, n);
+            continue;
+        }
+        out.push(text_line.to_string());
+        n += 1;
+    }
+    if !written {
+        let Some((_, span)) = spans.iter().find(|(name, _)| is_model_table(name, alias)) else {
+            return Ok(text.to_string());
+        };
+        out.insert(span.start + 1, line);
+    }
+    let mut new = out.join("\n");
+    if text.ends_with('\n') {
+        new.push('\n');
+    }
+    toml::from_str::<Config>(&new).context("updating a model would break the config")?;
+    Ok(new)
+}
+
+fn assignment_end(lines: &[&str], start: usize) -> usize {
+    let mut square = 0_i32;
+    let mut curly = 0_i32;
+    let mut quote = None;
+    let mut escaped = false;
+    for (n, line) in lines.iter().enumerate().skip(start) {
+        let value = if n == start {
+            line.split_once('=').map_or("", |(_, value)| value)
+        } else {
+            line
+        };
+        for c in value.chars() {
+            if let Some(active) = quote {
+                if escaped {
+                    escaped = false;
+                } else if active == '"' && c == '\\' {
+                    escaped = true;
+                } else if c == active {
+                    quote = None;
+                }
+                continue;
+            }
+            match c {
+                '#' => break,
+                '"' | '\'' => quote = Some(c),
+                '[' => square += 1,
+                ']' => square -= 1,
+                '{' => curly += 1,
+                '}' => curly -= 1,
+                _ => {}
+            }
+        }
+        if square == 0 && curly == 0 && quote.is_none() {
+            return n + 1;
+        }
+    }
+    start + 1
+}
+
 pub fn set_model_effort(path: &Path, alias: &str, effort: &str) -> Result<()> {
     let text =
         fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
@@ -144,7 +223,10 @@ pub fn remove_models(path: &Path, provider: &str, keep: &[String]) -> Result<Vec
         .is_some_and(|alias| stale.iter().any(|stale| stale == alias));
     let replacement = keep
         .iter()
-        .find(|alias| config.models.contains_key(*alias))
+        .find(|alias| {
+            config.models.contains_key(*alias)
+                && config.model_supports(alias, crate::config::Surface::Root)
+        })
         .cloned();
     if default_stale && replacement.is_none() {
         bail!(

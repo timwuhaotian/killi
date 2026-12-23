@@ -47,7 +47,7 @@ pub(super) fn prepare(
         .map(|n| cap_output(model, messages, tools, n).clamp(1, 131_072));
     let mut messages = replay_history(messages);
     repair_call_arguments(&mut messages);
-    if !model.images {
+    if !model.capabilities.image_in {
         omit_images(&mut messages);
     }
     if model.cache_control {

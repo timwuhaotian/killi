@@ -146,6 +146,87 @@ impl Agent {
     }
 }
 
+impl Agent {
+    pub(super) fn announce_goal(&mut self) -> Result<()> {
+        let current = self.controls.goal.borrow().clone();
+        if current == self.goal_announced || self.depth > 0 {
+            return Ok(());
+        }
+        let note = match current {
+            Some(ref goal) => crate::goal::state_note(goal),
+            None => crate::goal::end_note(self.goal_announced.as_deref().unwrap_or_default()),
+        };
+        self.push(json!({"role": "user", "content": note}))?;
+        self.goal_announced = current;
+        Ok(())
+    }
+
+    pub fn retract(&mut self) -> Result<bool> {
+        let Some(prompt) = self.pending_prompt.take() else {
+            return Ok(false);
+        };
+        let end = prompt.at + prompt.count;
+        if prompt.count == 0
+            || self.messages.len() < end
+            || self.messages[prompt.at]["role"] != "user"
+        {
+            return Ok(false);
+        }
+        let mut kept = (*self.messages).clone();
+        kept.drain(prompt.at..end);
+        let recorded = self.session.record(&json!({
+            "type": "compaction",
+            "cause": {"retracted": prompt.at},
+            "messages": kept,
+        }));
+        if let Err(error) = recorded {
+            self.pending_prompt = Some(prompt);
+            return Err(error);
+        }
+        self.messages = Rc::new(kept);
+        self.accounted_messages = self.accounted_messages.min(prompt.at);
+        self.date.clear();
+        let mut notes = prompt.notes;
+        notes.append(&mut self.next_notes);
+        self.next_notes = notes;
+        self.share();
+        Ok(true)
+    }
+
+    pub(super) fn push_peer_notes(&mut self) -> Result<()> {
+        let notes: Vec<String> = self.controls.peer_notes.borrow_mut().drain(..).collect();
+        for note in notes {
+            self.push(json!({"role": "user", "content": note}))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn peers_note(&mut self) -> Option<String> {
+        let here = self.controls.here.as_ref().filter(|_| self.depth == 0)?;
+        let peers = here.others();
+        let pids: Vec<u32> = peers.iter().map(|e| e.pid).collect();
+        if pids == self.peers_announced {
+            return None;
+        }
+        self.peers_announced = pids;
+        let shown = match peers.as_slice() {
+            [] => {
+                "No other killi session works in this repository now; told the agent.".to_string()
+            }
+            [one] => format!(
+                "Session {} also works in this repository; told the agent to leave its changes alone.",
+                one.pid
+            ),
+            many => format!(
+                "{} other sessions also work in this repository; told the agent to leave their changes alone.",
+                many.len()
+            ),
+        };
+        (self.sink)(Event::Notice(shown));
+        Some(live::tree_note(&peers, live::now()))
+    }
+}
+
 pub(super) fn ends_unanswered(messages: &[Value]) -> bool {
     for message in messages.iter().rev() {
         if message["role"] != "user" {

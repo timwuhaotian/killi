@@ -33,11 +33,16 @@ impl App {
         edge.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut frames = tokio::time::interval(Duration::from_millis(100));
         frames.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut goal_ticks = tokio::time::interval(Duration::from_millis(100));
+        goal_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut mark_frames = tokio::time::interval(Duration::from_millis(40));
         mark_frames.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut seconds = tokio::time::interval(Duration::from_secs(1));
         seconds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
+            let goal_timer = self.controls.goal.borrow().as_ref().is_some_and(|goal| {
+                goal.status == crate::goal::GoalStatus::Working && goal.deadline_ms.is_some()
+            });
             let event = tokio::select! {
                 biased;
                 event = keys.next() => event,
@@ -108,6 +113,12 @@ impl App {
                 }
 
 
+                _ = goal_ticks.tick(), if goal_timer => {
+                    if self.controls.goal.borrow().as_ref().is_some_and(|goal| goal.expired(crate::goal::now_ms())) {
+                        return Ok(Some(Input::GoalDeadline));
+                    }
+                    continue;
+                }
                 _ = frames.tick(), if self.completing() => {
                     self.spinner += 1;
                     if let Some(input) = self.take_wake() {

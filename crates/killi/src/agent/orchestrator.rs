@@ -1,0 +1,124 @@
+use super::advisor::marked_request;
+use super::*;
+
+const PLAN_NOTE: &str = "<system-reminder>You are now the orchestrator, not the agent: a stronger model that hands the agent in this conversation its next task and watches the result. You can't run tools, so answer in text only. Read the whole conversation, then tell the agent what to do now: the steps in order, what to check before calling the work done, and anything it misread or missed in the request. Be concrete, rank the steps by importance and keep them brief. If the request needs no work, say so in a line. Address the agent, not the user.</system-reminder>";
+
+const REVIEW_NOTE: &str = "<system-reminder>You are now the orchestrator, not the agent: a stronger model that reviews the work the agent in this conversation just did. You can't run tools, so answer in text only. Read the whole conversation and judge where the work stands: anything misread or missed in the request, wrong or risky results, and what to verify before calling it done. If the work is complete and correct, reply with exactly DONE and nothing else. Otherwise reply with the next task for the agent in a few concrete lines, addressing the agent and not the user.</system-reminder>";
+
+pub(super) const MAX_REVIEWS: u32 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stage {
+    Plan,
+    Review,
+    Tool,
+}
+
+impl Stage {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Review => "review",
+            Self::Tool => "tool",
+        }
+    }
+}
+
+fn done(text: &str) -> bool {
+    let first = text.trim().lines().next().unwrap_or_default().trim();
+    first
+        .trim_end_matches(['.', '!', '。', '！', ' '])
+        .eq_ignore_ascii_case("done")
+}
+
+impl Agent {
+    pub(super) async fn orchestrate(&mut self, stage: Stage) -> Option<String> {
+        if self.depth > 0 || self.settings.peer_task || !self.settings.orchestrator {
+            return None;
+        }
+        let advisor = self.advisor.clone()?;
+        let alias = advisor.model.alias.clone();
+        if let Some(window) = advisor.model.context_window
+            && self.stats.context > window
+        {
+            self.drop_orchestrator(&alias, "the conversation outgrew its context window");
+            return None;
+        }
+        let mut request = marked_request(&self.messages);
+        if !advisor.model.capabilities.image_in && crate::llm::has_new_image(&request) {
+            return None;
+        }
+        if let Some(budget) = &self.budget
+            && budget.admit_request().is_err()
+        {
+            return None;
+        }
+        request.push(json!({"role": "user", "content": match stage {
+            Stage::Plan => PLAN_NOTE,
+            Stage::Review => REVIEW_NOTE,
+            Stage::Tool => unreachable!("the advisor tool consults through consult_advisor"),
+        }}));
+        let started = Instant::now();
+        let sink = self.sink.clone();
+        let mut on_delta = |delta: Delta| {
+            if let Delta::Retry {
+                attempt,
+                wait,
+                reason,
+            } = delta
+            {
+                sink(Event::Sub {
+                    label: "orchestrator".to_string(),
+                    slot: None,
+                    event: Box::new(Event::Retry {
+                        attempt,
+                        wait,
+                        reason: reason.to_string(),
+                    }),
+                });
+            }
+        };
+        let tools = if advisor.model.capabilities.tool_use {
+            self.tools.as_slice()
+        } else {
+            &[]
+        };
+        let reply = advisor
+            .complete(&request, tools, &self.cache_key, &mut on_delta)
+            .await;
+        let took = started.elapsed();
+        let text = match reply {
+            Ok(reply) => {
+                let text = reply.text.trim().to_string();
+                self.account_advisor(stage, &alias, Some(&reply.usage), took, text.is_empty());
+                text
+            }
+            Err(error) => {
+                self.account_advisor(stage, &alias, None, took, true);
+                self.drop_orchestrator(&alias, &format!("{error:#}"));
+                return None;
+            }
+        };
+        if text.is_empty() {
+            self.drop_orchestrator(&alias, "it sent no answer");
+            return None;
+        }
+        if stage == Stage::Review && done(&text) {
+            return None;
+        }
+        Some(format!(
+            "<system-reminder>From the orchestrator ({alias}), a stronger model that read this conversation and can't run tools. Follow it where it fits the user's request; you still decide, and the user never sees this note.\n\n{}</system-reminder>",
+            neutralize_reminder_tags(&text)
+        ))
+    }
+
+    fn drop_orchestrator(&mut self, alias: &str, reason: &str) {
+        self.advisor = None;
+        (self.sink)(Event::Notice(format!(
+            "The orchestrator ({alias}) is unavailable: {reason}. This session goes on without it; /advisor sets it again."
+        )));
+    }
+}
+
+#[cfg(test)]
+mod tests;

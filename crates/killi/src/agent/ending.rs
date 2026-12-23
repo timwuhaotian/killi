@@ -278,7 +278,138 @@ pub(super) fn interrupted_note(
     note
 }
 
+fn optional_reason(reason: &str) -> Option<String> {
+    let reason = crate::goal::normalize(reason);
+    (!reason.is_empty()).then_some(reason)
+}
+
 impl Agent {
+    pub fn set_goal(&mut self, text: &str) -> Result<()> {
+        let text = crate::goal::normalize(text);
+        if text.is_empty() {
+            bail!("Say what the goal is: /goal <text> or /goal edit <text>.");
+        }
+        self.store_goal(Some(crate::goal::Goal::new(&text)), None)
+    }
+
+    pub fn edit_goal(&mut self, text: &str) -> Result<()> {
+        let text = crate::goal::normalize(text);
+        if text.is_empty() {
+            bail!("Say what the goal is: /goal <text> or /goal edit <text>.");
+        }
+        let mut next = self.goal().unwrap_or_default();
+        next.text = text;
+        self.store_goal(Some(next), None)
+    }
+
+    pub fn pause_goal(&mut self, reason: &str) -> Result<()> {
+        self.change_goal(|goal| {
+            if goal.status == crate::goal::GoalStatus::Done {
+                bail!("A done goal cannot pause; replace it with /goal <text> or clear it.");
+            }
+            goal.status = crate::goal::GoalStatus::Resting;
+            goal.reason = optional_reason(reason);
+            Ok(())
+        })
+    }
+
+    pub fn resume_goal(&mut self) -> Result<()> {
+        self.change_goal(|goal| {
+            match goal.status {
+                crate::goal::GoalStatus::Done => {
+                    bail!("A done goal cannot resume; replace it with /goal <text>.");
+                }
+                crate::goal::GoalStatus::Working => {
+                    bail!("The session goal is already working.");
+                }
+                crate::goal::GoalStatus::Resting | crate::goal::GoalStatus::Blocked => {}
+            }
+            if goal.deadline_ms.is_some_and(|deadline| deadline <= crate::goal::now_ms()) {
+                bail!("The goal deadline has passed; extend it with /goal deadline <time> or remove it with /goal deadline off before resuming.");
+            }
+            goal.status = crate::goal::GoalStatus::Working;
+            goal.reason = None;
+            Ok(())
+        })
+    }
+
+    pub fn finish_goal(&mut self, reason: &str) -> Result<()> {
+        self.change_goal(|goal| {
+            goal.status = crate::goal::GoalStatus::Done;
+            goal.reason = optional_reason(reason);
+            Ok(())
+        })
+    }
+
+    pub fn set_goal_deadline(&mut self, deadline_ms: Option<u64>) -> Result<()> {
+        self.change_goal(|goal| {
+            if goal.status == crate::goal::GoalStatus::Done {
+                bail!("A done goal cannot take a deadline; replace it with /goal <text>.");
+            }
+            goal.deadline_ms = deadline_ms;
+            Ok(())
+        })
+    }
+
+    #[cfg(test)]
+    pub fn clear_goal(&mut self) -> Result<()> {
+        self.clear_goal_with_reason("")
+    }
+
+    pub fn clear_goal_with_reason(&mut self, reason: &str) -> Result<()> {
+        if self.goal().is_none() {
+            bail!("No session goal to clear.");
+        }
+        self.store_goal(None, optional_reason(reason))
+    }
+
+    pub fn expire_goal(&mut self) -> Result<bool> {
+        let Some(mut next) = self
+            .goal()
+            .filter(|goal| goal.expired(crate::goal::now_ms()))
+        else {
+            return Ok(false);
+        };
+        next.status = crate::goal::GoalStatus::Blocked;
+        next.reason = Some(format!(
+            "Deadline passed at {} UNIX ms.",
+            next.deadline_ms.expect("an expired goal has a deadline")
+        ));
+        self.store_goal(Some(next), None)?;
+        Ok(true)
+    }
+
+    fn change_goal(
+        &mut self,
+        change: impl FnOnce(&mut crate::goal::Goal) -> Result<()>,
+    ) -> Result<()> {
+        let mut next = self
+            .goal()
+            .ok_or_else(|| anyhow!("No session goal is set."))?;
+        change(&mut next)?;
+        self.store_goal(Some(next), None)
+    }
+
+    fn store_goal(
+        &mut self,
+        next: Option<crate::goal::Goal>,
+        reason: Option<String>,
+    ) -> Result<()> {
+        let entry = match &next {
+            Some(goal) => json!({
+                "type": "goal",
+                "goal": goal.text,
+                "status": goal.status.as_str(),
+                "deadline_ms": goal.deadline_ms,
+                "reason": goal.reason,
+            }),
+            None => json!({"type": "goal", "reason": reason}),
+        };
+        self.session.record(&entry)?;
+        *self.controls.goal.borrow_mut() = next;
+        Ok(())
+    }
+
     pub(super) fn hold_reply(&self, held: &mut String, reply: &str) {
         let reply = reply.trim();
         if self.controls.interactive || reply.is_empty() {
@@ -314,6 +445,62 @@ impl Agent {
             return None;
         }
         let goal = self.controls.goal.borrow().clone()?;
+        if goal.status != crate::goal::GoalStatus::Working || goal.expired(crate::goal::now_ms()) {
+            return None;
+        }
         Some(crate::goal::check_note(&goal))
+    }
+}
+
+#[cfg(test)]
+mod goal_state_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn goal_transitions_are_snapshotted_and_restored() {
+        let controls = Controls {
+            interactive: true,
+            ..Controls::default()
+        };
+        let mut agent = crate::agent::tests::idle_agent("goal-states", controls, Rc::new(|_| {}));
+        agent
+            .push(json!({"role":"system","content":"sys"}))
+            .unwrap();
+        agent.set_goal("ship v2").unwrap();
+        agent.pause_goal("waiting for review").unwrap();
+        assert_eq!(
+            agent.goal().unwrap().status,
+            crate::goal::GoalStatus::Resting
+        );
+        assert!(agent.goal_check_note().is_none());
+        agent.resume_goal().unwrap();
+        assert!(agent.resume_goal().is_err(), "working goals do not restart");
+        agent.set_goal_deadline(Some(0)).unwrap();
+        let error = agent.before_request().await.unwrap_err();
+        assert!(error.to_string().contains("passed its deadline"));
+        let blocked = agent.goal().unwrap();
+        assert_eq!(blocked.status, crate::goal::GoalStatus::Blocked);
+        assert!(blocked.reason.unwrap().contains("Deadline passed"));
+        assert!(agent.goal_check_note().is_none());
+        agent.finish_goal("verified").unwrap();
+        let done = agent.goal().unwrap();
+        assert_eq!(done.status, crate::goal::GoalStatus::Done);
+        assert!(agent.goal_check_note().is_none());
+        assert!(crate::goal::blocks("Quitting", Some(done)).is_none());
+        let loaded = crate::session::load(&agent.session.log_path)
+            .unwrap()
+            .goal
+            .unwrap();
+        assert_eq!(loaded.status, crate::goal::GoalStatus::Done);
+        assert_eq!(loaded.reason.as_deref(), Some("verified"));
+        assert_eq!(loaded.deadline_ms, Some(0));
+        agent.clear_goal_with_reason("no longer wanted").unwrap();
+        assert!(agent.goal().is_none());
+        assert!(
+            crate::session::load(&agent.session.log_path)
+                .unwrap()
+                .goal
+                .is_none()
+        );
     }
 }

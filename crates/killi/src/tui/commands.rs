@@ -76,6 +76,7 @@ pub(super) const BUSY_COMMANDS: &[&str] = &[
     "mode",
     "verbosity",
     "pair",
+    "goal",
     "later",
     "sessions",
     "help",
@@ -236,8 +237,8 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         name: "goal",
         aliases: &[],
-        args: "[<text>|done|clear]",
-        about: "Session goal: the session can't end until it is done or cleared",
+        args: "[<text>|edit|deadline|off|pause|resume|done|clear]",
+        about: "Long-running session goal with working, resting, blocked and done states",
     },
     Command {
         name: "usage",
@@ -336,6 +337,26 @@ impl App {
     pub(super) fn run_local(&mut self, name: &str, arg: &str) -> bool {
         match (name, arg) {
             ("help" | "h" | "?", _) => self.help(),
+            ("goal", "") => {
+                let note = self
+                    .controls
+                    .goal
+                    .borrow()
+                    .as_ref()
+                    .map(|goal| goal.describe(crate::goal::now_ms()))
+                    .unwrap_or_else(|| crate::goal::EMPTY.to_string());
+                self.notice(&note);
+            }
+            ("goal", "resume")
+                if self
+                    .controls
+                    .goal
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|goal| goal.status == crate::goal::GoalStatus::Working) =>
+            {
+                self.notice("The session goal is already working.");
+            }
             ("btw", "") => self.error("Ask with /btw <question>."),
             ("plan", _) => self.toggle_plan(),
             ("swarm", "") => self.set_swarm(!self.controls.swarm.get(), false),

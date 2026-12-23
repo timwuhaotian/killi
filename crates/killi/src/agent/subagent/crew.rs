@@ -60,6 +60,7 @@ pub(in crate::agent) struct Crew {
     running: FuturesUnordered<Tagged>,
     limit: usize,
     limited: Option<(usize, ErrorKind)>,
+    budget: Option<budget::Budget>,
     outputs: Results,
     pub(in crate::agent) meta: Vec<Option<Meta>>,
 
@@ -68,6 +69,10 @@ pub(in crate::agent) struct Crew {
 
 impl Crew {
     pub(in crate::agent) fn new(jobs: Vec<Job>, limit: usize, parent: Rc<tools::Context>) -> Self {
+        let budget = jobs.iter().find_map(|job| {
+            let child = job.as_ref().ok()?;
+            child.agent.budget.clone()
+        });
         let meta = jobs
             .iter()
             .map(|job| {
@@ -85,6 +90,7 @@ impl Crew {
             running: FuturesUnordered::new(),
             limit: limit.max(1),
             limited: None,
+            budget,
             meta,
             parent,
         };
@@ -93,6 +99,14 @@ impl Crew {
     }
 
     fn start_next(&mut self) -> bool {
+        if self
+            .budget
+            .as_ref()
+            .and_then(budget::Budget::exhausted)
+            .is_some()
+        {
+            return false;
+        }
         let Some((index, job)) = self.pending.pop_front() else {
             return false;
         };
@@ -107,7 +121,13 @@ impl Crew {
         {
             self.limited = Some((done.index, kind));
         }
-        if self.limited.is_none() {
+        if self.limited.is_none()
+            && self
+                .budget
+                .as_ref()
+                .and_then(budget::Budget::exhausted)
+                .is_none()
+        {
             self.start_next();
         }
         Some(done)
@@ -130,8 +150,15 @@ impl Crew {
     pub(in crate::agent) fn finish(self) -> Children {
         let mut outputs = self.outputs.take();
         let mut unrun = Vec::new();
-        if let Some((hit, kind)) = self.limited {
-            let note = not_run_note(hit, kind);
+        let exhausted = self.budget.as_ref().and_then(budget::Budget::exhausted);
+        let note = match (self.limited, exhausted) {
+            (Some((hit, kind)), _) => Some(not_run_note(hit, kind)),
+            (None, Some(reason)) => Some(format!(
+                "Not run: {reason}, so this queued member was not started. Run the remaining work in a new turn."
+            )),
+            (None, None) => None,
+        };
+        if let Some(note) = note {
             for (index, slot) in outputs.iter_mut().enumerate() {
                 if slot.is_none() {
                     unrun.push(index);
@@ -203,6 +230,14 @@ pub(in crate::agent) fn add_stats(total: &mut Stats, stats: &Stats) {
     total.tool_calls += stats.tool_calls;
 }
 
+fn budget_stop(reason: budget::BudgetExhausted, text: &str) -> tools::Output {
+    let mut message = format!("The subagent stopped because {reason}.");
+    if !text.trim().is_empty() {
+        message.push_str(&format!(" Partial report:\n{text}"));
+    }
+    tools::Output::error(message)
+}
+
 async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildDone {
     let Child { agent, sent, .. } = match job {
         Ok(child) => child,
@@ -218,8 +253,18 @@ async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildD
     let mut running = Running(agent);
     let agent = &mut running.0;
     (agent.sink)(Event::Started);
-    let limit = agent.settings.subagent_timeout;
-    let ran = if limit.is_zero() {
+    let exhausted = agent.budget.as_ref().and_then(budget::Budget::exhausted);
+    let configured = agent.settings.subagent_timeout;
+    let remaining = agent.budget.as_ref().and_then(budget::Budget::remaining);
+    let budget_timeout = remaining.is_some_and(|left| configured.is_zero() || left <= configured);
+    let limit = match remaining {
+        Some(left) if configured.is_zero() => left,
+        Some(left) => configured.min(left),
+        None => configured,
+    };
+    let ran = if let Some(reason) = exhausted {
+        Some(Ok((String::new(), Stop::Budget(reason))))
+    } else if limit.is_zero() && remaining.is_none() {
         Some(agent.run(&sent, &[]).await)
     } else {
         tokio::time::timeout(limit, agent.run(&sent, &[]))
@@ -227,6 +272,14 @@ async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildD
             .ok()
     };
     let (mut output, limited) = match ran {
+        None if budget_timeout => {
+            let reason = agent
+                .budget
+                .as_ref()
+                .and_then(budget::Budget::exhausted)
+                .unwrap_or(budget::BudgetExhausted::Time);
+            (budget_stop(reason, ""), None)
+        }
         None => (
             tools::Output::error(format!(
                 "The subagent timed out after {:?} ({} requests, {} tool calls) with no report. It may have performed work or caused side effects; inspect its log {} before retrying, and run it again on a narrower task or at a lower /effort.",
@@ -237,6 +290,7 @@ async fn run_child(index: usize, job: Job, parent: Rc<tools::Context>) -> ChildD
             )),
             None,
         ),
+        Some(Ok((text, Stop::Budget(reason)))) => (budget_stop(reason, &text), None),
         Some(Ok((text, Stop::MaxTokens))) if !text.trim().is_empty() => (
             tools::Output::error(format!(
                 "The subagent's report was truncated (MaxTokens). Partial report:\n{text}"

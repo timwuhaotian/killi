@@ -1,5 +1,68 @@
 use super::*;
 
+fn budgeted_agent(name: &str, url: &str) -> Agent {
+    let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
+    agent.client = Rc::new(test_client_at("primary", url));
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    agent
+}
+
+fn tool_reply(usage: Option<Value>) -> String {
+    let mut stream = json!({"choices": [{"delta": {"tool_calls": [{
+        "index": 0, "id": "c1", "type": "function",
+        "function": {"name": "read", "arguments": "{\"path\":\"a.txt\"}"}
+    }]}, "finish_reason": "tool_calls"}]});
+    if let Some(usage) = usage {
+        stream["usage"] = usage;
+    }
+    ok(&format!("data: {stream}\n\ndata: [DONE]\n\n"))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_root_request_budget_stops_before_the_tool_runs() {
+    let url = serve_raw(vec![tool_reply(None)]).await;
+    let mut agent = budgeted_agent("root-request-budget", &url);
+    Rc::make_mut(&mut agent.settings).budget.requests = Some(1);
+    let (_, stop) = agent.run("go", &[]).await.unwrap();
+    assert!(matches!(
+        stop,
+        Stop::Budget(budget::BudgetExhausted::Requests)
+    ));
+    assert_eq!(agent.stats.tool_calls, 0);
+    assert!(
+        agent.messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("Not run"),
+        "the call stays answered"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_root_token_budget_counts_settled_usage() {
+    let usage = json!({"prompt_tokens": 10, "completion_tokens": 5});
+    let url = serve_raw(vec![tool_reply(Some(usage))]).await;
+    let mut agent = budgeted_agent("root-token-budget", &url);
+    Rc::make_mut(&mut agent.settings).budget.tokens = Some(12);
+    let (_, stop) = agent.run("go", &[]).await.unwrap();
+    assert!(matches!(
+        stop,
+        Stop::Budget(budget::BudgetExhausted::Tokens)
+    ));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_root_time_budget_stops_a_request_that_never_answers() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    let mut agent = budgeted_agent("root-time-budget", &url);
+    Rc::make_mut(&mut agent.settings).budget.time = Some(Duration::from_millis(20));
+    let (_, stop) = agent.run("go", &[]).await.unwrap();
+    assert!(matches!(stop, Stop::Budget(budget::BudgetExhausted::Time)));
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn read_batches_start_together_and_write_results_in_call_order() {
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -1732,6 +1795,11 @@ async fn a_prompt_taken_back_before_any_reply_leaves_no_trace() {
     let url = format!("http://{}", silent.local_addr().unwrap());
     let mut agent = idle_agent("retract", Controls::default(), Rc::new(|_| {}));
     Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    Rc::get_mut(&mut agent.client)
+        .unwrap()
+        .model
+        .capabilities
+        .image_in = true;
     agent
         .push(json!({"role": "system", "content": "sys"}))
         .unwrap();

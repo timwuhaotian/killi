@@ -227,8 +227,8 @@ pub(super) async fn pair_kickoff(
     let client = |alias: &str, effort: &str| {
         session
             .config()
-            .resolve(Some(alias))
-            .and_then(Client::new)
+            .resolve_for(Some(alias), crate::config::Surface::Pair)
+            .and_then(|model| Client::for_surface(model, crate::config::Surface::Pair))
             .map(|mut client| {
                 client.model.thinking = Thinking::parse(effort);
                 client
@@ -265,15 +265,18 @@ pub(super) async fn pair_kickoff(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn pair_turn(
+pub(super) async fn pair_turn<K>(
     app: &mut App,
     agent: &mut Agent,
     snapshots: &mut Snapshots,
-    keys: &mut EventStream,
+    keys: &mut K,
     rx: &mut mpsc::UnboundedReceiver<Event>,
     shown: Option<(String, Vec<Image>)>,
     snapshot: bool,
-) -> Result<()> {
+) -> Result<()>
+where
+    K: futures_util::Stream<Item = std::io::Result<TermEvent>> + Unpin,
+{
     let live = match &shown {
         Some((text, _)) => format!("/pair {text}"),
         None => "/pair resume".to_string(),
@@ -298,6 +301,9 @@ pub(super) async fn pair_turn(
         if let Some(why) = &snapshots.skipped {
             app.notice(why);
         }
+    }
+    if snapshot || shown.is_none() {
+        agent.begin_budget();
     }
     loop {
         app.pair_driving = true;
@@ -349,6 +355,8 @@ pub(super) async fn pair_turn(
             app.notice(&format!(
                 "The pair hit its {MAX_ROUNDS}-round budget without the mentor's {DONE_MARK}; /pair starts another.",
             ));
+        } else if let Outcome::TurnBudget(reason) = outcome {
+            app.notice(&format!("The pair stopped because {reason}."));
         }
         app.pair_ctl = None;
     }

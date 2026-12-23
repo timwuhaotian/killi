@@ -12,7 +12,9 @@ in the per-model, tool and time totals, the table gives their share, and the fin
 is what the user typed: the reminders killi stored before and after it are left out. Per model it
 shows the cache hit rate and whether the reasoning the provider billed was kept. A usage entry whose
 `cached` is null means the provider sent no cache field: such turns are unreported, never misses,
-and the cache share covers the requests that reported one. Logs written since 0.2.16 also carry
+and the cache share covers the requests that reported one. An `advisor` entry is one request to the advisor; since
+0.14.2 its `stage` says whether the orchestrator's plan or review or the agent's `advisor` tool asked, and older
+ones count as unknown. Logs written since 0.2.16 also carry
 timestamps and durations, which add the slowest requests and tools, and how often sessions ran side
 by side. A request's times include the waits of the `retry` entries logged before it, so those are
 taken out first; a `pacing` retry (a wait for the request's turn after rate limits) is reported
@@ -141,7 +143,7 @@ def count_reasoning(stats, usage, kept):
 
 def reportable(s):
     """A request can fail before usage is logged, including in a child."""
-    return any((s["turns"], s["errors"], s["warns"], s["retries"], s["aborts"], s["children"]))
+    return any((s["turns"], s["errors"], s["warns"], s["retries"], s["aborts"], s["children"], s["advisor"]))
 
 
 def analyze(path, child=False):
@@ -152,7 +154,8 @@ def analyze(path, child=False):
          "repeats": collections.Counter(), "errors": [], "warns": [], "prompts": 0, "ended": "", "request_ms": [], "first_ms": [],
          "model_first": collections.defaultdict(list),
          "tool_ms": [], "slept": [0, 0], "compactions": [], "per_model": collections.defaultdict(lambda: collections.Counter()),
-         "active": [], "peer_git": [], "peer_refusals": 0, "miss_streak": [], "retries": [], "aborts": [], "unreported": [0, 0]}
+         "active": [], "peer_git": [], "peer_refusals": 0, "miss_streak": [], "retries": [], "aborts": [], "unreported": [0, 0],
+         "advisor": collections.Counter()}
     model, awaiting, calls, answered, sleeping, peers = None, None, {}, set(), set(), False
     cwd, moving = None, {}
     streak, grew_from = 0, None
@@ -272,6 +275,8 @@ def analyze(path, child=False):
                     count_reasoning(stats, entry, bool(entry.get("reasoning_kept")))
                 else:
                     awaiting = stats, entry
+        elif kind == "advisor":
+            s["advisor"][entry.get("stage") or "unknown"] += 1
         elif kind == "compaction":
             streak, grew_from = 0, None
 
@@ -502,6 +507,14 @@ def main():
         by_children += sum(s["tools"].values()) if "/" in s["id"] else 0
     print(f"\n## Tools\n\n{sum(tools.values())} calls ({by_children} by subagents and tasks), {errors} that failed: "
           + ", ".join(f"{n} {c}" for n, c in tools.most_common()))
+    advisors = collections.Counter()
+    for s in with_children(sessions):
+        advisors.update(s["advisor"])
+    if advisors:
+        order = ["plan", "review", "tool", "unknown"]
+        stages = [s for s in order if advisors[s]] + sorted(s for s in advisors if s not in order)
+        print(f"Advisor requests: {sum(advisors.values())} ("
+              + ", ".join(f"{stage} {advisors[stage]}" for stage in stages) + ")")
     requests = [ms for s in with_children(sessions) for ms in s["request_ms"]]
     runs = sorted((ms, name) for s in with_children(sessions) for ms, name in s["tool_ms"])
     if requests:

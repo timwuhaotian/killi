@@ -1,6 +1,7 @@
 mod advisor;
 mod ask;
 mod background;
+mod budget;
 mod compact;
 #[cfg(target_os = "macos")]
 mod computer;
@@ -10,6 +11,7 @@ mod held;
 mod history;
 mod lifecycle;
 mod near;
+mod orchestrator;
 mod pair;
 mod peer_guard;
 mod request;
@@ -48,6 +50,7 @@ use crate::verbosity::{self, Verbosity};
 use crate::{goal, live, plan, swarm, tools};
 
 pub use background::{BgFuture, BgState, BgTask, MAX_BACKGROUND};
+pub use budget::BudgetLimits;
 pub use pair::{DONE_MARK, MAX_ROUNDS, Outcome, Pair, PairConfig, PairControls, Role, RoleCounts};
 pub use types::{
     Aside, Controls, Event, Image, Question, Settings, Sink, Slot, Stats, Steered, Stop, Todo,
@@ -120,6 +123,7 @@ pub struct Agent {
     pub stats: Stats,
     pub controls: Controls,
     settings: Rc<Settings>,
+    budget: Option<budget::Budget>,
 
     swarm_parallel: Cell<usize>,
 
@@ -155,7 +159,7 @@ pub struct Agent {
 
     orchestrate_announced: bool,
 
-    goal_announced: Option<String>,
+    goal_announced: Option<crate::goal::Goal>,
 
     model_announced: Option<String>,
 

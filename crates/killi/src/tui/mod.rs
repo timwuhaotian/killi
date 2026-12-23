@@ -8,6 +8,7 @@ mod editor;
 mod entry;
 mod events;
 mod format;
+mod goal;
 mod history;
 mod input;
 mod layout;
@@ -104,7 +105,7 @@ use rows::{
     tool_summary, tool_text, working_rows, wrap_items,
 };
 use run::{
-    command_turn, flush_recap, handle_command, next_incoming, peer_label, prompt_turn,
+    command_turn, flush_recap, goal_turn, handle_command, next_incoming, peer_label, prompt_turn,
     provider_add, provider_custom, provider_custom_add, run_turn, show_events, wake_turn,
 };
 use schedule::Schedule;

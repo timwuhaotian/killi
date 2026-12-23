@@ -91,12 +91,14 @@ pub(super) fn prepare(
                                 {
                                     content.push(json!({"type": "text", "text": part["text"]}));
                                 }
-                                Some("image_url") => content.push(match model.images {
-                                    true => image_url(part)
-                                        .map(image_block)
-                                        .unwrap_or_else(|| omitted_image("text")),
-                                    false => omitted_image("text"),
-                                }),
+                                Some("image_url") => {
+                                    content.push(match model.capabilities.image_in {
+                                        true => image_url(part)
+                                            .map(image_block)
+                                            .unwrap_or_else(|| omitted_image("text")),
+                                        false => omitted_image("text"),
+                                    })
+                                }
                                 _ => {}
                             }
                         }

@@ -38,7 +38,7 @@ pub(super) fn prepare(
         convert_messages(
             history,
             claude.is_some(),
-            model.images,
+            model.capabilities.image_in,
             &model.tool_names,
             dropped,
         )

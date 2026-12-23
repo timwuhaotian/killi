@@ -14,7 +14,10 @@ fn model() -> ResolvedModel {
         ca_file: None,
         max_output: None,
         context_window: None,
-        images: true,
+        capabilities: crate::config::Capabilities {
+            image_in: true,
+            ..Default::default()
+        },
         thinking: Thinking::Effort("xhigh".into()),
         cache_control: false,
         plan: None,
@@ -300,7 +303,7 @@ fn the_thread_is_stable_per_session_and_today_is_a_date() {
 #[test]
 fn the_prepared_body_is_the_same_every_time() {
     let mut model = model();
-    model.images = false;
+    model.capabilities.image_in = false;
     model.tool_names = BTreeMap::from([("bash".to_string(), "run_command".to_string())]);
     let messages = vec![
         json!({"role": "system", "content": "rules"}),

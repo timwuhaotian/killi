@@ -1,4 +1,5 @@
 mod anthropic;
+mod capability;
 mod commandcode;
 mod error;
 mod history;
@@ -17,7 +18,7 @@ use futures_util::StreamExt;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::config::{Plan, Protocol, ResolvedModel};
+use crate::config::{Plan, Protocol, ResolvedModel, Surface};
 
 use error::{
     LONGEST_WAIT, backoff, body_excerpt, classify, classify_stream_error, classify_stream_status,
@@ -31,6 +32,8 @@ use pacer::Pacer;
 use tokens::cap_output;
 
 pub(crate) use anthropic::drops_signed_thinking;
+pub use capability::RequestCapabilities;
+pub(crate) use capability::has_new_image;
 pub(crate) use commandcode::CLI_VERSION;
 pub(crate) use error::error_chain;
 pub use error::{ErrorKind, ProviderError};
@@ -65,6 +68,7 @@ pub struct Client {
 
     dropped: Rc<RefCell<HashSet<String>>>,
 
+    surface: Surface,
     wait_budget: Duration,
 }
 
@@ -234,6 +238,14 @@ impl From<crate::login::TokenError> for Failure {
 
 impl Client {
     pub fn new(model: ResolvedModel) -> Result<Self> {
+        Self::for_surface(model, Surface::Root)
+    }
+
+    pub fn for_surface(model: ResolvedModel, surface: Surface) -> Result<Self> {
+        model.capabilities.validate(&model.alias, surface)?;
+        model
+            .capabilities
+            .validate_thinking(&model.alias, &model.thinking)?;
         let mut builder = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(30))
@@ -254,11 +266,28 @@ impl Client {
             pace: Rc::new(Pacer::new()),
             answered: Rc::new(Cell::new(false)),
             dropped: Rc::new(RefCell::new(HashSet::new())),
+            surface,
             wait_budget: MAX_WAIT,
         })
     }
 
+    pub fn with_surface(mut self, surface: Surface) -> Self {
+        self.surface = surface;
+        self
+    }
+
     fn prepare(&self, messages: &[Value], tools: &[Value], cache_key: &str) -> Result<Prepared> {
+        self.prepare_with(messages, tools, cache_key, RequestCapabilities::default())
+    }
+
+    fn prepare_with(
+        &self,
+        messages: &[Value],
+        tools: &[Value],
+        cache_key: &str,
+        requested: RequestCapabilities,
+    ) -> Result<Prepared> {
+        capability::validate(&self.model, self.surface, messages, tools, requested)?;
         let mut prepared = match self.model.protocol {
             Protocol::OpenAi => openai::prepare(&self.model, messages, tools, cache_key),
             Protocol::Anthropic => {

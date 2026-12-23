@@ -18,9 +18,10 @@ impl Agent {
         }
         let paused = std::mem::take(&mut self.paused);
         let mut names = Vec::new();
+        let recovery = budget::Budget::new(self.settings.budget);
         for (id, record) in paused {
             names.push(format!("task {id} (“{}”)", record.label));
-            self.resume_task(id, record);
+            self.resume_task(id, record, &recovery);
         }
         self.note_for_next_prompt(format!(
             "Background work you started was paused when this session stopped and goes on now: {}. Each report arrives as a reminder when it ends.",
@@ -29,10 +30,9 @@ impl Agent {
         names.len()
     }
 
-    fn resume_task(&mut self, id: u32, record: BgRecord) {
+    fn resume_task(&mut self, id: u32, record: BgRecord, recovery: &budget::Budget) {
         let swarm = !record.items.is_empty();
-        let mut jobs: Vec<Job> = Vec::new();
-        let mut reported = 0;
+        let mut paused = Vec::new();
         for (n, log) in record.logs.iter().enumerate() {
             let label = if swarm {
                 format!("{} #{}", record.label, n + 1)
@@ -40,8 +40,28 @@ impl Agent {
                 record.label.clone()
             };
             let sent = record.sent.get(n).map(String::as_str).unwrap_or_default();
-            match self.paused_child(log, &label, sent) {
-                Ok(Paused::Child(child)) => jobs.push(Ok(*child)),
+            paused.push(self.paused_child(log, &label, sent));
+        }
+        let children = paused
+            .iter()
+            .filter(|paused| matches!(paused, Ok(Paused::Child(_))))
+            .count();
+        let admission = recovery.admit_subagents(children);
+        let mut jobs: Vec<Job> = Vec::new();
+        let mut reported = 0;
+        for paused in paused {
+            match paused {
+                Ok(Paused::Child(mut child)) if admission.is_ok() => {
+                    child.agent.budget = Some(recovery.clone());
+                    jobs.push(Ok(*child));
+                }
+                Ok(Paused::Child(_)) => {
+                    reported += 1;
+                    let reason = admission.expect_err("admission failed");
+                    jobs.push(Err(tools::Output::error(format!(
+                        "Could not resume this subagent because {reason}."
+                    ))));
+                }
                 Ok(Paused::Reported(output)) => {
                     reported += 1;
                     jobs.push(Err(output));

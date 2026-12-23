@@ -23,6 +23,22 @@ impl Agent {
             .map_err(|e| tools::Output::error(format!("Could not start the subagent: {e:#}")))
     }
 
+    pub(super) fn reserved_child(
+        &mut self,
+        label: &str,
+        slot: Option<Slot>,
+        prompt: String,
+    ) -> Job {
+        let route = Route::default();
+        self.unreserved_subagent(label, slot, false, &route)
+            .map(|agent| Child {
+                agent,
+                sent: child_prompt(&prompt),
+                route,
+            })
+            .map_err(|e| tools::Output::error(format!("Could not start the subagent: {e:#}")))
+    }
+
     pub(in crate::agent) fn child_tools(&self) -> Rc<Vec<Value>> {
         Rc::new(
             self.tools
@@ -39,6 +55,19 @@ impl Agent {
     }
 
     pub(in crate::agent) fn subagent(
+        &mut self,
+        label: &str,
+        slot: Option<Slot>,
+        fork: bool,
+        route: &Route,
+    ) -> Result<Agent> {
+        if let Some(budget) = &self.budget {
+            budget.admit_subagent()?;
+        }
+        self.unreserved_subagent(label, slot, fork, route)
+    }
+
+    fn unreserved_subagent(
         &mut self,
         label: &str,
         slot: Option<Slot>,
@@ -100,9 +129,19 @@ impl Agent {
     ) -> Agent {
         let sink = route.sink(self.sink.clone(), label.to_string(), slot);
         Agent {
-            client: self.client.clone(),
+            client: Rc::new(
+                (*self.client)
+                    .clone()
+                    .with_surface(crate::config::Surface::Subagent),
+            ),
 
-            backup: self.backup.clone(),
+            backup: self.backup.clone().map(|client| {
+                Rc::new(
+                    (*client)
+                        .clone()
+                        .with_surface(crate::config::Surface::Subagent),
+                )
+            }),
             advisor: None,
             tools,
             messages,
@@ -128,6 +167,7 @@ impl Agent {
                 peer_notes: Rc::default(),
             },
             settings: self.settings.clone(),
+            budget: self.budget.clone(),
             swarm_parallel: Cell::new(self.swarm_parallel.get()),
             swarm_cap: Cell::new(0),
             sink,

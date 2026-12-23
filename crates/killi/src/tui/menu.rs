@@ -95,7 +95,18 @@ fn subcommands(name: &str) -> &'static [(&'static str, &'static str)] {
             ("status", "Show pair status"),
         ],
         "swarm" => &[("on", "Enable swarm mode"), ("off", "Disable swarm mode")],
-        "goal" => &[("done", "Complete the goal"), ("clear", "Clear the goal")],
+        "goal" => &[
+            ("edit", "Replace the goal text"),
+            (
+                "deadline",
+                "Set a duration such as 30m, 2h or 1d; off removes it",
+            ),
+            ("off", "Clear the goal"),
+            ("pause", "Rest without goal checks or automatic wakes"),
+            ("resume", "Continue a resting or blocked goal"),
+            ("done", "Complete the goal without clearing it"),
+            ("clear", "Clear the goal"),
+        ],
         "later" => &[("done", "Cross off an item by number")],
         "memory" => &[
             ("add", "Save a fact for every project"),

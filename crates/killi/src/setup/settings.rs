@@ -34,6 +34,7 @@ impl Setup {
             .max(1);
         self.settings.max_steps = config.agent.max_steps();
         self.settings.max_steps_interactive = config.agent.max_steps_interactive();
+        self.settings.orchestrator = config.advisor_orchestrate;
         self.settings.subagent_timeout = subagent_timeout(&config);
         self.config = config;
     }

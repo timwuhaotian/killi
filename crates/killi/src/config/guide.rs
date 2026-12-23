@@ -48,8 +48,8 @@ pub(super) fn template() -> String {
 # `killi login`: it signs in and adds that provider with its models here.
 
 # [thinking]
-# enabled = false              # turns reasoning off everywhere; each model's default_effort
-#                              # (what /effort last picked) is used otherwise
+# enabled = false              # turns reasoning off unless the model is always_thinking;
+#                              # otherwise each model uses its default_effort
 
 [agent]
 swarm = true                    # start in swarm mode: split work across subagents; false turns it off
@@ -60,6 +60,10 @@ verbosity = "normal"            # how long replies run; "ultra-concise" keeps th
 peers = true                    # other killi sessions here can see this one, ask it and message it
 # max_steps = {max_steps}               # requests a turn no one watches (-p, subagents, peer tasks) makes before it wraps up; 0 = no limit
 # max_steps_interactive = 0     # the same for a turn you watch in the terminal; default 0, no limit
+# max_turn_seconds = 0          # shared root-turn limits, including subagents; 0 = unlimited
+# max_turn_tokens = 0
+# max_turn_requests = 0
+# max_turn_subagents = 0
 
 # Keep a provider to the models you want. A provider without an entry keeps every model.
 # [models_filter.zai]

@@ -38,6 +38,10 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
   tool when it wants a second opinion. A session has the tool only when it starts with an
   advisor set, so `/advisor` applies it at once where the tool is already there and from `/new`
   otherwise (`/advisor off` drops it); a hand edit takes the next killi start.
+- `advisor_orchestrate = false` keeps the `advisor` tool but stops the advisor from planning each
+  turn and reviewing its end. It is on by default: a session with an advisor asks it for the next
+  task before its first request and for a review before it ends, and a session whose advisor is
+  unset or fails goes on without it. `/reload` applies a hand edit.
 - `[providers.<name>]`: `type` ("openai" for Chat Completions and compatible APIs,
   "anthropic" for Messages, "openai_responses" for Responses, "chatgpt" for the user's
   ChatGPT plan: no key, `killi login chatgpt` signs in and adds the plan's models; "grok" the
@@ -72,11 +76,11 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
   passes it to Claude on Bedrock; without it that model re-bills the whole prompt each turn),
   `display_name` (the short name the UI shows; without it the alias),
   `max_context_size`
-  and `max_output_size` (tokens), `capabilities` (`"image_in"` lets the model take images;
-  other entries are kept but unused), `default_effort` (the model's own thinking level; `/effort`
+  and `max_output_size` (tokens), `capabilities` (`"image_in"` lets the model take images; `"thinking"` and `"tool_use"` enable those capabilities, or use a table such as `{ image_in = true, thinking = true, tool_use = true }`; `always_thinking`, `fast` and `persistent` describe explicit support), `default_effort` (the model's own thinking level; `/effort`
   saves the last pick here) and `support_efforts = [...]` (what `/effort` offers; without them:
-  off, on, low, medium, high).
-- `[thinking]`: `enabled = false` turns reasoning off everywhere; otherwise each model reasons
+  off, on, low, medium, high). `catalog_capabilities` is the provider catalog's managed layer under the user's `capabilities`; login sync refreshes it without replacing user overrides. Legacy capability arrays enable only what they name; use a table to disable a field explicitly. Root, subagent and pair models need `tool_use`; advisors can be text-only. Fast and persistent need known support only when explicitly requested.
+- `[thinking]`: `enabled = false` turns reasoning off, except for `always_thinking` models,
+  which ignore it and keep reasoning; otherwise each model reasons
   at its `default_effort`, else the middle of its `support_efforts`, else the provider's default.
 - `[agent]`: `compact_at` (compact once a request passes this many input tokens; unset: 60%
   of the model's `max_context_size`, or 256000 when the window is unknown), `plan_allow = ["make -n"]` (extra command prefixes bash may run in plan mode),
@@ -89,7 +93,8 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
   `mode = "orchestrate"` (every `agent` and `agent_swarm` call runs in the background while the user keeps talking to the main agent; `"focus"` by default, where they run in the foreground and move to the background when the user sends a message; `/mode` writes it, and picking `focus` removes the line),
   `peers = false` (keep this machine's other killi sessions from seeing this one, asking it about its work and messaging it, and don't tell the model about the sessions in its repository; on by default),
   `max_steps` (requests one turn no one watches makes before it is asked to wrap up: `-p`, subagents, swarm members and tasks other sessions send; default 200, `0` turns it off),
-  `max_steps_interactive` (the same for a turn the user watches in the terminal; no limit by default, and `0` is none).
+  `max_steps_interactive` (the same for a turn the user watches in the terminal; no limit by default, and `0` is none),
+  `max_turn_seconds`, `max_turn_tokens`, `max_turn_requests` and `max_turn_subagents` (shared limits for the root turn and its subagents; unset or `0` leaves that dimension unlimited).
 - `[skills] dirs = ["~/other/skills"]`: skill folders used instead of `~/.agents/skills`; the
   project's own folders are always read.
 - `[[hooks.<Event>]]` with `matcher` (a regex over tool names; none matches every tool),
@@ -176,7 +181,7 @@ effect:
 - `~/.killi/memory.md`: `/memory`, `/remember` and the `memory` tool apply it at once, in this
   session and every new one; a hand edit takes `/reload` or a session started afterwards.
 - `[providers]`, `[models]`, `[thinking]`, `backup_model`: `/reload`, then `/model` or `/effort` picks them
-  up; sessions started afterwards too.
+  up; sessions started afterwards too. `advisor_orchestrate`: `/reload`.
 - `[search]`: `/web-search-config` sets and applies it at once, in this session and new ones;
   a hand edit takes the next killi start (`/exit`, then `killi -c` continues this session).
 - `[agent]`, `[hooks]`, `[mcp]`, `[ui]` and the MCP files: the next killi start

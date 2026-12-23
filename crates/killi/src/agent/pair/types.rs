@@ -51,6 +51,7 @@ pub enum Outcome {
     Budget,
 
     Stopped,
+    TurnBudget(budget::BudgetExhausted),
 }
 
 impl Outcome {
@@ -59,6 +60,7 @@ impl Outcome {
             Outcome::Done => "done",
             Outcome::Budget => "budget",
             Outcome::Stopped => "stopped",
+            Outcome::TurnBudget(_) => "turn budget",
         }
     }
 }

@@ -19,6 +19,7 @@ impl Agent {
         let session = Session::create(cwd)?;
 
         controls.steer.borrow_mut().clear();
+        controls.goal.borrow_mut().take();
         note_crash_log(&session);
         Self::begin(
             client, cwd, system, tools, settings, controls, sink, session,
@@ -70,9 +71,7 @@ impl Agent {
         } = report;
         let log = session.log_path.clone();
 
-        if let Some(goal) = &loaded.goal {
-            controls.goal.borrow_mut().replace(goal.clone());
-        }
+        *controls.goal.borrow_mut() = loaded.goal.clone();
 
         controls.steer.borrow_mut().clear();
         note_crash_log(&session);
@@ -207,7 +206,7 @@ impl Agent {
         let ctx = tools::Context::new(cwd.to_path_buf(), session.dir.clone());
 
         let children = session.child_logs();
-        ctx.images.set(client.model.images);
+        ctx.images.set(client.model.capabilities.image_in);
         *ctx.search.borrow_mut() = settings.search.clone();
         let swarm_parallel = Cell::new(settings.swarm_parallel.max(1));
         Self {
@@ -224,6 +223,7 @@ impl Agent {
             #[cfg(target_os = "macos")]
             computer: computer::ComputerUse::new(settings.peer_task),
             settings: Rc::new(settings),
+            budget: None,
             swarm_parallel,
             swarm_cap: Cell::new(0),
             sink,
@@ -292,7 +292,7 @@ impl Agent {
     }
 
     pub(super) fn switch_client(&mut self, client: Client) -> Result<()> {
-        self.ctx.images.set(client.model.images);
+        self.ctx.images.set(client.model.capabilities.image_in);
         self.client = Rc::new(client);
         self.compact_floor = 0;
         self.share();
@@ -320,19 +320,8 @@ impl Agent {
             .map(|client| client.model.alias.as_str())
     }
 
-    pub fn goal(&self) -> Option<String> {
+    pub fn goal(&self) -> Option<crate::goal::Goal> {
         self.controls.goal.borrow().clone()
-    }
-
-    pub fn set_goal(&mut self, goal: &str) -> Result<()> {
-        let goal = goal.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.controls.goal.borrow_mut().replace(goal.clone());
-        self.session.record(&json!({"type": "goal", "goal": goal}))
-    }
-
-    pub fn clear_goal(&mut self) -> Result<()> {
-        self.controls.goal.borrow_mut().take();
-        self.session.record(&json!({"type": "goal"}))
     }
 
     pub fn record_recap(&mut self, text: &str) -> Result<()> {
@@ -343,6 +332,10 @@ impl Agent {
     }
 
     pub fn set_thinking(&mut self, thinking: Thinking) -> Result<()> {
+        self.client
+            .model
+            .capabilities
+            .validate_thinking(&self.client.model.alias, &thinking)?;
         let mut client = (*self.client).clone();
         client.model.thinking = thinking;
         self.client = Rc::new(client);
@@ -352,8 +345,18 @@ impl Agent {
 
     pub(super) fn share(&self) {
         *self.controls.aside.borrow_mut() = Aside {
-            client: Some(self.client.clone()),
-            backup: self.backup.clone(),
+            client: Some(Rc::new(
+                (*self.client)
+                    .clone()
+                    .with_surface(crate::config::Surface::Utility),
+            )),
+            backup: self.backup.clone().map(|client| {
+                Rc::new(
+                    (*client)
+                        .clone()
+                        .with_surface(crate::config::Surface::Utility),
+                )
+            }),
             tools: self.tools.clone(),
             settings: Some(self.settings.clone()),
             messages: Rc::downgrade(&self.messages),
@@ -435,7 +438,7 @@ impl Agent {
     }
 
     pub fn sees_images(&self) -> bool {
-        self.client.model.images
+        self.client.model.capabilities.image_in
     }
 
     pub fn context_window(&self) -> Option<u64> {
