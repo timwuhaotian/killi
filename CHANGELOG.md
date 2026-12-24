@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.15.2 — 2026-12-24
+
+- `/skydive` no longer closes with an error when the microphone is missing, denied or fails to start (or speech recognition is unavailable or keeps failing): the panel switches to a text field and typed instructions reach the agent the same way speech does, with Skydive app control staying enabled until the panel closes.
+
 ## 0.15.1 — 2026-12-23
 
 - Advisor and orchestrator requests now forbid tool calls while keeping tool definitions needed to replay history. Tool-only, empty and output-truncated replies report the actual problem instead of `no answer`, and their provider usage is still billed and logged.

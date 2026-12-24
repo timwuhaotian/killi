@@ -181,9 +181,13 @@ impl App {
                 if let Some(panel) = &self.skydive {
                     self.controls.skydive.set(Some(panel.host));
                 }
-                self.notice(&format!(
-                    "Skydive is listening ({how}). Say what to do in any app; Esc twice stops the task, /skydive closes it."
-                ));
+                if how == "text" {
+                    self.notice("Skydive is open without voice: type instructions in the panel or in this terminal; Esc twice stops the task, /skydive closes it.");
+                } else {
+                    self.notice(&format!(
+                        "Skydive is listening ({how}). Say what to do in any app; Esc twice stops the task, /skydive closes it."
+                    ));
+                }
                 false
             }
             Heard::Failed(why) => {
@@ -275,7 +279,8 @@ mod tests {
                 app.busy = Some(Instant::now());
                 app.skydive = Some(fake("cat", &lock).unwrap());
                 assert_eq!(app.controls.skydive.get(), None);
-                assert!(!app.on_heard_busy(Heard::Ready("en-US".into())));
+                let ready = if acted { "text" } else { "en-US" };
+                assert!(!app.on_heard_busy(Heard::Ready(ready.into())));
                 assert_eq!(app.controls.skydive.get(), Some(7));
                 app.skydive.as_mut().unwrap().acted = acted;
                 let end = match &end {

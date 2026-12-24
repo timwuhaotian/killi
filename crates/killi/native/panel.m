@@ -45,6 +45,7 @@ API_AVAILABLE(macos(14.0))
 @implementation Skydive {
     NSPanel *_panel;
     NSTextField *_label;
+    NSTextField *_entry;
     NSButton *_mic;
     SFSpeechRecognizer *_recognizer;
     SFSpeechAudioBufferRecognitionRequest *_request;
@@ -64,6 +65,7 @@ API_AVAILABLE(macos(14.0))
     BOOL _listening;
     BOOL _finishing;
     BOOL _working;
+    BOOL _textMode;
 }
 
 - (instancetype)initWithRecognizer:(SFSpeechRecognizer *)recognizer {
@@ -77,6 +79,8 @@ API_AVAILABLE(macos(14.0))
         _waiting = @"Waiting for microphone and speech permission…";
         [self build];
         [self render];
+        [NSTimer scheduledTimerWithTimeInterval:0.03 target:self selector:@selector(watchEscape)
+                                           userInfo:nil repeats:YES];
     }
     return self;
 }
@@ -114,6 +118,13 @@ API_AVAILABLE(macos(14.0))
     _panel.contentView = back;
 
     _mic = [self button:@"mic.fill" title:@"Mute" action:@selector(toggle) x:16];
+    _entry = [[NSTextField alloc] initWithFrame:NSMakeRect(54, 25, 338, 26)];
+    _entry.placeholderString = @"Type an instruction and press Return";
+    _entry.font = [NSFont systemFontOfSize:13];
+    _entry.target = self;
+    _entry.action = @selector(submitEntry);
+    _entry.hidden = YES;
+    [back addSubview:_entry];
     _label = [NSTextField wrappingLabelWithString:@""];
     _label.selectable = NO;
     _label.maximumNumberOfLines = 2;
@@ -138,6 +149,20 @@ API_AVAILABLE(macos(14.0))
 }
 
 - (void)render {
+    if (_textMode) {
+        _entry.hidden = NO;
+        _label.maximumNumberOfLines = 1;
+        _label.font = [NSFont systemFontOfSize:11];
+        _label.stringValue = _status.length ? _status : (_working ? @"Working…" : @"Ready");
+        _label.textColor = NSColor.secondaryLabelColor;
+        _label.frame = NSMakeRect(54, 3, 340, 22);
+        _mic.image = [NSImage imageWithSystemSymbolName:@"mic.slash.fill" accessibilityDescription:@"Microphone unavailable"];
+        _mic.contentTintColor = NSColor.secondaryLabelColor;
+        return;
+    }
+    _entry.hidden = YES;
+    _label.maximumNumberOfLines = 2;
+    _label.font = [NSFont systemFontOfSize:13];
     NSString *text = _heard;
     while (text.length && [self heightOf:text] > 36) {
         NSUInteger cut = NSMaxRange([text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, MIN(8, text.length))]);
@@ -156,21 +181,28 @@ API_AVAILABLE(macos(14.0))
     _mic.contentTintColor = _listening ? NSColor.systemRedColor : NSColor.secondaryLabelColor;
 }
 
-- (void)fail:(NSString *)reason {
+- (void)textMode:(NSString *)reason {
     [self silence];
-    emit(@"error", reason);
-    exit(1);
+    _textMode = YES;
+    _waiting = @"";
+    _status = reason;
+    _mic.enabled = NO;
+    _mic.toolTip = reason;
+    emit(@"ready", @"text");
+    [_panel makeKeyWindow];
+    [_panel makeFirstResponder:_entry];
+    [self render];
 }
 
 - (void)authorize {
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL allowed) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!allowed)
-                return [self fail:@"Allow killi in System Settings > Privacy & Security > Microphone, then run /skydive again."];
+                return [self textMode:@"No microphone access — type below and press Return"];
             [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (status != SFSpeechRecognizerAuthorizationStatusAuthorized)
-                        return [self fail:@"Allow killi in System Settings > Privacy & Security > Speech Recognition, then run /skydive again."];
+                        return [self textMode:@"Speech recognition is off — type below and press Return"];
                     [self ready];
                 });
             }];
@@ -180,7 +212,7 @@ API_AVAILABLE(macos(14.0))
 
 - (void)ready {
     if (!_recognizer.available)
-        return [self fail:@"Speech recognition isn't available for this language right now."];
+        return [self textMode:@"Speech recognition unavailable — type below and press Return"];
     _waiting = @"";
     [self listen];
     [NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification
@@ -190,18 +222,19 @@ API_AVAILABLE(macos(14.0))
             [self silence];
             [self listen];
         }];
-    [NSTimer scheduledTimerWithTimeInterval:0.03 target:self selector:@selector(watchEscape)
-                                   userInfo:nil repeats:YES];
-    emit(@"ready", [NSString stringWithFormat:@"%@, %@", _recognizer.locale.localeIdentifier,
-        _recognizer.supportsOnDeviceRecognition ? @"recognized on this Mac" : @"recognized by Apple's servers"]);
+    if (_listening)
+        emit(@"ready", [NSString stringWithFormat:@"%@, %@", _recognizer.locale.localeIdentifier,
+            _recognizer.supportsOnDeviceRecognition ? @"recognized on this Mac" : @"recognized by Apple's servers"]);
 }
 
 - (void)listen {
+    if (_textMode) return;
     NSError *error = nil;
     @try {
         AVAudioInputNode *input = _engine.inputNode;
         AVAudioFormat *format = [input outputFormatForBus:0];
-        if (format.sampleRate <= 0 || !format.channelCount) return [self fail:@"No microphone is connected."];
+        if (format.sampleRate <= 0 || !format.channelCount)
+            return [self textMode:@"No microphone connected — type below and press Return"];
         __weak Skydive *weak = self;
         [input installTapOnBus:0 bufferSize:1024 format:format
             block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
@@ -209,9 +242,9 @@ API_AVAILABLE(macos(14.0))
             }];
         [_engine prepare];
         if (![_engine startAndReturnError:&error])
-            return [self fail:[@"The microphone didn't start: " stringByAppendingString:error.localizedDescription ?: @"unknown error"]];
+            return [self textMode:@"Microphone didn't start — type below and press Return"];
     } @catch (NSException *exception) {
-        return [self fail:@"The microphone didn't start."];
+        return [self textMode:@"Microphone didn't start — type below and press Return"];
     }
     _listening = YES;
     [self begin];
@@ -307,7 +340,7 @@ API_AVAILABLE(macos(14.0))
     if (_heard.length) return [self send];
     if (NSProcessInfo.processInfo.systemUptime - _began > 10) _failures = 0;
     if (error.code != kNoSpeech && ++_failures >= kMaxFailures)
-        return [self fail:[@"Speech recognition failed: " stringByAppendingString:error.localizedDescription]];
+        return [self textMode:@"Speech recognition failed — type below and press Return"];
     NSUInteger round = _round;
     [self feed:nil];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
@@ -321,8 +354,18 @@ API_AVAILABLE(macos(14.0))
     [self begin];
 }
 
+- (void)submitEntry {
+    NSString *text = [_entry.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!text.length) return;
+    emit(@"say", text);
+    _entry.stringValue = @"";
+    _status = text;
+    [_panel makeFirstResponder:_entry];
+    [self render];
+}
+
 - (void)toggle {
-    if (_waiting.length) return;
+    if (_waiting.length || _textMode) return;
     if (_listening) {
         [self send];
         [self silence];
