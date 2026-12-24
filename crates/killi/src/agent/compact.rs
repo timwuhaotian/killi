@@ -1,11 +1,12 @@
 use super::*;
+use crate::config::CompactAt;
 
 mod kept;
 
 use kept::without_bound_thinking;
 pub(super) use kept::{cut_at, estimate_tokens, kept_prompt, tail_start};
 
-const COMPACT_AT_PERCENT: u64 = 60;
+const COMPACT_AT_PERCENT: u64 = 70;
 
 pub(super) const DEFAULT_COMPACT_AT: u64 = crate::config::DEFAULT_COMPACT_AT;
 
@@ -40,12 +41,20 @@ impl Agent {
 
     pub(super) fn compaction_pressure(&self) -> Option<(u64, u64, u64, u64)> {
         let limit = match self.client.model.context_window {
-            Some(window) => self
-                .settings
-                .compact_at
-                .unwrap_or(window * COMPACT_AT_PERCENT / 100)
-                .min(window * 85 / 100),
-            None => self.settings.compact_at.unwrap_or(DEFAULT_COMPACT_AT),
+            Some(window) => {
+                let share =
+                    |percent: u64| -> u64 { (window as u128 * percent as u128 / 100) as u64 };
+                match self.settings.compact_at {
+                    Some(CompactAt::Tokens(tokens)) => tokens.min(share(85)),
+                    Some(CompactAt::Percent(percent)) => share(percent).min(share(85)),
+                    None => share(COMPACT_AT_PERCENT),
+                }
+            }
+            None => match self.settings.compact_at {
+                Some(CompactAt::Tokens(tokens)) => tokens,
+                Some(CompactAt::Percent(0)) => 0,
+                Some(CompactAt::Percent(_)) | None => DEFAULT_COMPACT_AT,
+            },
         };
         if limit == 0 {
             return None;

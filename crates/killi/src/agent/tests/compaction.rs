@@ -277,7 +277,7 @@ async fn a_resumed_compacted_session_keeps_its_floor_and_does_not_compact_again(
         report,
         Vec::new(),
         Settings {
-            compact_at: Some(10_000),
+            compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
             ..Settings::default()
         },
         Controls::default(),

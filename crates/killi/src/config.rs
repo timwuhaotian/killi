@@ -226,9 +226,54 @@ pub struct McpConfig {
     pub eager: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactAt {
+    Tokens(u64),
+    Percent(u64),
+}
+
+impl<'de> Deserialize<'de> for CompactAt {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = CompactAt;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a token count or a percentage such as \"80%\"")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<CompactAt, E> {
+                Ok(CompactAt::Tokens(value))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<CompactAt, E> {
+                u64::try_from(value)
+                    .map(CompactAt::Tokens)
+                    .map_err(|_| E::custom("compact_at must not be negative"))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<CompactAt, E> {
+                let digits = value.trim().strip_suffix('%').ok_or_else(|| {
+                    E::custom("compact_at percentages must end with %, such as \"80%\"")
+                })?;
+                let percent: u64 = digits.trim().parse().map_err(|_| {
+                    E::custom("compact_at percentages must be whole numbers, such as \"80%\"")
+                })?;
+                if percent > 100 {
+                    return Err(E::custom("compact_at percentages must be at most 100%"));
+                }
+                Ok(CompactAt::Percent(percent))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct AgentConfig {
-    pub compact_at: Option<u64>,
+    pub compact_at: Option<CompactAt>,
 
     #[serde(default)]
     pub plan_allow: Vec<String>,

@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.15.3 — 2026-12-25
+
+- `[agent] compact_at` accepts a percentage of the model's context window as a string, e.g. `compact_at = "80%"` (context already used; the output reserve still counts before the trigger), alongside the existing token count. The default is now 70% of the window instead of 60%; a percentage is capped at 85%, falls back to 256000 tokens when the window is unknown, and `"0%"` disables proactive compaction.
+
 ## 0.15.2 — 2026-12-24
 
 - `/skydive` no longer closes with an error when the microphone is missing, denied or fails to start (or speech recognition is unavailable or keeps failing): the panel switches to a text field and typed instructions reach the agent the same way speech does, with Skydive app control staying enabled until the panel closes.

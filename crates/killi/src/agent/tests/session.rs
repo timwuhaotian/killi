@@ -534,7 +534,7 @@ async fn a_limited_swarm_stops_instead_of_running_every_item_into_the_same_limit
 fn compaction_estimates_only_the_appended_suffix_and_reserves_output() {
     let mut agent = idle_agent("compaction-estimate", Controls::default(), Rc::new(|_| {}));
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
     Rc::get_mut(&mut agent.client).unwrap().model.max_output = Some(1_000);
@@ -568,16 +568,16 @@ fn compaction_estimates_only_the_appended_suffix_and_reserves_output() {
 }
 
 #[test]
-fn compaction_aims_at_sixty_percent_of_the_window_by_default() {
+fn compaction_aims_at_seventy_percent_of_the_window_by_default() {
     let mut agent = idle_agent("compaction-window", Controls::default(), Rc::new(|_| {}));
     let client = Rc::get_mut(&mut agent.client).unwrap();
     client.model.context_window = Some(1_000_000);
     client.model.max_output = Some(128_000);
     agent.accounted_messages = agent.messages.len();
 
-    agent.stats.context = 472_000;
+    agent.stats.context = 572_000;
     assert!(!agent.compaction_due(), "the boundary is still allowed");
-    agent.stats.context = 472_001;
+    agent.stats.context = 572_001;
     assert!(
         agent.compaction_due(),
         "the capped reserve counts before the next request"
@@ -597,7 +597,7 @@ fn an_explicit_compact_at_overrides_the_window_share_and_zero_disables() {
         "without a setting the window share applies"
     );
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
 
@@ -609,7 +609,7 @@ fn an_explicit_compact_at_overrides_the_window_share_and_zero_disables() {
         "the explicit limit wins over the window share"
     );
     agent.settings = Rc::new(Settings {
-        compact_at: Some(0),
+        compact_at: Some(crate::config::CompactAt::Tokens(0)),
         ..Settings::default()
     });
     agent.stats.context = 900_000;
@@ -617,6 +617,102 @@ fn an_explicit_compact_at_overrides_the_window_share_and_zero_disables() {
         !agent.compaction_due(),
         "zero keeps proactive compaction off"
     );
+}
+
+#[test]
+fn a_compact_at_percent_uses_the_current_window() {
+    let mut agent = idle_agent("compaction-percent", Controls::default(), Rc::new(|_| {}));
+    let client = Rc::get_mut(&mut agent.client).unwrap();
+    client.model.context_window = Some(1_000_000);
+    client.model.max_output = Some(128_000);
+    agent.accounted_messages = agent.messages.len();
+    agent.settings = Rc::new(Settings {
+        compact_at: Some(crate::config::CompactAt::Percent(80)),
+        ..Settings::default()
+    });
+    agent.stats.context = 672_000;
+    assert!(
+        !agent.compaction_due(),
+        "80% of 1M less the 128k output reserve"
+    );
+    agent.stats.context = 672_001;
+    assert!(agent.compaction_due());
+    Rc::get_mut(&mut agent.client).unwrap().model.context_window = Some(200_000);
+    agent.stats.context = 120_000;
+    assert!(
+        !agent.compaction_due(),
+        "the same 80% follows the new window"
+    );
+    agent.stats.context = 120_001;
+    assert!(agent.compaction_due());
+    agent.settings = Rc::new(Settings {
+        compact_at: Some(crate::config::CompactAt::Percent(90)),
+        ..Settings::default()
+    });
+    agent.stats.context = 127_500;
+    assert!(
+        !agent.compaction_due(),
+        "90% is capped at 85% of the window"
+    );
+    agent.stats.context = 127_501;
+    assert!(agent.compaction_due());
+}
+
+#[test]
+fn a_huge_window_does_not_overflow_the_percentage() {
+    let mut agent = idle_agent(
+        "compaction-huge-window",
+        Controls::default(),
+        Rc::new(|_| {}),
+    );
+    Rc::get_mut(&mut agent.client).unwrap().model.context_window = Some(u64::MAX);
+    agent.accounted_messages = agent.messages.len();
+    agent.settings = Rc::new(Settings {
+        compact_at: Some(crate::config::CompactAt::Percent(80)),
+        ..Settings::default()
+    });
+    assert_eq!(
+        agent.compaction_pressure().unwrap().2,
+        (u64::MAX as u128 * 80 / 100) as u64
+    );
+    agent.settings = Rc::new(Settings {
+        compact_at: Some(crate::config::CompactAt::Percent(100)),
+        ..Settings::default()
+    });
+    assert_eq!(
+        agent.compaction_pressure().unwrap().2,
+        (u64::MAX as u128 * 85 / 100) as u64
+    );
+    agent.settings = Rc::new(Settings::default());
+    assert_eq!(
+        agent.compaction_pressure().unwrap().2,
+        (u64::MAX as u128 * 70 / 100) as u64
+    );
+}
+
+#[test]
+fn a_compact_at_percent_without_a_window_falls_back_to_a_fixed_limit() {
+    let mut agent = idle_agent(
+        "compaction-percent-unknown",
+        Controls::default(),
+        Rc::new(|_| {}),
+    );
+    Rc::get_mut(&mut agent.client).unwrap().model.max_output = None;
+    agent.accounted_messages = agent.messages.len();
+    agent.settings = Rc::new(Settings {
+        compact_at: Some(crate::config::CompactAt::Percent(80)),
+        ..Settings::default()
+    });
+    agent.stats.context = DEFAULT_COMPACT_AT - DEFAULT_OUTPUT_RESERVE;
+    assert!(!agent.compaction_due());
+    agent.stats.context += 1;
+    assert!(agent.compaction_due());
+    agent.settings = Rc::new(Settings {
+        compact_at: Some(crate::config::CompactAt::Percent(0)),
+        ..Settings::default()
+    });
+    agent.stats.context = 900_000;
+    assert!(!agent.compaction_due(), "0% disables, like 0 tokens");
 }
 
 #[test]
@@ -644,7 +740,7 @@ fn after_a_compaction_proactive_compaction_waits_for_real_growth() {
     });
     let mut agent = idle_agent("compaction-growth", Controls::default(), sink.clone());
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
     Rc::get_mut(&mut agent.client).unwrap().model.max_output = Some(1_000);
@@ -672,7 +768,7 @@ fn after_a_compaction_proactive_compaction_waits_for_real_growth() {
 
     let mut agent = idle_agent("compaction-cant-shrink", Controls::default(), sink);
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
     Rc::get_mut(&mut agent.client).unwrap().model.max_output = Some(1_000);
@@ -704,7 +800,7 @@ fn after_a_compaction_proactive_compaction_waits_for_real_growth() {
 fn a_fork_accounts_its_inherited_history_once() {
     let mut agent = idle_agent("fork-estimate", Controls::default(), Rc::new(|_| {}));
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
     Rc::get_mut(&mut agent.client).unwrap().model.max_output = Some(1_000);
@@ -731,7 +827,7 @@ fn a_fork_accounts_its_inherited_history_once() {
 fn switching_model_keeps_the_billed_size_as_the_estimate() {
     let mut agent = idle_agent("switch-estimate", Controls::default(), Rc::new(|_| {}));
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
     Rc::get_mut(&mut agent.client).unwrap().model.max_output = Some(1_000);
@@ -1600,7 +1696,7 @@ async fn compaction_runs_before_steered_messages_are_pushed() {
     let mut agent = idle_agent("compact-first", Controls::default(), Rc::new(|_| {}));
     Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
     agent.settings = Rc::new(Settings {
-        compact_at: Some(100),
+        compact_at: Some(crate::config::CompactAt::Tokens(100)),
         ..Settings::default()
     });
     agent.stats.context = 1_000;

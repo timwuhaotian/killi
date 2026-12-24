@@ -7,6 +7,38 @@ use super::{
 };
 
 #[test]
+fn compact_at_accepts_tokens_or_a_percent() {
+    let tokens: super::Config = toml::from_str("[agent]\ncompact_at = 300000\n").unwrap();
+    assert_eq!(
+        tokens.agent.compact_at,
+        Some(super::CompactAt::Tokens(300_000))
+    );
+    let eighty: super::Config = toml::from_str("[agent]\ncompact_at = 80\n").unwrap();
+    assert_eq!(eighty.agent.compact_at, Some(super::CompactAt::Tokens(80)));
+    let percent: super::Config = toml::from_str("[agent]\ncompact_at = \"80%\"\n").unwrap();
+    assert_eq!(
+        percent.agent.compact_at,
+        Some(super::CompactAt::Percent(80))
+    );
+    let zero: super::Config = toml::from_str("[agent]\ncompact_at = \"0%\"\n").unwrap();
+    assert_eq!(zero.agent.compact_at, Some(super::CompactAt::Percent(0)));
+    for bad in [
+        "\"101%\"",
+        "\"80\"",
+        "\"80.5%\"",
+        "\"%\"",
+        "\"-5%\"",
+        "80.5",
+        "-5",
+    ] {
+        assert!(
+            toml::from_str::<super::Config>(&format!("[agent]\ncompact_at = {bad}\n")).is_err(),
+            "{bad} is rejected"
+        );
+    }
+}
+
+#[test]
 fn template_parses_without_a_model() {
     let config: super::Config = toml::from_str(&super::template()).unwrap();
     assert!(

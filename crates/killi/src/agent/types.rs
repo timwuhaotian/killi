@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::CompactAt;
 
 pub type Sink = Rc<dyn Fn(Event)>;
 
@@ -383,7 +384,7 @@ pub(super) fn unanswered(messages: &[Value]) -> Vec<String> {
 
 #[derive(Clone, Default)]
 pub struct Settings {
-    pub compact_at: Option<u64>,
+    pub compact_at: Option<CompactAt>,
     pub budget: budget::BudgetLimits,
 
     pub plan_allow: Vec<String>,

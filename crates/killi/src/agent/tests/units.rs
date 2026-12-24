@@ -1498,7 +1498,7 @@ fn only_read_only_file_and_search_calls_form_parallel_groups() {
 fn an_inline_image_counts_as_its_reserve_not_its_base64() {
     let mut agent = idle_agent("compaction-image", Controls::default(), Rc::new(|_| {}));
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
     Rc::get_mut(&mut agent.client).unwrap().model.max_output = Some(1_000);
@@ -2146,7 +2146,7 @@ async fn a_failed_proactive_compaction_waits_for_growth_before_trying_again() {
     let mut agent = idle_agent("compact-latch", Controls::default(), sink);
     agent.client = Rc::new(test_client_at("primary", &url));
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
     Rc::get_mut(&mut agent.client).unwrap().model.max_output = Some(1_000);
@@ -2192,7 +2192,7 @@ async fn a_failed_manual_compaction_leaves_proactive_compaction_due() {
     let mut agent = idle_agent("compact-manual-fail", Controls::default(), Rc::new(|_| {}));
     agent.client = Rc::new(test_client_at("primary", &url));
     agent.settings = Rc::new(Settings {
-        compact_at: Some(10_000),
+        compact_at: Some(crate::config::CompactAt::Tokens(10_000)),
         ..Settings::default()
     });
     Rc::get_mut(&mut agent.client).unwrap().model.max_output = Some(1_000);

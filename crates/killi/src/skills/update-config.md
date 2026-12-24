@@ -82,8 +82,7 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
 - `[thinking]`: `enabled = false` turns reasoning off, except for `always_thinking` models,
   which ignore it and keep reasoning; otherwise each model reasons
   at its `default_effort`, else the middle of its `support_efforts`, else the provider's default.
-- `[agent]`: `compact_at` (compact once a request passes this many input tokens; unset: 60%
-  of the model's `max_context_size`, or 256000 when the window is unknown), `plan_allow = ["make -n"]` (extra command prefixes bash may run in plan mode),
+- `[agent]`: `compact_at` (an input-token count, e.g. `300000`, or a share of the model's context window already used, as a string, e.g. `"80%"` (the actual trigger also deducts the output reserve); unset: 70% of `max_context_size`, or 256000 when the window is unknown; a percentage is capped at 85% of the window and falls back to 256000 when the window is unknown; `0` / `"0%"` disables proactive compaction), `plan_allow = ["make -n"]` (extra command prefixes bash may run in plan mode),
   `notify_after` (seconds a turn takes before a desktop notification, default 10),
   `notify` (false turns every notification, bell and terminal status report off),
   `swarm_parallel` (subagents one `agent_swarm` call runs at once, default 8; `/swarm parallel <n>` writes it),
