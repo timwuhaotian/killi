@@ -157,6 +157,93 @@ pub(crate) fn today() -> String {
     )
 }
 
+#[derive(Clone, Default)]
+pub struct Instructions {
+    root: PathBuf,
+    known: std::collections::HashSet<PathBuf>,
+    found: Vec<String>,
+    loaded: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+
+    memory: (PathBuf, Option<std::time::SystemTime>),
+}
+
+impl Instructions {
+    pub fn new(cwd: &Path, loaded: &[PathBuf], memory: &Path) -> Self {
+        let root = cwd
+            .ancestors()
+            .find(|dir| dir.join(".git").exists())
+            .unwrap_or(cwd)
+            .to_path_buf();
+        Self {
+            root,
+            known: loaded.iter().cloned().collect(),
+            found: Vec::new(),
+            loaded: loaded.iter().map(|p| (p.clone(), modified(p))).collect(),
+            memory: (memory.to_path_buf(), modified(memory)),
+        }
+    }
+
+    pub fn touched(&mut self, path: &Path) {
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return;
+        };
+        let mut dir = self.root.clone();
+        for part in relative.parent().into_iter().flat_map(Path::components) {
+            dir.push(part);
+            let Some(file) = first_existing(&dir, &["AGENTS.md", "agents.md", "CLAUDE.md"]) else {
+                continue;
+            };
+            let file = fs::canonicalize(&file).unwrap_or(file);
+            if self.known.insert(file.clone()) && path != file {
+                self.found.push(file.display().to_string());
+            }
+        }
+    }
+
+    pub fn take_found(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.found)
+    }
+
+    pub fn forget_told(&mut self) {
+        self.known = self
+            .loaded
+            .iter()
+            .map(|(path, _)| path.clone())
+            .chain(self.found.iter().map(PathBuf::from))
+            .collect();
+    }
+
+    pub fn changed(&mut self) -> Vec<String> {
+        let mut changed = Vec::new();
+        for (path, seen) in &mut self.loaded {
+            let now = modified(path);
+            if now != *seen {
+                *seen = now;
+                changed.push(path.display().to_string());
+            }
+        }
+        changed
+    }
+
+    pub fn memory_changed(&mut self) -> bool {
+        let now = modified(&self.memory.0);
+        if now != self.memory.1 {
+            self.memory.1 = now;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn refresh_memory(&mut self) {
+        self.memory.1 = modified(&self.memory.0);
+    }
+}
+
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,91 +343,4 @@ mod tests {
         );
         fs::remove_dir_all(dir).unwrap();
     }
-}
-
-#[derive(Clone, Default)]
-pub struct Instructions {
-    root: PathBuf,
-    known: std::collections::HashSet<PathBuf>,
-    found: Vec<String>,
-    loaded: Vec<(PathBuf, Option<std::time::SystemTime>)>,
-
-    memory: (PathBuf, Option<std::time::SystemTime>),
-}
-
-impl Instructions {
-    pub fn new(cwd: &Path, loaded: &[PathBuf], memory: &Path) -> Self {
-        let root = cwd
-            .ancestors()
-            .find(|dir| dir.join(".git").exists())
-            .unwrap_or(cwd)
-            .to_path_buf();
-        Self {
-            root,
-            known: loaded.iter().cloned().collect(),
-            found: Vec::new(),
-            loaded: loaded.iter().map(|p| (p.clone(), modified(p))).collect(),
-            memory: (memory.to_path_buf(), modified(memory)),
-        }
-    }
-
-    pub fn touched(&mut self, path: &Path) {
-        let Ok(relative) = path.strip_prefix(&self.root) else {
-            return;
-        };
-        let mut dir = self.root.clone();
-        for part in relative.parent().into_iter().flat_map(Path::components) {
-            dir.push(part);
-            let Some(file) = first_existing(&dir, &["AGENTS.md", "agents.md", "CLAUDE.md"]) else {
-                continue;
-            };
-            let file = fs::canonicalize(&file).unwrap_or(file);
-            if self.known.insert(file.clone()) && path != file {
-                self.found.push(file.display().to_string());
-            }
-        }
-    }
-
-    pub fn take_found(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.found)
-    }
-
-    pub fn forget_told(&mut self) {
-        self.known = self
-            .loaded
-            .iter()
-            .map(|(path, _)| path.clone())
-            .chain(self.found.iter().map(PathBuf::from))
-            .collect();
-    }
-
-    pub fn changed(&mut self) -> Vec<String> {
-        let mut changed = Vec::new();
-        for (path, seen) in &mut self.loaded {
-            let now = modified(path);
-            if now != *seen {
-                *seen = now;
-                changed.push(path.display().to_string());
-            }
-        }
-        changed
-    }
-
-    pub fn memory_changed(&mut self) -> bool {
-        let now = modified(&self.memory.0);
-        if now != self.memory.1 {
-            self.memory.1 = now;
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn refresh_memory(&mut self) {
-        self.memory.1 = modified(&self.memory.0);
-    }
-}
-
-fn modified(path: &Path) -> Option<std::time::SystemTime> {
-    fs::metadata(path).and_then(|m| m.modified()).ok()
 }
