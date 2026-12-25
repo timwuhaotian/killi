@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.15.5 — 2026-12-25
+
+- The banner keeps only the name, version and tagline beside the small six-row `killi` logo: the model, folder and setup lines that 0.15.4 brought back are gone again.
+
 ## 0.15.4 — 2026-12-25
 
 - The banner shows the model, the folder and the setup lines again (rules with their token count, memory, skills, prompt and later), beside the small six-row logo as before the 0.14.3 redesign.
