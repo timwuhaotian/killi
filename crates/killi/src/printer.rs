@@ -276,6 +276,7 @@ impl Printer {
             | Event::Usage(_)
             | Event::Todos(_)
             | Event::Ask(_)
+            | Event::Advice { .. }
             | Event::Swarm { .. }
             | Event::Started
             | Event::Finished { .. }

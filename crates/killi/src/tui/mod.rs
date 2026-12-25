@@ -80,7 +80,7 @@ use crate::snapshot::Snapshots;
 use crate::tools::{CONTAINER, image_type, image_url_async};
 use crate::verbosity::Verbosity;
 use editor::Editor;
-use history::{Entry as Line, History};
+use history::{Entry as Line, Fold, History};
 use menu::{Entry, Fill, Item, Suggestions};
 use palette::Ground;
 use text::{

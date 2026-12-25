@@ -130,8 +130,8 @@ impl App {
                 if summary == "advisor"
                     && let Some(advice) = display
                 {
-                    self.advice_rows(&advice);
-                    self.push_detail(summary, text::sanitize(&advice).into_owned());
+                    let alias = brief.split(" · ").next().unwrap_or(&brief).to_string();
+                    self.advice_block(&alias, "Consult", &advice, elapsed);
                 } else if let Some(display) = display {
                     let shown: Vec<String> = display
                         .lines()
@@ -206,6 +206,12 @@ impl App {
                 self.end_thinking();
                 self.notice(&text);
             }
+            Event::Advice {
+                stage,
+                alias,
+                text,
+                took,
+            } => self.advice_block(&alias, stage, &text, Some(took)),
             Event::PairTurn {
                 role,
                 model,

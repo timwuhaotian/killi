@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use super::fit;
@@ -58,8 +59,19 @@ fn clean(text: &str) -> Cow<'_, str> {
 }
 
 #[derive(Default)]
+pub struct Fold {
+    pub expanded: Cell<bool>,
+
+    pub collapsible: Cell<bool>,
+}
+
+#[derive(Default)]
 pub struct History {
     entries: Vec<Entry>,
+
+    folds: Vec<Option<Rc<Fold>>>,
+
+    starts: Vec<usize>,
 
     width: usize,
 
@@ -81,13 +93,18 @@ impl History {
     }
 
     pub fn push(&mut self, entry: Entry) {
+        self.push_folded(entry, None);
+    }
+
+    pub fn push_folded(&mut self, entry: Entry, fold: Option<Rc<Fold>>) {
         let before = self.rows.len();
-        self.add(entry);
+        self.add(entry, fold);
         if self.back > 0 {
             self.back += self.rows.len() - before;
         }
         if self.entries.len() >= KEPT + DROPPED_AT_ONCE {
             self.entries.drain(..DROPPED_AT_ONCE);
+            self.folds.drain(..DROPPED_AT_ONCE);
             self.banner = self.banner.and_then(|(start, len)| {
                 start.checked_sub(DROPPED_AT_ONCE).map(|start| (start, len))
             });
@@ -95,19 +112,23 @@ impl History {
         }
     }
 
-    fn add(&mut self, entry: Entry) {
+    fn add(&mut self, entry: Entry, fold: Option<Rc<Fold>>) {
+        self.starts.push(self.rows.len());
         for row in entry.render(self.width) {
             if !(row.is_empty() && self.rows.last().is_some_and(String::is_empty)) {
                 self.rows.push(row);
             }
         }
         self.entries.push(entry);
+        self.folds.push(fold);
     }
 
     fn layout(&mut self) {
         self.rows.clear();
+        self.starts.clear();
         self.epoch += 1;
         for entry in &self.entries {
+            self.starts.push(self.rows.len());
             for row in entry.render(self.width) {
                 if !(row.is_empty() && self.rows.last().is_some_and(String::is_empty)) {
                     self.rows.push(row);
@@ -115,6 +136,26 @@ impl History {
             }
         }
         self.back = self.back.min(self.rows.len());
+    }
+
+    pub fn relayout(&mut self) {
+        self.layout();
+    }
+
+    pub fn fold_at(&self, row: usize) -> Option<(Rc<Fold>, bool)> {
+        let index = self
+            .starts
+            .partition_point(|&start| start <= row)
+            .checked_sub(1)?;
+        let end = self
+            .starts
+            .get(index + 1)
+            .copied()
+            .unwrap_or(self.rows.len());
+        if row >= end {
+            return None;
+        }
+        Some((self.folds[index].clone()?, row + 1 == end))
     }
 
     pub fn set_width(&mut self, width: usize) {
@@ -189,17 +230,23 @@ impl History {
         }
     }
 
-    pub fn cut_banner(&mut self) -> Option<Vec<Entry>> {
+    pub fn cut_banner(&mut self) -> Option<Vec<(Entry, Option<Rc<Fold>>)>> {
         let (start, len) = self.banner.take()?;
-        let rest = self.entries.split_off(start + len);
+        let rest = self
+            .entries
+            .split_off(start + len)
+            .into_iter()
+            .zip(self.folds.split_off(start + len))
+            .collect();
         self.entries.truncate(start);
+        self.folds.truncate(start);
         self.layout();
         Some(rest)
     }
 
-    pub fn restore(&mut self, entries: Vec<Entry>) {
-        for entry in entries {
-            self.add(entry);
+    pub fn restore(&mut self, entries: Vec<(Entry, Option<Rc<Fold>>)>) {
+        for (entry, fold) in entries {
+            self.add(entry, fold);
         }
     }
 }
@@ -331,6 +378,53 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_entry_names_its_rows_and_its_last_one() {
+        let fold = Rc::new(Fold::default());
+        let mut history = History::new(80);
+        history.push(Entry::Row("before".into()));
+        history.push_folded(
+            Entry::block(|_| vec!["one".into(), "two".into()]),
+            Some(fold.clone()),
+        );
+        history.push(Entry::Row("after".into()));
+        assert!(
+            history.fold_at(0).is_none(),
+            "an unfolded entry has no fold"
+        );
+        assert_eq!(
+            history
+                .fold_at(1)
+                .map(|(f, last)| (Rc::ptr_eq(&f, &fold), last)),
+            Some((true, false))
+        );
+        assert_eq!(
+            history
+                .fold_at(2)
+                .map(|(f, last)| (Rc::ptr_eq(&f, &fold), last)),
+            Some((true, true))
+        );
+        assert!(history.fold_at(3).is_none());
+        assert!(history.fold_at(4).is_none());
+    }
+
+    #[test]
+    fn a_relayout_keeps_the_fold_on_its_rows() {
+        let fold = Rc::new(Fold::default());
+        let mut history = History::new(80);
+        history.push_folded(
+            Entry::block(|_| vec!["one".into(), "two".into()]),
+            Some(fold.clone()),
+        );
+        history.relayout();
+        assert_eq!(
+            history
+                .fold_at(1)
+                .map(|(f, last)| (Rc::ptr_eq(&f, &fold), last)),
+            Some((true, true))
+        );
+    }
+
+    #[test]
     fn the_banner_and_what_followed_can_be_cut_and_put_back() {
         let mut history = History::new(80);
         history.push(Entry::Row("before".into()));
@@ -379,7 +473,7 @@ mod tests {
         let mut history = history(80, rows(0, 3));
         let laid_out = history.epoch();
         rows(3, 5).into_iter().for_each(|entry| history.push(entry));
-        history.restore(rows(5, 6));
+        history.restore(rows(5, 6).into_iter().map(|entry| (entry, None)).collect());
         assert_eq!(history.epoch(), laid_out, "appended rows keep every index");
         history.set_width(40);
         assert_ne!(history.epoch(), laid_out);

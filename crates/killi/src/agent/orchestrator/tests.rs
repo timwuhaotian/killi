@@ -395,3 +395,43 @@ async fn a_tool_only_orchestrator_answer_is_reported_and_dropped() {
         seen.borrow()
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn advice_reaches_the_ui_for_a_plan_and_an_unfinished_review_but_not_for_done() {
+    let (main, _) = recording_stub(vec![
+        ok(&sse("Working.", "stop")),
+        ok(&sse("Working.", "stop")),
+        ok(&sse("Working.", "stop")),
+        ok(&sse("Working.", "stop")),
+    ])
+    .await;
+    let (strong, _) = recording_stub(vec![
+        ok(&billed("Read the file.", 10)),
+        ok(&billed("Next: run the suite.", 10)),
+        ok(&billed("DONE", 10)),
+        ok(&billed("DONE", 10)),
+    ])
+    .await;
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sink: Sink = {
+        let seen = seen.clone();
+        Rc::new(move |event| {
+            if let Event::Advice {
+                stage, alias, text, ..
+            } = event
+            {
+                seen.borrow_mut().push(format!("{stage}:{alias}:{text}"));
+            }
+        })
+    };
+    let mut agent = orchestrated("orchestrator-advice", &main, Some(&strong), sink);
+    let (_, stop) = agent.run("fix it", &[]).await.unwrap();
+    assert_eq!(stop, Stop::Completed);
+    assert_eq!(
+        seen.borrow().clone(),
+        [
+            "Plan:strong:Read the file.".to_string(),
+            "Review:strong:Next: run the suite.".to_string()
+        ]
+    );
+}

@@ -1,7 +1,7 @@
 use crossterm::event::KeyModifiers;
 
 use super::*;
-use crate::tui::tests::test_app;
+use crate::tui::tests::{test_app, unstyled};
 
 fn mouse(kind: MouseEventKind, row: u16, column: u16) -> MouseEvent {
     MouseEvent {
@@ -541,4 +541,162 @@ fn a_key_press_ends_the_selection() {
     app.on_mouse(drag(4, 3));
     app.clear_selection();
     assert!(app.selection.is_none() && app.drag.is_none());
+}
+
+fn plain_rows(app: &App) -> Vec<String> {
+    app.history
+        .all_rows()
+        .iter()
+        .map(|row| unstyled(row))
+        .collect()
+}
+
+fn bottom_of(app: &App) -> usize {
+    plain_rows(app)
+        .iter()
+        .position(|row| row.contains('╰'))
+        .expect("the block has a bottom row")
+}
+
+fn footer(app: &App) -> String {
+    plain_rows(app)[bottom_of(app)].clone()
+}
+
+fn body_rows(app: &App) -> usize {
+    plain_rows(app)
+        .iter()
+        .filter(|row| row.starts_with('│'))
+        .count()
+}
+
+fn long_advice() -> String {
+    (1..=9)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn roomy(app: &mut App) {
+    app.view_rows = plain_rows(app).len() + 4;
+}
+
+#[test]
+fn a_long_advice_block_folds_and_a_press_on_its_last_row_expands_and_folds_it() {
+    let mut app = test_app();
+    app.fullscreen = true;
+    app.advice_block(
+        "strong",
+        "Review",
+        &long_advice(),
+        Some(Duration::from_secs(11)),
+    );
+    let folded = plain_rows(&app);
+    assert!(
+        folded[1].contains("◆ Advisor · strong") && folded[1].contains("── Review"),
+        "{folded:?}"
+    );
+    assert!(footer(&app).contains("▸ 展开剩余 4 行"), "{folded:?}");
+    assert!(footer(&app).contains("11.0s"), "{folded:?}");
+    assert_eq!(body_rows(&app), 5, "{folded:?}");
+    assert!(
+        !folded.iter().any(|row| row.contains("line 9")),
+        "{folded:?}"
+    );
+    roomy(&mut app);
+    app.on_mouse(press(bottom_of(&app) as u16, 4));
+    assert!(plain_rows(&app).iter().any(|row| row.contains("line 9")));
+    assert!(footer(&app).contains("▾ 收起"));
+    roomy(&mut app);
+    app.on_mouse(press(bottom_of(&app) as u16, 4));
+    assert!(footer(&app).contains("▸ 展开剩余 4 行"));
+    assert_eq!(body_rows(&app), 5);
+}
+
+#[test]
+fn one_long_line_folds_by_the_rows_it_takes_on_screen() {
+    let mut app = test_app();
+    app.fullscreen = true;
+    app.history.set_width(60);
+    app.advice_block("strong", "Review", &"word ".repeat(80), None);
+    assert_eq!(body_rows(&app), 5, "{:?}", plain_rows(&app));
+    assert!(
+        footer(&app).contains("▸ 展开剩余"),
+        "{:?}",
+        plain_rows(&app)
+    );
+    roomy(&mut app);
+    app.on_mouse(press(bottom_of(&app) as u16, 4));
+    assert!(body_rows(&app) > 5, "{:?}", plain_rows(&app));
+}
+
+#[test]
+fn a_short_advice_shows_whole_and_no_row_of_it_toggles() {
+    let mut app = test_app();
+    app.fullscreen = true;
+    app.advice_block("strong", "Plan", "one\ntwo", None);
+    let rows = plain_rows(&app);
+    assert_eq!(rows.len(), 5, "{rows:?}");
+    assert!(
+        rows[2].contains("one") && rows[3].contains("two"),
+        "{rows:?}"
+    );
+    assert!(!footer(&app).contains("展开"), "{rows:?}");
+    roomy(&mut app);
+    for row in [2, 4] {
+        app.on_mouse(press(row, 4));
+        assert_eq!(
+            plain_rows(&app).len(),
+            5,
+            "a press on row {row} changes nothing"
+        );
+    }
+}
+
+#[test]
+fn a_press_after_scrolling_back_hits_the_block_under_it() {
+    let mut app = test_app();
+    app.fullscreen = true;
+    app.advice_block("strong", "Review", &long_advice(), None);
+    (0..10).for_each(|n| app.history.push(Line::Row(format!("row {n}"))));
+    app.view_rows = 8;
+    app.history.scroll_up(4, 8);
+    let (first, _) = app.history.span(8);
+    let row = bottom_of(&app) - first;
+    app.on_mouse(press(row as u16, 4));
+    assert!(footer(&app).contains("▾ 收起"), "{:?}", plain_rows(&app));
+}
+
+#[test]
+fn a_press_on_a_row_past_the_conversation_toggles_nothing() {
+    let mut app = test_app();
+    app.fullscreen = true;
+    app.advice_block("strong", "Review", &long_advice(), None);
+    let rows = plain_rows(&app).len();
+    app.view_rows = rows + 6;
+    app.on_mouse(press((rows + 3) as u16, 4));
+    assert!(footer(&app).contains("▸ 展开剩余 4 行"));
+}
+
+#[test]
+fn resizing_keeps_the_fold_and_measures_the_block_again() {
+    let mut app = test_app();
+    app.fullscreen = true;
+    app.advice_block("strong", "Review", &"word ".repeat(80), None);
+    roomy(&mut app);
+    app.on_mouse(press(bottom_of(&app) as u16, 4));
+    let wide = body_rows(&app);
+    assert!(footer(&app).contains("▾ 收起"));
+    app.history.set_width(40);
+    assert!(footer(&app).contains("▾ 收起"), "{:?}", plain_rows(&app));
+    assert!(body_rows(&app) > wide, "{:?}", plain_rows(&app));
+    assert!(
+        plain_rows(&app)
+            .iter()
+            .all(|row| crate::tui::text::width(row) <= 40),
+        "{:?}",
+        plain_rows(&app)
+    );
+    roomy(&mut app);
+    app.on_mouse(press(bottom_of(&app) as u16, 4));
+    assert!(footer(&app).contains("▸ 展开剩余"));
 }

@@ -37,6 +37,13 @@ pub enum Event {
     Ask(Question),
     Notice(String),
 
+    Advice {
+        stage: &'static str,
+        alias: String,
+        text: String,
+        took: Duration,
+    },
+
     PairTurn {
         role: Role,
         model: String,

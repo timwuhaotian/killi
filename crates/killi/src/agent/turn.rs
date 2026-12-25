@@ -349,9 +349,6 @@ impl Agent {
                     && let Some(note) = self.orchestrate(Stage::Review).await
                 {
                     reviews += 1;
-                    (self.sink)(Event::Notice(
-                        "The orchestrator asked the agent to keep going.".into(),
-                    ));
                     self.push(json!({"role": "user", "content": note}))?;
                     self.hold_reply(&mut held, &reply.text);
                     continue;

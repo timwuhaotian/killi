@@ -107,8 +107,18 @@ impl Agent {
         if stage == Stage::Review && done(&text) {
             return None;
         }
+        (self.sink)(Event::Advice {
+            stage: match stage {
+                Stage::Plan => "Plan",
+                Stage::Review => "Review",
+                Stage::Tool => "Consult",
+            },
+            alias: alias.clone(),
+            text: text.clone(),
+            took,
+        });
         Some(format!(
-            "<system-reminder>From the orchestrator ({alias}), a stronger model that read this conversation and can't run tools. Follow it where it fits the user's request; you still decide, and the user never sees this note.\n\n{}</system-reminder>",
+            "<system-reminder>From the orchestrator ({alias}), a stronger model that read this conversation and can't run tools. Follow it where it fits the user's request; you still decide.\n\n{}</system-reminder>",
             neutralize_reminder_tags(&text)
         ))
     }

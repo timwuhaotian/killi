@@ -239,6 +239,11 @@ impl App {
             self.editor.deselect();
             return;
         }
+        if self.toggle_advice(row) {
+            self.clear_selection();
+            self.editor.deselect();
+            return;
+        }
         let todos = self.todo_rows.and_then(|(first, last)| {
             let hit = if self.todos_expanded {
                 (first..=last).contains(&row)
@@ -310,6 +315,26 @@ impl App {
             },
             None => Selection::at(point, self.history.epoch()),
         });
+    }
+
+    fn toggle_advice(&mut self, row: usize) -> bool {
+        if row >= self.view_rows {
+            return false;
+        }
+        let (first, end) = self.history.span(self.view_rows);
+        let line = first + row;
+        if line >= end {
+            return false;
+        }
+        let Some((fold, last)) = self.history.fold_at(line) else {
+            return false;
+        };
+        if !last || !fold.collapsible.get() {
+            return false;
+        }
+        fold.expanded.set(!fold.expanded.get());
+        self.history.relayout();
+        true
     }
 
     fn drag_to(&mut self, pointer: (usize, usize)) {

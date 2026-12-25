@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.0 — 2026-12-25
+
+- The orchestrator's advice is shown instead of hidden: every plan and review note appears in a purple `◆ Advisor` block naming the model and the stage, folded to five rows with the rest behind a press on its bottom edge (`Ctrl+O` shows it in full outside fullscreen). A review that answers DONE stays silent, the `advisor` tool's advice uses the same block, and the `The orchestrator asked the agent to keep going.` line is gone.
+
 ## 0.15.5 — 2026-12-25
 
 - The banner keeps only the name, version and tagline beside the small six-row `killi` logo: the model, folder and setup lines that 0.15.4 brought back are gone again.
