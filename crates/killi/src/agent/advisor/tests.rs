@@ -185,6 +185,39 @@ fn an_advisor_entry_logs_the_failure_reason_redacted_and_only_on_failure() {
 }
 
 #[test]
+fn advisor_log_reason_redacts_repeated_bearer_url_and_json_secrets_in_one_pass() {
+    let input = concat!(
+        "Bearer tok-first-111, Bearer tok-second-222 and bearer tok-third-333; ",
+        "https://gw.test/cb?api_key=URLKEY-111&ok=1&api_key=URLKEY-222&access_token=URLTOK-333&apikey=URLKEY-444 ",
+        "{\"api_key\":\"JSON-111\",\"nested\":{\"apikey\": \"JSON-222\",\"access_token\":\"JSON-333\"},\"api_key\": \"JSON-444\"} ",
+        "api_keys_count=4"
+    );
+    let cleaned = advisor_log_reason(input);
+    for secret in [
+        "tok-first-111", "tok-second-222", "tok-third-333",
+        "URLKEY-111", "URLKEY-222", "URLTOK-333", "URLKEY-444",
+        "JSON-111", "JSON-222", "JSON-333", "JSON-444",
+    ] {
+        assert!(!cleaned.contains(secret), "{secret} leaked in {cleaned}");
+    }
+    assert_eq!(cleaned.matches("[redacted]").count(), 11, "{cleaned}");
+    assert!(cleaned.contains("ok=1") && cleaned.contains("api_keys_count=4"), "{cleaned}");
+
+    let empty = advisor_log_reason("bearer  api_key= api_key: \"\" Bearer real-tok-1");
+    assert!(empty.contains("api_key: \"\"") && !empty.contains("real-tok-1"), "{empty}");
+
+    let outer_json = r#"{"error":{"message":"body {\"access_token\":\"JSONTOK-EEE555\",\"access_token\":\"JSONTOK-FFF666\"} and {\"api_key\":\"ESC-KEY-1\"}"}}"#;
+    let from_body = advisor_log_reason(outer_json);
+    for secret in ["JSONTOK-EEE555", "JSONTOK-FFF666", "ESC-KEY-1"] {
+        assert!(!from_body.contains(secret), "{secret} leaked in {from_body}");
+    }
+    assert_eq!(from_body.matches("[redacted]").count(), 3, "{from_body}");
+
+    let empty_esc = advisor_log_reason(r#"{\"a\":\"\",\"access_token\":\"REAL-TOK\"}"#);
+    assert!(!empty_esc.contains("REAL-TOK"), "{empty_esc}");
+}
+
+#[test]
 fn the_advisor_reads_the_history_with_its_own_call_marked_and_the_note_last() {
     let history = vec![
         json!({"role": "system", "content": "sys"}),

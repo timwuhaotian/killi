@@ -61,23 +61,73 @@ pub(super) fn text_problem(reply: &Reply) -> Option<String> {
 }
 
 fn advisor_log_reason(reason: &str) -> String {
-    let mut text = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-    for marker in ["bearer ", "api_key=", "apikey=", "access_token="] {
-        loop {
-            let lower = text.to_ascii_lowercase();
-            let Some(at) = lower.find(marker) else { break };
-            let start = at + marker.len();
-            let len = text[start..]
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'='))
-                .count();
-            if len == 0 {
-                break;
+    let flat = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = flat.to_ascii_lowercase();
+    const BEARER: &str = "bearer ";
+    const KEYS: [&str; 3] = ["api_key", "apikey", "access_token"];
+    let mut out = String::with_capacity(flat.len());
+    let mut cursor = 0;
+    while cursor < flat.len() {
+        let rest = &lower[cursor..];
+        let mut hit: Option<(usize, usize, bool)> = rest.find(BEARER).map(|rel| (cursor + rel, BEARER.len(), false));
+        for key in KEYS {
+            let mut from = cursor;
+            while from < lower.len() {
+                let Some(rel) = lower[from..].find(key) else { break };
+                let at = from + rel;
+                let mut i = at + key.len();
+                let bytes = lower.as_bytes();
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_whitespace() || matches!(bytes[i], b'"' | b'\'' | b'\\'))
+                {
+                    i += 1;
+                }
+                if i < bytes.len() && (bytes[i] == b'=' || bytes[i] == b':') {
+                    if hit.is_none_or(|(b, _, _)| at < b) {
+                        hit = Some((at, i - at, true));
+                    }
+                    break;
+                }
+                from = at + key.len();
             }
-            text.replace_range(start..start + len, "[redacted]");
         }
+        let Some((at, mlen, is_key)) = hit else {
+            out.push_str(&flat[cursor..]);
+            break;
+        };
+        let mut vstart = at + mlen;
+        if is_key {
+            vstart += 1;
+            for c in flat[vstart..].chars() {
+                if c.is_whitespace() {
+                    vstart += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if let Some(q) = flat[vstart..].chars().next() {
+                if q == '\\'
+                    && matches!(flat[vstart + 1..].chars().next(), Some('"' | '\''))
+                {
+                    vstart += 2;
+                } else if q == '"' || q == '\'' {
+                    vstart += q.len_utf8();
+                }
+            }
+        }
+        out.push_str(&flat[cursor..vstart]);
+        let tail = &flat[vstart..];
+        let vlen = tail
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '%' | '+' | '/' | '=')))
+            .unwrap_or(tail.len());
+        if vlen == 0 {
+            cursor = vstart;
+            continue;
+        }
+        out.push_str("[redacted]");
+        cursor = vstart + vlen;
     }
-    crate::llm::truncate(&text, 500).to_string()
+    crate::llm::truncate(&out, 500).to_string()
 }
 
 pub(super) fn advice_output(alias: &str, text: &str) -> tools::Output {

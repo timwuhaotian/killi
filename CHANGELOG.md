@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.2 — 2026-12-25
+
+- Advisor failure-reason redaction now covers every credential in a message, not only the first per kind: a loop restarted at the first `[redacted]` and stopped there, leaving later `Bearer` tokens or repeated `api_key`/`access_token` values in clear text. It is now a single forward scan that handles repeated `Bearer` tokens, URL `api_key`/`apikey`/`access_token` parameters, and JSON secret fields with a delimiter check, and no longer treats a bare key-name mention without a delimiter as a secret.
+- Restore the `## 0.16.0` changelog heading that the `0.16.1` entry had overwritten, which had merged `0.16.0` bullets into the `0.16.1` release notes.
+
 ## 0.16.1 — 2026-12-25
 
 - A failed `advisor` call now logs its `error` reason on the `advisor` log entry — for the orchestrator's automatic plans and reviews as well as the model's own `advisor` tool call, covering provider errors and replies that had no text. Bearer tokens and key/token parameters in the reason are redacted and it is capped at 500 characters; stored history and successful entries are unchanged. `scripts/sessions.py` collects them as `advisor_errors` and lists each session's failure reasons in its findings.
