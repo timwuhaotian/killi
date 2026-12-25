@@ -12,6 +12,50 @@ pub(in crate::tui) fn label(name: &str) -> String {
     format!("{DIM}{name:<6}{RESET} ")
 }
 
+pub(in crate::tui) fn overview_rows(overview: &Overview) -> Vec<String> {
+    let mut rows = Vec::new();
+    if !overview.instructions.is_empty() {
+        let names: Vec<String> = overview
+            .instructions
+            .iter()
+            .map(|path| tilde(path))
+            .collect();
+        rows.push(format!(
+            "{}{} {DIM}·{RESET} {TOKENS}~{}{RESET} {DIM}tokens{RESET}",
+            label("rules"),
+            names.join(", "),
+            short(overview.instruction_tokens as u64)
+        ));
+    }
+    if overview.memory > 0 {
+        rows.push(format!(
+            "{}{} saved {DIM}·{RESET} {LAGOON}/memory{RESET}",
+            label("memory"),
+            overview.memory
+        ));
+    }
+    if overview.skills > 0 {
+        rows.push(format!("{}{}", label("skills"), overview.skills));
+    }
+    if !overview.mcp.is_empty() {
+        rows.push(format!("{}{}", label("mcp"), overview.mcp.join(", ")));
+    }
+    if overview.custom_prompt {
+        rows.push(format!(
+            "{}custom {DIM}· [prompt] in config.toml{RESET}",
+            label("prompt")
+        ));
+    }
+    if overview.later > 0 {
+        rows.push(format!(
+            "{}{} noted {DIM}·{RESET} {LAGOON}/later{RESET}",
+            label("later"),
+            overview.later
+        ));
+    }
+    rows
+}
+
 pub(in crate::tui) fn key_hints(enhanced: bool) -> Vec<String> {
     let newline = if enhanced { "Shift+Enter" } else { "Ctrl+J" };
     [

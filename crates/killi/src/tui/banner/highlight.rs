@@ -95,11 +95,11 @@ fn channel(scaled: f32, intensity: f32, hue: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::banner::{LOGO_HEIGHT, LOGO_WIDTH};
+    use crate::tui::banner::{LOGO, LOGO_WIDTH};
 
     #[test]
     fn the_sweep_starts_at_the_bottom_left_and_ends_at_the_top_right() {
-        let groups = LOGO_WIDTH + LOGO_HEIGHT - 1;
+        let groups = LOGO_WIDTH + LOGO.len() - 1;
         assert!(activation(0, groups) > 0.0);
         assert!(activation(0, groups) < activation(groups - 1, groups));
         assert_eq!(activation(groups - 1, groups), TRAVEL);
@@ -125,14 +125,29 @@ mod tests {
     #[test]
     fn a_character_is_base_before_and_after_its_scene() {
         let base = (69.0, 139.0, 134.0);
-        let groups = LOGO_WIDTH + LOGO_HEIGHT - 1;
-        let at = Duration::from_secs_f32(activation(0, groups));
-        assert_eq!(color(base, 0, groups, Duration::ZERO), base);
-        assert_ne!(
-            color(base, 0, groups, at + Duration::from_millis(110)),
+        let at = Duration::from_secs_f32(activation(0, LOGO_WIDTH + LOGO.len() - 1));
+        assert_eq!(
+            color(base, 0, LOGO_WIDTH + LOGO.len() - 1, Duration::ZERO),
             base
         );
-        assert_eq!(color(base, 0, groups, at + Duration::from_secs(1)), base);
-        assert_eq!(color(base, 0, groups, DURATION), base);
+        assert_ne!(
+            color(
+                base,
+                0,
+                LOGO_WIDTH + LOGO.len() - 1,
+                at + Duration::from_millis(110)
+            ),
+            base
+        );
+        assert_eq!(
+            color(
+                base,
+                0,
+                LOGO_WIDTH + LOGO.len() - 1,
+                at + Duration::from_secs(1)
+            ),
+            base
+        );
+        assert_eq!(color(base, 0, LOGO_WIDTH + LOGO.len() - 1, DURATION), base);
     }
 }

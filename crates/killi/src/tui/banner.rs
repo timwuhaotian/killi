@@ -6,31 +6,15 @@ mod mark;
 pub use highlight::DURATION as HIGHLIGHT_DURATION;
 pub use mark::{Click, Place, mark, place};
 
-const WORDMARK: [&str; 19] = [
-    "###..###..#####..###....###....#####",
-    "###..###..#####..###....###....#####",
-    "###.###...#####..###....###....#####",
-    "###.###...#####..###....###....#####",
-    "######.....###...###....###.....###.",
-    "######.....###...###....###.....###.",
-    "#####......###...###....###.....###.",
-    "#####......###...###....###.....###.",
-    "####.......###...###....###.....###.",
-    "####.......###...###....###.....###.",
-    "#####......###...###....###.....###.",
-    "#####......###...###....###.....###.",
-    "######.....###...###....###.....###.",
-    "######.....###...###....###.....###.",
-    "###.###...#####..#####..#####..#####",
-    "###.###...#####..#####..#####..#####",
-    "###..###..#####..#####..#####..#####",
-    "###..###..#####..#####..#####..#####",
-    "###..###..#####..#####..#####..#####",
+const LOGO: [&str; 6] = [
+    "██╗  ██╗██╗██╗     ██╗     ██╗",
+    "██║ ██╔╝██║██║     ██║     ██║",
+    "█████╔╝ ██║██║     ██║     ██║",
+    "██╔═██╗ ██║██║     ██║     ██║",
+    "██║  ██╗██║███████╗███████╗██║",
+    "╚═╝  ╚═╝╚═╝╚══════╝╚══════╝╚═╝",
 ];
-const FACE_WIDTH: usize = 36;
-const SHADE: f32 = 0.45;
-pub(super) const LOGO_WIDTH: usize = FACE_WIDTH + 1;
-pub(super) const LOGO_HEIGHT: usize = WORDMARK.len().div_ceil(2);
+const LOGO_WIDTH: usize = 30;
 const GAP: &str = "    ";
 type Stops = [(f32, f32, f32); 3];
 
@@ -86,7 +70,7 @@ const STOPS_SNOW_ICE: Stops = [
 
 pub const COMPACT_ROWS: usize = 30;
 
-const COMPACT_COLUMNS: usize = LOGO_WIDTH + GAP.len() + 31;
+const COMPACT_COLUMNS: usize = 70;
 
 pub fn compact(columns: usize, tall: bool) -> bool {
     columns < COMPACT_COLUMNS || !tall
@@ -223,17 +207,18 @@ pub fn render(
         return side.to_vec();
     }
     let truecolor = truecolor();
-    let logo: Vec<String> = (0..LOGO_HEIGHT)
-        .map(|y| logo_row(y, truecolor, elapsed))
+    let logo: Vec<String> = LOGO
+        .iter()
+        .enumerate()
+        .map(|(y, row)| paint(row, y, truecolor, elapsed))
         .collect();
     let room = columns.saturating_sub(LOGO_WIDTH + GAP.len());
     if room < 24 || side.iter().any(|line| width(line) > room) && room < 40 {
         return logo.into_iter().chain(side.iter().cloned()).collect();
     }
     let mut rows = logo;
-    let top = (LOGO_HEIGHT - side.len().min(LOGO_HEIGHT)) / 2;
     for (i, line) in side.iter().enumerate() {
-        match rows.get_mut(i + top) {
+        match rows.get_mut(i + 1) {
             Some(row) => row.push_str(&format!("{GAP}{}", super::fit(line, room))),
             None => rows.push(format!(
                 "{}{GAP}{}",
@@ -245,57 +230,26 @@ pub fn render(
     rows
 }
 
-fn lit(y: usize, x: usize) -> bool {
-    WORDMARK
-        .get(y)
-        .is_some_and(|row| row.as_bytes().get(x) == Some(&b'#'))
-}
-
-type Pixel = Option<(f32, f32, f32)>;
-
-fn pixel(y: usize, x: usize, row: usize, elapsed: Option<std::time::Duration>) -> Pixel {
-    let (across, shade) = if lit(y, x) {
-        (x, 1.0)
-    } else if x > 0 && y > 0 && lit(y - 1, x - 1) {
-        (x - 1, SHADE)
-    } else {
-        return None;
-    };
-    let (r, g, b) = gradient(across as f32 / (FACE_WIDTH - 1) as f32);
-    let base = (r * shade, g * shade, b * shade);
-    Some(elapsed.map_or(base, |elapsed| {
-        highlight::color(
-            base,
-            x + LOGO_HEIGHT - 1 - row,
-            LOGO_WIDTH + LOGO_HEIGHT - 1,
-            elapsed,
-        )
-    }))
-}
-
-fn logo_row(y: usize, truecolor: bool, elapsed: Option<std::time::Duration>) -> String {
+fn paint(row: &str, y: usize, truecolor: bool, elapsed: Option<std::time::Duration>) -> String {
     let mut out = String::new();
-    let ink = |(r, g, b)| color(r, g, b, truecolor);
-    for x in 0..LOGO_WIDTH {
-        let upper = pixel(2 * y, x, y, elapsed);
-        let lower = pixel(2 * y + 1, x, y, elapsed);
-        match (upper, lower) {
-            (None, None) => out.push_str(RESET),
-            (None, Some(lower)) => out.push_str(&ink(lower)),
-            (Some(upper), None) => out.push_str(&ink(upper)),
-            (Some(upper), Some(lower)) if upper == lower => out.push_str(&ink(upper)),
-            (Some(upper), Some((r, g, b))) => {
-                out.push_str(&ink(upper));
-                out.push_str(&ground(r, g, b, truecolor));
-            }
+    for (x, c) in row.chars().enumerate() {
+        if c == ' ' {
+            out.push(c);
+            continue;
         }
-        out.push(match (upper, lower) {
-            (None, None) => ' ',
-            (None, Some(_)) => '▄',
-            (Some(_), None) => '▀',
-            (Some(upper), Some(lower)) if upper == lower => '█',
-            (Some(_), Some(_)) => '▀',
+        let (r, g, b) = gradient((x + 2 * y) as f32 / (LOGO_WIDTH + 2 * (LOGO.len() - 1)) as f32);
+        let shade = if c == '█' { 1.0 } else { 0.5 };
+        let base = (r * shade, g * shade, b * shade);
+        let (r, g, b) = elapsed.map_or(base, |elapsed| {
+            highlight::color(
+                base,
+                x + LOGO.len() - 1 - y,
+                LOGO_WIDTH + LOGO.len() - 1,
+                elapsed,
+            )
         });
+        out.push_str(&color(r, g, b, truecolor));
+        out.push(c);
     }
     out.push_str(RESET);
     out
@@ -331,20 +285,12 @@ fn blend(stops: &Stops, t: f32) -> (f32, f32, f32) {
 }
 
 fn color(r: f32, g: f32, b: f32, truecolor: bool) -> String {
-    sgr(38, r, g, b, truecolor)
-}
-
-fn ground(r: f32, g: f32, b: f32, truecolor: bool) -> String {
-    sgr(48, r, g, b, truecolor)
-}
-
-fn sgr(layer: u8, r: f32, g: f32, b: f32, truecolor: bool) -> String {
     if truecolor {
-        return format!("\x1b[{layer};2;{};{};{}m", r as u8, g as u8, b as u8);
+        return format!("\x1b[38;2;{};{};{}m", r as u8, g as u8, b as u8);
     }
     let level = |v: f32| (v / 255.0 * 5.0).round() as u8;
     format!(
-        "\x1b[{layer};5;{}m",
+        "\x1b[38;5;{}m",
         16 + 36 * level(r) + 6 * level(g) + level(b)
     )
 }
@@ -354,54 +300,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_logo_rows_are_all_one_width_and_carry_their_bevel() {
-        let logo = render(LOGO_WIDTH + GAP.len(), &[], None);
-        assert_eq!(logo.len(), LOGO_HEIGHT);
-        assert!(logo.iter().all(|row| width(row) == LOGO_WIDTH));
-        assert!(
-            logo.iter()
-                .all(|row| unstyled(row).chars().all(|c| " ▀▄█".contains(c)))
-        );
-        assert!(unstyled(&logo[0]).starts_with("███▄"));
-        assert!(
-            unstyled(&logo[LOGO_HEIGHT - 1]).starts_with("▀▀▀█"),
-            "the bevel sits one pixel below and right of the face"
-        );
-        let under_upper_half = |rest: &str| {
-            rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';')
-                .starts_with("m▀")
-        };
-        assert!(
-            logo.iter()
-                .all(|row| row.split("\x1b[48").skip(1).all(under_upper_half)),
-            "a ground only ever shows under an upper half block"
-        );
-    }
-
-    #[test]
-    fn the_large_logo_spells_uppercase_killi() {
-        assert_eq!(LOGO_HEIGHT, 10);
-        assert_eq!(LOGO_WIDTH, 37);
-        assert_eq!(COMPACT_COLUMNS, 72);
-        assert_eq!(WORDMARK.len(), 19);
-        assert!(WORDMARK.iter().all(|row| row.len() == FACE_WIDTH));
-        for y in 0..WORDMARK.len() {
-            for x in [8, 9, 15, 16, 22, 23, 29, 30] {
-                assert!(!lit(y, x), "letter gap at ({x}, {y})");
-            }
-        }
-        assert!((0..19).all(|y| lit(y, 0) && lit(y, 1) && lit(y, 2)));
-        assert!(lit(0, 7) && lit(18, 7) && lit(9, 3) && !lit(0, 4) && !lit(18, 4));
-        for start in [10, 31] {
-            assert!((start..start + 5).all(|x| lit(0, x) && lit(18, x)));
-            assert!((start + 1..start + 4).all(|x| lit(8, x)));
-            assert!(!lit(8, start) && !lit(8, start + 4));
-        }
-        for start in [17, 24] {
-            assert!((0..19).all(|y| lit(y, start) && lit(y, start + 1)));
-            assert!((start..start + 5).all(|x| lit(18, x)));
-            assert!(!lit(8, start + 3));
-        }
+    fn the_logo_rows_are_all_one_width() {
+        assert!(LOGO.iter().all(|row| width(row) == LOGO_WIDTH));
     }
 
     fn with_dots(line: &str) -> String {
@@ -565,12 +465,12 @@ mod tests {
     #[test]
     fn the_logo_gives_way_to_the_wordmark_in_a_small_window() {
         assert!(!compact(118, true));
-        assert!(compact(118, false), "too few rows for the full logo");
+        assert!(compact(118, false), "too few rows for six of logo");
         assert!(
-            compact(COMPACT_COLUMNS - 1, true),
-            "too narrow for the text beside it"
+            compact(69, true),
+            "too narrow for the setup lines beside it"
         );
-        assert!(!compact(COMPACT_COLUMNS, true));
+        assert!(!compact(70, true));
         let mark = wordmark("0.3.0", None);
         assert_eq!(width(&mark), WORD.len() + 1 + 5);
         assert!(mark.contains(BOLD) && mark.ends_with(RESET));
@@ -621,8 +521,8 @@ mod tests {
                 "{millis}ms"
             );
             assert!(frame.iter().all(|row| width(row) <= 100));
-            assert!(frame[4].ends_with(&side[0]));
-            assert!(frame[5].ends_with(&side[1]));
+            assert!(frame[1].ends_with(&side[0]));
+            assert!(frame[2].ends_with(&side[1]));
             assert_eq!(frame.len(), still.len());
         }
         assert_ne!(
@@ -647,13 +547,13 @@ mod tests {
     #[test]
     fn side_lines_sit_beside_the_logo_or_under_it() {
         let side = vec!["killi 0.2.2".to_string(), "model  m".to_string()];
-        let wide = render(110, &side, None);
-        assert_eq!(wide.len(), LOGO_HEIGHT);
-        assert!(wide[4].ends_with("killi 0.2.2") && wide[5].ends_with("model  m"));
-        assert!(wide.iter().all(|row| width(row) <= 110));
-        let narrow = render(LOGO_WIDTH + 2, &side, None);
-        assert_eq!(narrow.len(), LOGO_HEIGHT + 2);
-        assert_eq!(narrow[LOGO_HEIGHT], "killi 0.2.2");
+        let wide = render(100, &side, None);
+        assert_eq!(wide.len(), 6);
+        assert!(wide[1].ends_with("killi 0.2.2") && wide[2].ends_with("model  m"));
+        assert!(wide.iter().all(|row| width(row) <= 100));
+        let narrow = render(40, &side, None);
+        assert_eq!(narrow.len(), 8);
+        assert_eq!(narrow[6], "killi 0.2.2");
         assert_eq!(render(20, &side, None), side);
     }
 }

@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.15.4 — 2026-12-25
+
+- The banner shows the model, the folder and the setup lines again (rules with their token count, memory, skills, prompt and later), beside the small six-row logo as before the 0.14.3 redesign.
+
 ## 0.15.3 — 2026-12-25
 
 - `[agent] compact_at` accepts a percentage of the model's context window as a string, e.g. `compact_at = "80%"` (context already used; the output reserve still counts before the trigger), alongside the existing token count. The default is now 70% of the window instead of 60%; a percentage is capped at 85%, falls back to 256000 tokens when the window is unknown, and `"0%"` disables proactive compaction.

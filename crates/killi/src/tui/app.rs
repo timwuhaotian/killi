@@ -155,7 +155,23 @@ impl App {
         resumed: bool,
     ) {
         self.banner_resumed = resumed;
+        let cwd = tilde(&self.cwd);
         let overview = session.overview();
+        let model = if self.needs_provider {
+            format!("{}{BOLD}none yet{RESET}", label("model"))
+        } else {
+            let thinking = match thinking_parts(agent.thinking().label()) {
+                Some(("", value)) => format!(" {DIM}·{RESET} {EFFORT}{value}{RESET}"),
+                Some((word, value)) => format!(" {DIM}· {word}{RESET} {EFFORT}{value}{RESET}"),
+                None => String::new(),
+            };
+            format!(
+                "{}{BOLD}{}{RESET}{thinking}",
+                label("model"),
+                agent.model_display()
+            )
+        };
+        let setup = overview_rows(&overview);
         self.since_banner = self.pending.is_empty().then(|| SinceBanner {
             resumed,
             ..SinceBanner::default()
@@ -167,15 +183,25 @@ impl App {
         let block = Line::block(move |width| {
             let version = env!("CARGO_PKG_VERSION");
             if banner::compact(width, tall) {
-                return vec![fit(
-                    &banner::wordmark(version, highlight.map(|at| at.elapsed())),
-                    width,
-                )];
+                let cwd = shorten_path(&cwd, width.saturating_sub(7).max(20));
+                let mut rows = vec![
+                    banner::wordmark(version, highlight.map(|at| at.elapsed())),
+                    model.clone(),
+                    format!("{}{cwd}", label("folder")),
+                ];
+                rows.extend(setup.iter().cloned());
+                return rows.iter().map(|row| fit(row, width)).collect();
             }
-            let side = vec![
+            let room = width.saturating_sub(41).max(20);
+            let cwd = shorten_path(&cwd, room);
+            let mut side = vec![
                 format!("{BOLD}killi{RESET} {DIM}{version}{RESET}"),
                 format!("{DIM}a coding agent for the terminal{RESET}"),
+                String::new(),
+                model.clone(),
+                format!("{}{cwd}", label("folder")),
             ];
+            side.extend(setup.iter().cloned());
             banner::render(width, &side, highlight.map(|at| at.elapsed()))
         });
         let render = match &block {

@@ -10,7 +10,7 @@ impl App {
         let version = env!("CARGO_PKG_VERSION");
         let mut rows = vec![title_rule(&format!("Theme preview · {name}"), width)];
         if self.height >= LOGO_ROWS && !banner::compact(width, true) {
-            let room = width.saturating_sub(banner::LOGO_WIDTH + 11).max(20);
+            let room = width.saturating_sub(41).max(20);
             let side = vec![
                 format!("{BOLD}killi{RESET} {DIM}{version}{RESET}"),
                 format!("{DIM}a coding agent for the terminal{RESET}"),
