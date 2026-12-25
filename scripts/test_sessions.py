@@ -86,6 +86,24 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(sessions[0]["advisor"], {"plan": 1, "review": 1, "tool": 1, "unknown": 1})
         self.assertIn("Advisor requests: 5 (plan 2, review 1, tool 1, unknown 1)", subprocess.check_output(self.cmd, text=True))
 
+    def test_advisor_failure_reasons(self):
+        header = {"type": "session", "version": "0.16.0"}
+        self.log("1", header,
+                 {"type": "advisor", "stage": "plan", "is_error": True, "error": "HTTP 404 Not Found: model_not_found"},
+                 {"type": "advisor", "stage": "tool", "is_error": True, "error": "tool call instead of text"},
+                 {"type": "advisor", "stage": "review", "is_error": False},
+                 {"type": "advisor", "stage": "review", "is_error": True})
+        self.log("2", header, {"type": "advisor", "stage": "plan", "is_error": True})
+        sessions = self.report()["sessions"]
+        self.assertEqual(sessions[0]["advisor_errors"], [
+            ["plan", "HTTP 404 Not Found: model_not_found"],
+            ["tool", "tool call instead of text"],
+        ])
+        self.assertEqual(sessions[1]["advisor_errors"], [])
+        text = subprocess.check_output(self.cmd, text=True)
+        self.assertIn("logged 2 advisor failure reason(s): plan: HTTP 404 Not Found: model_not_found; tool: tool call instead of text", text)
+        self.assertNotIn("`sample/2` logged", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,8 @@ shows the cache hit rate and whether the reasoning the provider billed was kept.
 `cached` is null means the provider sent no cache field: such turns are unreported, never misses,
 and the cache share covers the requests that reported one. An `advisor` entry is one request to the advisor; since
 0.14.2 its `stage` says whether the orchestrator's plan or review or the agent's `advisor` tool asked, and older
-ones count as unknown. Logs written since 0.2.16 also carry
+ones count as unknown. Failed `advisor` entries carry `error` with the reason when the binary wrote it; their reasons
+go into `advisor_errors` and the findings. Logs written since 0.2.16 also carry
 timestamps and durations, which add the slowest requests and tools, and how often sessions ran side
 by side. A request's times include the waits of the `retry` entries logged before it, so those are
 taken out first; a `pacing` retry (a wait for the request's turn after rate limits) is reported
@@ -155,7 +156,7 @@ def analyze(path, child=False):
          "model_first": collections.defaultdict(list),
          "tool_ms": [], "slept": [0, 0], "compactions": [], "per_model": collections.defaultdict(lambda: collections.Counter()),
          "active": [], "peer_git": [], "peer_refusals": 0, "miss_streak": [], "retries": [], "aborts": [], "unreported": [0, 0],
-         "advisor": collections.Counter()}
+         "advisor": collections.Counter(), "advisor_errors": []}
     model, awaiting, calls, answered, sleeping, peers = None, None, {}, set(), set(), False
     cwd, moving = None, {}
     streak, grew_from = 0, None
@@ -276,7 +277,11 @@ def analyze(path, child=False):
                 else:
                     awaiting = stats, entry
         elif kind == "advisor":
-            s["advisor"][entry.get("stage") or "unknown"] += 1
+            stage = entry.get("stage") or "unknown"
+            s["advisor"][stage] += 1
+            reason = entry.get("error")
+            if isinstance(reason, str) and reason:
+                s["advisor_errors"].append([stage, reason])
         elif kind == "compaction":
             streak, grew_from = 0, None
 
@@ -400,6 +405,11 @@ def findings(sessions, models, versions_of, *, brief=False):
                          f"(reaching {reached:,} tokens): a provider shape, not noise. `scripts/probe.py cache` says which half is broken.")
         if s["peer_refusals"]:
             found.append(f"{who}`{name}` had {s['peer_refusals']} tree-moving git command(s) refused by the peer guard.")
+        if s["advisor_errors"]:
+            shown = s["advisor_errors"][:3]
+            detail = "; ".join(f"{stage}: {reason[:160]}" for stage, reason in shown)
+            more = f" (+{len(s['advisor_errors']) - len(shown)} more)" if len(s["advisor_errors"]) > len(shown) else ""
+            found.append(f"{who}`{name}` logged {len(s['advisor_errors'])} advisor failure reason(s): {detail}{more}")
         if len(s["compactions"]) >= 3:
             c = s["compactions"][-1]
             found.append(f"{who}`{name}` compacted {len(s['compactions'])} times (last: context {c.get('context', '?')}, "

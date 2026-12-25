@@ -60,6 +60,26 @@ pub(super) fn text_problem(reply: &Reply) -> Option<String> {
     ))
 }
 
+fn advisor_log_reason(reason: &str) -> String {
+    let mut text = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    for marker in ["bearer ", "api_key=", "apikey=", "access_token="] {
+        loop {
+            let lower = text.to_ascii_lowercase();
+            let Some(at) = lower.find(marker) else { break };
+            let start = at + marker.len();
+            let len = text[start..]
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'='))
+                .count();
+            if len == 0 {
+                break;
+            }
+            text.replace_range(start..start + len, "[redacted]");
+        }
+    }
+    crate::llm::truncate(&text, 500).to_string()
+}
+
 pub(super) fn advice_output(alias: &str, text: &str) -> tools::Output {
     let advice = text.trim();
     if advice.is_empty() {
@@ -152,25 +172,26 @@ impl Agent {
         let took = started.elapsed();
         match reply {
             Ok(reply) => {
-                let output = match text_problem(&reply) {
-                    Some(problem) => tools::Output::error(format!(
-                        "The advisor ({alias}) couldn't answer: {problem}. Carry on without it."
-                    )),
-                    None => advice_output(&alias, &reply.text),
-                };
+                let problem = text_problem(&reply);
                 self.account_advisor(
                     Stage::Tool,
                     &alias,
                     Some(&reply.usage),
                     took,
-                    output.is_error,
+                    problem.as_deref(),
                 );
-                output
+                match problem {
+                    Some(problem) => tools::Output::error(format!(
+                        "The advisor ({alias}) couldn't answer: {problem}. Carry on without it."
+                    )),
+                    None => advice_output(&alias, &reply.text),
+                }
             }
             Err(error) => {
-                self.account_advisor(Stage::Tool, &alias, None, took, true);
+                let reason = format!("{error:#}");
+                self.account_advisor(Stage::Tool, &alias, None, took, Some(&reason));
                 tools::Output::error(format!(
-                    "The advisor ({alias}) couldn't answer: {error:#}. Carry on without it."
+                    "The advisor ({alias}) couldn't answer: {reason}. Carry on without it."
                 ))
             }
         }
@@ -182,7 +203,7 @@ impl Agent {
         alias: &str,
         usage: Option<&Usage>,
         took: Duration,
-        failed: bool,
+        error: Option<&str>,
     ) {
         if let Some(usage) = usage {
             if let Some(budget) = &self.budget {
@@ -200,7 +221,7 @@ impl Agent {
             });
         }
         let usage = usage.cloned().unwrap_or_default();
-        let record = json!({
+        let mut record = json!({
             "type": "advisor",
             "stage": stage.as_str(),
             "model": alias,
@@ -209,8 +230,13 @@ impl Agent {
             "completion": usage.completion,
             "reasoning": usage.reasoning,
             "ms": millis(took),
-            "is_error": failed,
+            "is_error": error.is_some(),
         });
+        if let Some(reason) = error.map(advisor_log_reason)
+            && let Some(map) = record.as_object_mut()
+        {
+            map.insert("error".into(), Value::String(reason));
+        }
         if let Err(error) = self.session.record(&record) {
             (self.sink)(Event::Notice(format!(
                 "Could not log the advisor's usage: {error:#}"

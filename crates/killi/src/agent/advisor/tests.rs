@@ -115,15 +115,15 @@ fn an_advisor_entry_logs_cached_as_null_when_no_cache_count_came() {
         "strong",
         Some(&unreported),
         Duration::ZERO,
-        false,
+        None,
     );
-    agent.account_advisor(Stage::Review, "strong", None, Duration::ZERO, true);
+    agent.account_advisor(Stage::Review, "strong", None, Duration::ZERO, Some("HTTP 429 rate limit"));
     agent.account_advisor(
         Stage::Tool,
         "strong",
         Some(&reported),
         Duration::ZERO,
-        false,
+        None,
     );
     assert_eq!(
         logged(&agent),
@@ -135,6 +135,53 @@ fn an_advisor_entry_logs_cached_as_null_when_no_cache_count_came() {
         [json!("plan"), json!("review"), json!("tool")],
         "each entry names what asked the advisor"
     );
+}
+
+pub(crate) fn log_advisor_entries(agent: &Agent) -> Vec<Value> {
+    std::fs::read_to_string(&agent.session.log_path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == "advisor")
+        .collect()
+}
+
+fn log_message_payloads(agent: &Agent) -> Vec<Value> {
+    std::fs::read_to_string(&agent.session.log_path)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == "message")
+        .map(|entry| entry["message"].clone())
+        .collect()
+}
+
+#[test]
+fn an_advisor_entry_logs_the_failure_reason_redacted_and_only_on_failure() {
+    let mut agent = idle_agent("advisor-reasons", Controls::default(), Rc::new(|_| {}));
+    agent.account_advisor(Stage::Plan, "strong", None, Duration::ZERO, None);
+    agent.account_advisor(
+        Stage::Review,
+        "strong",
+        None,
+        Duration::ZERO,
+        Some("HTTP 401: invalid\ntoken Bearer abc123SECRET, api_key=sk-test-123456, access_token=tok-99, APIKEY=kk-1"),
+    );
+    agent.account_advisor(Stage::Tool, "strong", None, Duration::ZERO, Some(&"x".repeat(600)));
+    let entries = log_advisor_entries(&agent);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0]["is_error"], json!(false));
+    assert!(entries[0].get("error").is_none());
+    let reason = entries[1]["error"].as_str().unwrap();
+    for secret in ["abc123SECRET", "sk-test-123456", "tok-99", "kk-1"] {
+        assert!(!reason.contains(secret), "{secret} leaked in {reason}");
+    }
+    assert_eq!(reason.matches("[redacted]").count(), 4, "{reason}");
+    assert!(!reason.contains('\n'), "{reason}");
+    assert_eq!(entries[1]["is_error"], json!(true));
+    let long = entries[2]["error"].as_str().unwrap();
+    assert_eq!(long.len(), 500);
+    assert_eq!(entries[2]["is_error"], json!(true));
 }
 
 #[test]
@@ -283,6 +330,12 @@ async fn a_failing_or_truncated_advisor_is_an_error_result_and_the_turn_goes_on(
         2,
         "{types:?}"
     );
+    let entries = log_advisor_entries(&agent);
+    assert!(entries[0]["error"].as_str().unwrap().contains("model overloaded"), "{}", entries[0]);
+    assert!(entries[1]["error"].as_str().unwrap().contains("output limit"), "{}", entries[1]);
+    assert_eq!(Value::Array(log_message_payloads(&agent)), Value::Array((*agent.messages).clone()));
+    let report = crate::session::load_reported(&agent.session.log_path).unwrap();
+    assert_eq!(report.skipped, 0);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -353,6 +406,9 @@ async fn chatgpt_responses_advice_is_text_only_and_billed_even_when_invalid() {
             .collect::<Vec<_>>(),
         [json!(false), json!(true), json!(true)]
     );
+    assert!(entries[0].get("error").is_none(), "{}", entries[0]);
+    assert!(entries[1]["error"].as_str().unwrap().contains("tool call instead of text"));
+    assert!(entries[2]["error"].as_str().unwrap().contains("output limit"));
     assert_eq!(agent.stats.usage.prompt, 240_000);
     assert_eq!(agent.stats.usage.completion, 71);
 }

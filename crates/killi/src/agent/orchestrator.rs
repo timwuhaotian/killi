@@ -91,7 +91,7 @@ impl Agent {
             Ok(reply) => {
                 let text = reply.text.trim().to_string();
                 let problem = text_problem(&reply);
-                self.account_advisor(stage, &alias, Some(&reply.usage), took, problem.is_some());
+                self.account_advisor(stage, &alias, Some(&reply.usage), took, problem.as_deref());
                 if let Some(problem) = problem {
                     self.drop_orchestrator(&alias, &problem);
                     return None;
@@ -99,8 +99,9 @@ impl Agent {
                 text
             }
             Err(error) => {
-                self.account_advisor(stage, &alias, None, took, true);
-                self.drop_orchestrator(&alias, &format!("{error:#}"));
+                let reason = format!("{error:#}");
+                self.account_advisor(stage, &alias, None, took, Some(&reason));
+                self.drop_orchestrator(&alias, &reason);
                 return None;
             }
         };
