@@ -23,3 +23,9 @@ test "json and toml helpers" {
     assert ju64(t, "a", 0) == 1
     assert jstr(t, "b") == "x"
 }
+
+test "route helpers" {
+    assert route_tool("read", false) == .Read
+    assert route_tool("mcp__s__t", true) == .McpNative
+    assert mcp_native_name("s r", "t/x") == "mcp__s_r__t_x"
+}
