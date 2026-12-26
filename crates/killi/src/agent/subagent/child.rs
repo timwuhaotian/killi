@@ -201,8 +201,6 @@ impl Agent {
             cut_off: Rc::default(),
             paused: Default::default(),
             children: 0,
-            pair: None,
-            pair_exec: false,
             current_reply: 0,
             session_started: true,
             date: self.date.clone(),

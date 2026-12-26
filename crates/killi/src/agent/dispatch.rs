@@ -103,9 +103,7 @@ impl Agent {
                 i = end;
                 continue;
             }
-            if self.route(&calls[i].1.name) == tools::route::Route::Subagent
-                && (self.depth == 0 || self.pair_exec)
-            {
+            if self.route(&calls[i].1.name) == tools::route::Route::Subagent && self.depth == 0 {
                 let end = calls[i..]
                     .iter()
                     .position(|(_, c)| self.route(&c.name) != tools::route::Route::Subagent)
@@ -120,9 +118,7 @@ impl Agent {
                 continue;
             }
             let (id, call) = &calls[i];
-            if self.route(&call.name) == tools::route::Route::Swarm
-                && (self.depth == 0 || self.pair_exec)
-            {
+            if self.route(&call.name) == tools::route::Route::Swarm && self.depth == 0 {
                 let started = Instant::now();
                 let output = self.run_swarm(id, call).await;
                 batch.stop |= self.finish_stored_call(id, call, output, started.elapsed())?;

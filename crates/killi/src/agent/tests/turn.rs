@@ -1906,6 +1906,188 @@ fn resumed_legacy_empty_log_is_discarded() {
 }
 
 #[test]
+fn resumed_logs_with_only_recorded_history_are_not_discarded() {
+    let dir = crate::test_temp::TempDir::new("killi-discard-recorded-history");
+    let log = dir.join("1-1.jsonl");
+    let entries = [
+        json!({"type": "session", "id": "1-1", "model": "test"}),
+        json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
+        json!({"type": "pair", "task": "old task", "logs": ["agent-1.jsonl", "agent-2.jsonl"]}),
+    ];
+    std::fs::write(
+        &log,
+        entries
+            .iter()
+            .map(|entry| format!("{entry}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    let (locked, report) = Session::resume(&log).unwrap();
+    let agent = Agent::resume_reported(
+        test_client(),
+        None,
+        &dir,
+        locked,
+        report,
+        Vec::new(),
+        Settings::default(),
+        Controls::default(),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    agent.discard_if_unused();
+    assert!(log.exists(), "recorded history keeps its parent log");
+}
+
+#[test]
+fn resumed_logs_with_only_child_sessions_are_not_discarded() {
+    let dir = crate::test_temp::TempDir::new("killi-discard-child-history");
+    let log = dir.join("1-1.jsonl");
+    let children = dir.join("1-1");
+    std::fs::create_dir_all(&children).unwrap();
+    let child = children.join("agent-1.jsonl");
+    std::fs::write(
+        &child,
+        b"{\"type\":\"message\",\"message\":{\"role\":\"system\",\"content\":\"sys\"}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &log,
+        b"{\"type\":\"message\",\"message\":{\"role\":\"system\",\"content\":\"sys\"}}\n",
+    )
+    .unwrap();
+    let (locked, report) = Session::resume(&log).unwrap();
+    let agent = Agent::resume_reported(
+        test_client(),
+        None,
+        &dir,
+        locked,
+        report,
+        Vec::new(),
+        Settings::default(),
+        Controls::default(),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    agent.discard_if_unused();
+    assert!(log.exists(), "child history keeps its parent log");
+    assert!(child.exists(), "child history must survive");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_retracted_first_prompt_after_a_retry_leaves_an_unused_session() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        for attempt in 0..2 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                if socket.read(&mut chunk).await.unwrap() == 0 {
+                    return;
+                }
+                request.extend_from_slice(&chunk);
+            }
+            if attempt == 0 {
+                socket
+                    .write_all(
+                        b"HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\nretry-after: 0\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"rate limited\"}}",
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                std::future::pending::<()>().await;
+            }
+        }
+    });
+    let mut agent = idle_agent("retract-retry", Controls::default(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url = url;
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    tokio::select! {
+        _ = agent.run("hello", &[]) => panic!("the retry never answers"),
+        () = tokio::time::sleep(Duration::from_millis(300)) => {}
+    }
+    let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
+    assert!(log.contains("\"type\":\"retry\""), "{log}");
+    assert!(agent.retract().unwrap());
+    agent.discard_if_unused();
+    assert!(!agent.session.log_path.exists());
+}
+
+#[test]
+fn an_empty_session_that_only_switched_models_is_discarded() {
+    let mut agent = idle_agent("discard-model", Controls::default(), Rc::new(|_| {}));
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    agent.switch_model(test_client_at("other", "")).unwrap();
+    let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
+    assert!(log.contains("\"type\":\"model\""), "{log}");
+    agent.discard_if_unused();
+    assert!(!agent.session.log_path.exists());
+}
+
+#[test]
+fn resumed_logs_with_only_metadata_are_discarded() {
+    let dir = crate::test_temp::TempDir::new("killi-discard-metadata");
+    let log = dir.join("1-1.jsonl");
+    let entries = [
+        json!({"type": "session", "id": "1-1", "model": "test"}),
+        json!({"type": "open"}),
+        json!({"type": "message", "message": {"role": "system", "content": "sys"}}),
+        json!({"type": "exit"}),
+        json!({"type": "abort", "first_token_ms": null}),
+    ];
+    std::fs::write(
+        &log,
+        entries
+            .iter()
+            .map(|entry| format!("{entry}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    let (locked, report) = Session::resume(&log).unwrap();
+    let agent = Agent::resume_reported(
+        test_client(),
+        None,
+        &dir,
+        locked,
+        report,
+        Vec::new(),
+        Settings::default(),
+        Controls::default(),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    agent.discard_if_unused();
+    assert!(!log.exists(), "metadata alone is not history");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_retracted_first_prompt_leaves_an_unused_session() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut agent = idle_agent("retract-discard", Controls::default(), Rc::new(|_| {}));
+    Rc::get_mut(&mut agent.client).unwrap().model.base_url =
+        format!("http://{}", silent.local_addr().unwrap());
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    tokio::select! {
+        _ = agent.run("hello", &[]) => panic!("the stub never answers"),
+        () = tokio::time::sleep(Duration::from_millis(200)) => {}
+    }
+    assert!(agent.retract().unwrap());
+    assert!(agent.user_prompts().is_empty());
+    agent.discard_if_unused();
+    assert!(!agent.session.log_path.exists());
+}
+
+#[test]
 fn a_session_with_only_reminders_left_is_unused() {
     let mut agent = idle_agent("discard-reminders", Controls::default(), Rc::new(|_| {}));
     agent

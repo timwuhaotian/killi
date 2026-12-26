@@ -44,13 +44,6 @@ pub enum Event {
         took: Duration,
     },
 
-    PairTurn {
-        role: Role,
-        model: String,
-        effort: String,
-        what: String,
-    },
-
     Swarm {
         id: String,
         description: String,

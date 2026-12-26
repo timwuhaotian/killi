@@ -1,6 +1,5 @@
 use super::super::*;
 
-
 pub type Sink = Rc<dyn Fn(Event)>;
 
 pub enum Event {
@@ -12,11 +11,9 @@ pub enum Event {
         reason: String,
     },
 
-
     Discard {
         reason: String,
     },
-
 
     Settled,
     ToolStart {
@@ -31,21 +28,12 @@ pub enum Event {
         output: String,
     },
 
-
     ToolDelta(usize),
 
     Usage(Usage),
     Todos(Vec<Todo>),
     Ask(Question),
     Notice(String),
-
-    PairTurn {
-        role: Role,
-        model: String,
-        effort: String,
-        what: String,
-    },
-
 
     Swarm {
         id: String,
@@ -59,9 +47,7 @@ pub enum Event {
         is_error: bool,
     },
 
-
     Detached,
-
 
     Sub {
         label: String,
@@ -70,13 +56,11 @@ pub enum Event {
     },
 }
 
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slot {
     pub swarm: String,
     pub index: usize,
 }
-
 
 pub struct Question {
     pub text: String,
@@ -91,12 +75,10 @@ pub struct Todo {
     pub status: String,
 }
 
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub label: String,
     pub url: String,
 }
-
 
 pub type Steered = (String, Vec<Image>);

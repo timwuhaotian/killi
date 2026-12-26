@@ -2,7 +2,6 @@ use super::*;
 
 mod app;
 mod helpers;
-mod pair;
 mod rows;
 
 pub(super) fn unstyled(line: &str) -> String {
@@ -174,11 +173,6 @@ pub(super) fn test_app() -> App {
         peer_running: FuturesUnordered::new(),
         peer_task_id: 0,
         undo_warned: false,
-        pair_ctl: None,
-        pair_cfg: PairConfig::default(),
-        pair_setup: None,
-        pair_driving: false,
-        pair_interrupt: false,
         bg_rx: None,
         bg_running: FuturesUnordered::new(),
         wakes: 0,

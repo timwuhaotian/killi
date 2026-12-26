@@ -249,7 +249,7 @@ impl Agent {
             self.plan_announced = true;
         }
 
-        if self.depth > 0 && !self.pair_exec {
+        if self.depth > 0 {
             self.push(json!({"role": "user", "content": super::subagent::CHILD_REMINDER}))?;
         }
         (self.sink)(Event::Notice("Compacted.".into()));

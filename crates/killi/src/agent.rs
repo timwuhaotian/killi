@@ -10,7 +10,6 @@ mod history;
 mod lifecycle;
 mod near;
 mod orchestrator;
-mod pair;
 mod peer_guard;
 mod request;
 mod restore;
@@ -50,7 +49,6 @@ use crate::{goal, live, plan, swarm, tools};
 
 pub use background::{BgFuture, BgState, BgTask, MAX_BACKGROUND};
 pub use budget::BudgetLimits;
-pub use pair::{DONE_MARK, MAX_ROUNDS, Outcome, Pair, PairConfig, PairControls, Role, RoleCounts};
 pub use types::{
     Aside, Controls, Event, Image, Question, Settings, Sink, Slot, Stats, Steered, Stop, Todo,
 };
@@ -183,10 +181,6 @@ pub struct Agent {
 
     paused: std::collections::BTreeMap<u32, crate::session::BgRecord>,
     children: usize,
-
-    pair: Option<Pair>,
-
-    pair_exec: bool,
 
     current_reply: usize,
     session_started: bool,

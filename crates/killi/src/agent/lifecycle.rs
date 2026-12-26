@@ -1,5 +1,17 @@
 use super::*;
 
+fn has_recorded_history(path: &std::path::Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| {
+        text.lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line).is_ok_and(|entry| {
+                entry["logs"]
+                    .as_array()
+                    .is_some_and(|logs| !logs.is_empty())
+            })
+        })
+    })
+}
+
 fn note_crash_log(session: &Session) {
     if let Ok(mut crash_log) = CRASH_LOG.lock() {
         *crash_log = Some(session.log_path.clone());
@@ -258,8 +270,6 @@ impl Agent {
             cut_off: Rc::default(),
             paused: Default::default(),
             children,
-            pair: None,
-            pair_exec: false,
             current_reply: 0,
             session_started: false,
             date: String::new(),
@@ -450,9 +460,6 @@ impl Agent {
     }
 
     pub fn discard_if_unused(&self) {
-        if self.pair.is_some() {
-            return;
-        }
         let compacted = |text: &str| text.starts_with(crate::session::COMPACTED_MARK);
         let said = !self.user_prompts().is_empty()
             || self
@@ -460,14 +467,16 @@ impl Agent {
                 .iter()
                 .skip(1)
                 .any(|m| m["role"] != "user" || m["content"].as_str().is_none_or(compacted));
-        if !said {
-            let pair_noted = std::fs::read_to_string(&self.session.log_path)
-                .is_ok_and(|log| log.contains("\"type\":\"pair\""));
-            let intact = crate::session::load_reported(&self.session.log_path)
-                .is_ok_and(|report| report.skipped == 0);
-            if !pair_noted && intact {
-                self.session.discard();
-            }
+        if said {
+            return;
+        }
+        if self.session.child_logs() > 0 || has_recorded_history(&self.session.log_path) {
+            return;
+        }
+        let intact = crate::session::load_reported(&self.session.log_path)
+            .is_ok_and(|report| report.skipped == 0);
+        if intact {
+            self.session.discard();
         }
     }
 

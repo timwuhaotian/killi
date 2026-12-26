@@ -240,9 +240,6 @@ pub(super) async fn handle_command(
                 path.display()
             ));
         }
-        "pair" => {
-            pair::pair_command(app, agent, session, snapshots, keys, rx, arg).await?;
-        }
         "swarm" => {
             let was_on = app.controls.swarm.replace(true);
             let result = prompt_turn(
@@ -263,10 +260,6 @@ pub(super) async fn handle_command(
             result?;
         }
         "undo" => {
-            if agent.pair_active() {
-                app.notice("Undo waits for the pair: /pair stop ends it first.");
-                return Ok(true);
-            }
             let working = app.background_working();
             if working > 0 {
                 app.notice(&format!(
@@ -363,10 +356,6 @@ pub(super) async fn handle_command(
                 app.notice(&note);
                 return Ok(true);
             }
-            if agent.pair_active() {
-                app.notice("A pair is still running; /pair stop ends it before a new session.");
-                return Ok(true);
-            }
             session.refresh_prompt();
             match session.start_on(agent.client(), agent.controls.clone(), agent_sink(agent)) {
                 Ok(fresh) => {
@@ -397,10 +386,6 @@ pub(super) async fn handle_command(
         "resume" => {
             if let Some(note) = crate::goal::blocks("Resuming another session", agent.goal()) {
                 app.notice(&note);
-                return Ok(true);
-            }
-            if agent.pair_active() {
-                app.notice("A pair is still running; /pair stop ends it before a resume.");
                 return Ok(true);
             }
             app.open_session_picker(cwd)

@@ -1860,30 +1860,6 @@ async fn the_goal_is_announced_again_after_a_compaction() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn after_a_compaction_the_pair_executor_may_still_delegate() {
-    let url = answering_stub_times("summary", 1).await;
-    let mut parent = idle_agent("exec-compact", Controls::default(), Rc::new(|_| {}));
-    parent
-        .push(json!({"role": "system", "content": "sys"}))
-        .unwrap();
-    parent.client = Rc::new(test_client_at("primary", &url));
-    let mut executor = parent
-        .subagent("executor", None, true, &Default::default())
-        .unwrap();
-    executor.pair_exec = true;
-    executor
-        .push(json!({"role": "user", "content": "task"}))
-        .unwrap();
-    executor.compact(None).await.unwrap();
-    let child = super::super::subagent::CHILD_REMINDER;
-    assert!(
-        executor.messages.iter().all(|m| m["content"] != child),
-        "{:?}",
-        executor.messages
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn a_child_in_plan_mode_hears_it_again_after_a_compaction() {
     let url = answering_stub_times("summary", 1).await;
     let mut parent = idle_agent("plan-child-compact", Controls::default(), Rc::new(|_| {}));

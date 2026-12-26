@@ -221,16 +221,6 @@ impl Printer {
                 self.end_text();
                 self.note(&format!("{}{text}{}", self.dim, self.reset));
             }
-            Event::PairTurn {
-                role,
-                model,
-                effort,
-                what,
-            } => {
-                self.close_tool_line();
-                self.end_text();
-                self.note(&format!("→ {} · {what} — {model} ({effort})", role.label()));
-            }
             Event::Sub { label, event, .. } => {
                 if matches!(
                     *event,

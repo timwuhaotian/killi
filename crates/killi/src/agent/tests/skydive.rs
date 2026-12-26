@@ -14,12 +14,12 @@ async fn skydive_rejects_the_whole_batch_before_any_call_runs() {
         name: "write".into(),
         ..call(r#"{"path":"unexpected","content":"ran"}"#)
     };
-    for pair in [
+    for combo in [
         [write.clone(), skydive()],
         [skydive(), write],
         [skydive(), skydive()],
     ] {
-        let calls = pair
+        let calls = combo
             .into_iter()
             .enumerate()
             .map(|(i, c)| (i.to_string(), c))

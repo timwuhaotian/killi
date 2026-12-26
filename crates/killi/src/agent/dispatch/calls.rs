@@ -187,7 +187,7 @@ impl Agent {
             tools::route::Route::Subagent
             | tools::route::Route::Swarm
             | tools::route::Route::Message
-                if self.depth > 0 && !self.pair_exec =>
+                if self.depth > 0 =>
             {
                 tools::Output::error(
                     "Subagents can't start or message other subagents. Do the assigned work yourself and report any blockers to your parent.",

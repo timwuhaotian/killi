@@ -297,7 +297,6 @@ fn surface_resolution_rejects_missing_tools_without_blocking_text_only_roles() {
     let config: super::Config = toml::from_str(source).unwrap();
     assert!(!config.model_supports("test/text", super::Surface::Root));
     assert!(!config.model_supports("test/text", super::Surface::Subagent));
-    assert!(!config.model_supports("test/text", super::Surface::Pair));
     assert!(config.model_supports("test/text", super::Surface::Advisor));
     assert!(config.model_supports("test/text", super::Surface::Utility));
     assert!(

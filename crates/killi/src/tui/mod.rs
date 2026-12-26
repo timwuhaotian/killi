@@ -15,7 +15,6 @@ mod layout;
 mod mention;
 mod menu;
 mod notify;
-mod pair;
 mod palette;
 mod paste;
 mod peers;
@@ -65,10 +64,7 @@ use futures_util::stream::FuturesUnordered;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::agent::{
-    Agent, Controls, DONE_MARK, Event, Image, MAX_ROUNDS, Outcome, PairConfig, PairControls,
-    Question, Role, RoleCounts, Sink, Slot, Steered, Stop, Todo,
-};
+use crate::agent::{Agent, Controls, Event, Image, Question, Sink, Slot, Steered, Stop, Todo};
 use crate::config::{Config, DEFAULT_NOTIFY_AFTER_SECONDS, DEFAULT_RECAP, Thinking};
 use crate::live;
 use crate::llm::{Client, ErrorKind, ProviderError, Usage};
@@ -98,7 +94,6 @@ use format::{
 };
 use input::newline_key;
 use notify::{TermState, copy_to_clipboard, first_line, notify, report};
-use pair::{pair_kickoff, pair_pick, pair_turn};
 use picker::{CustomFlow, ImageFlow, ModelPick, Picker, PickerChoice, ProviderFlow, SearchFlow};
 use rows::{
     aside_rows, ask_rows, choice_rows, diff_rows, first_sentence, handoff, help_rows, hidden_row,
@@ -118,8 +113,8 @@ use start::{
 };
 pub use start::{install_crash_hook, restore_terminal};
 use state::{
-    App, Asking, Ended, Idle, Input, Kind, LastEnd, PairSetup, PairStep, PastAsk, PeerAnswer,
-    PeerTask, PendingAside, Running, SinceBanner, Status, Totals,
+    App, Asking, Ended, Idle, Input, Kind, LastEnd, PastAsk, PeerAnswer, PeerTask, PendingAside,
+    Running, SinceBanner, Status, Totals,
 };
 use undo::{restore_steered, undo_empty, undo_note, undo_paths};
 use update::Updates;

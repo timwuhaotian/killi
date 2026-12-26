@@ -72,8 +72,6 @@ pub(in crate::tui) enum PickerChoice {
     Search(String),
     Image(String),
     Provider(String),
-    PairModel(Role, String),
-    PairEffort(Role, String),
 
     Update(bool),
     Mode(Mode),
@@ -212,12 +210,6 @@ impl App {
                         }
                         PickerChoice::Quit(pause) => Idle::Input(Input::Quit(pause)),
                         PickerChoice::Stay => Idle::Continue,
-                        PickerChoice::PairModel(role, alias) => {
-                            Idle::Input(Input::PairModel(role, alias))
-                        }
-                        PickerChoice::PairEffort(role, effort) => {
-                            Idle::Input(Input::PairEffort(role, effort))
-                        }
                     };
                 }
             }

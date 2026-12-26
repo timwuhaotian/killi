@@ -2,16 +2,6 @@ use super::super::*;
 use super::{aside_question, take_sent};
 
 impl App {
-    fn pair_interject(&mut self, sent: String, images: Vec<Image>, shown: &str) {
-        if let Some(ctl) = self.pair_ctl.clone() {
-            ctl.interject.borrow_mut().push_back((sent, images));
-        }
-        self.pair_interrupt = true;
-        self.flush_partial();
-        self.end_thinking();
-        self.commit_prompt(shown);
-    }
-
     pub(in crate::tui) fn send_busy(&mut self) {
         if self.shell_while_busy() {
             return;
@@ -38,10 +28,6 @@ impl App {
                 if shown.is_empty() {
                     return;
                 }
-                if self.pair_ctl.is_some() && self.pair_driving {
-                    self.pair_interject(sent, images, &shown);
-                    return;
-                }
                 self.controls.steer.borrow_mut().push_back((sent, images));
                 self.queued.push(shown);
                 return;
@@ -59,10 +45,6 @@ impl App {
     }
 
     pub(in crate::tui) fn steer(&mut self, text: String, images: Vec<Image>) {
-        if self.pair_ctl.is_some() && self.pair_driving {
-            self.pair_interject(mention::expand(&self.cwd, &text), images, &text);
-            return;
-        }
         self.controls
             .steer
             .borrow_mut()

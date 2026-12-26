@@ -34,7 +34,7 @@ impl App {
             if let Idle::Input(Input::Command(name, arg, _)) = idle {
                 self.command_while_busy(&name, &arg);
             }
-            return self.take_pair_interrupt();
+            return false;
         }
         if ctrl && key.code == KeyCode::Char('v') {
             self.paste_clipboard_image().await;
@@ -50,13 +50,10 @@ impl App {
             KeyCode::Char('c') if ctrl => return true,
             KeyCode::Enter if !newline_key(&key) => {
                 self.send_busy();
-                return self.take_pair_interrupt();
+                return false;
             }
             KeyCode::Char('s') if ctrl => {
                 self.send_busy();
-                if self.take_pair_interrupt() {
-                    return true;
-                }
                 if self.swarm.is_some()
                     && !self.controls.steer.borrow().is_empty()
                     && !self.swarm_send_armed
@@ -71,9 +68,5 @@ impl App {
             _ => self.edit_key(key),
         }
         false
-    }
-
-    pub(in crate::tui) fn take_pair_interrupt(&mut self) -> bool {
-        std::mem::take(&mut self.pair_interrupt) && self.pair_driving
     }
 }

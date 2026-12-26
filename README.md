@@ -307,7 +307,7 @@ Each model's capabilities resolve from defaults, then `catalog_capabilities` (th
 metadata sync), then `capabilities` (your override). A legacy array such as
 `["image_in"]` enables only what it names; use a table such as
 `{ tool_use = false, thinking = false }` to disable a capability explicitly. Root agents,
-subagents and pair roles require `tool_use`; an advisor may be text-only. New images are refused
+subagents require `tool_use`; an advisor may be text-only. New images are refused
 without `image_in`. Explicit Fast or Persistent requests require known support; ordinary requests
 are unaffected when that support is unknown. An `always_thinking` model keeps reasoning on even
 with `[thinking] enabled = false`.
@@ -431,7 +431,7 @@ The model interprets the interval, from 1 minute to 7 days. The first run is due
 interval, and each later run one interval after the last one ends. A task is a prompt:
 commands, skills and `!` lines can't be scheduled. Tasks run one at a time as ordinary turns,
 with the usual controls and permissions, only when the interactive session is idle, the prompt
-is empty, and no picker or pair is active. Missed ticks don't pile up, and Esc on a run skips
+is empty, and no picker is active. Missed ticks don't pile up, and Esc on a run skips
 it and holds other due tasks back for an interval. `/schedule` lists tasks and
 `/schedule cancel <id>` removes one. No extra setup is needed: keep the session open. Exiting or switching sessions
 clears the schedules, and resuming doesn't restore them. Nothing runs in the background after

@@ -450,7 +450,7 @@ async fn a_message_moves_a_running_swarm_to_the_background_as_one_task() {
     let calls = vec![tool_call(
         "s",
         "agent_swarm",
-        json!({"description": "pair", "prompt_template": "do {{item}}", "items": ["a", "b"]}),
+        json!({"description": "swarm", "prompt_template": "do {{item}}", "items": ["a", "b"]}),
     )];
     let steer = controls.steer.clone();
     let (ran, ()) = tokio::join!(agent.execute_calls(calls, false), async {
@@ -539,7 +539,7 @@ async fn a_stopped_swarm_says_what_its_finished_members_reported() {
     let calls = vec![tool_call(
         "s",
         "agent_swarm",
-        json!({"description": "pair", "prompt_template": "do {{item}}", "items": ["a", "b"]}),
+        json!({"description": "swarm", "prompt_template": "do {{item}}", "items": ["a", "b"]}),
     )];
     agent.execute_calls(calls, false).await.unwrap();
     assert!(last_tool(&agent).contains("Running in the background as task 1"));

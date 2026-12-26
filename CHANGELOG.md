@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.3 — 2026-12-26
+
+- `/pair` is removed, including its commands, setup flow, model capabilities and execution logic. The `advisor` tool and automatic advisor orchestration are unchanged and remain the supported way to get a second model's advice.
+- Sessions that only ran the removed `/pair` feature keep their parent and child logs when resumed. Empty sessions still clean themselves up, including after a retry, model switch or taking back the first prompt; ordinary log metadata no longer counts as history.
+
 ## 0.16.2 — 2026-12-25
 
 - Advisor failure-reason redaction now covers every credential in a message, not only the first per kind: a loop restarted at the first `[redacted]` and stopped there, leaving later `Bearer` tokens or repeated `api_key`/`access_token` values in clear text. It is now a single forward scan that handles repeated `Bearer` tokens, URL `api_key`/`apikey`/`access_token` parameters, and JSON secret fields with a delimiter check, and no longer treats a bare key-name mention without a delimiter as a secret.
@@ -59,9 +64,9 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## 0.14.0 — 2026-12-22
 
-- Models now resolve an explicit capability matrix: tool use, image input, thinking, always-thinking, Fast and Persistent support. Provider sync updates its own `catalog_capabilities` layer without replacing user overrides; text-only models stay usable for advisors but cannot drive root agents, subagents or Pair roles.
+- Models now resolve an explicit capability matrix: tool use, image input, thinking, always-thinking, Fast and Persistent support. Provider sync updates its own `catalog_capabilities` layer without replacing user overrides; text-only models stay usable for advisors but cannot drive root agents or subagents.
 - `/goal` is a persisted state machine: working, resting, blocked and done, with an optional deadline and reason. State survives compaction and resume, passed deadlines block work until extended or removed, and only a working goal blocks exits or automatic wakes.
-- New `[agent] max_turn_seconds`, `max_turn_tokens`, `max_turn_requests` and `max_turn_subagents` bound one root turn and its advisor, fallback, compaction, subagents, swarm and Pair work together. Unset or `0` leaves each limit unlimited.
+- New `[agent] max_turn_seconds`, `max_turn_tokens`, `max_turn_requests` and `max_turn_subagents` bound one root turn and its advisor, fallback, compaction, subagents and swarm work together. Unset or `0` leaves each limit unlimited.
 ## 0.13.4 — 2026-12-22
 
 - Session-init and `/new` banners now run a ttfx-inspired specular highlight across the full logo or compact wordmark, then return to the normal gradient.
@@ -136,7 +141,7 @@ Fixes from a bug hunt across the whole crate.
 ## 0.12.2 — 2026-12-03
 
 - `/mcp auth <server>` gives an MCP server a fresh start so it can re-authenticate: a stdio server behind the shared broker is stopped whole and started anew, so its own login runs on a new process, and an HTTP one is simply reached again; the tools it lists are reported.
-- A turn of yours that ends on a short reply before any tool ran is sent back once, whatever words it stopped on: the model is told to start the work with a tool call or confirm in one sentence that the reply is the whole answer. This generalizes the guard that covered only skill turns, so an announcement in any phrasing or language (a bare “查 U 盘文件系统格式和 Linux 兼容性。”) no longer ends the turn. Subagents, pair roles and peer tasks are exempt — their short replies are reports — and a genuine short answer costs one confirming request.
+- A turn of yours that ends on a short reply before any tool ran is sent back once, whatever words it stopped on: the model is told to start the work with a tool call or confirm in one sentence that the reply is the whole answer. This generalizes the guard that covered only skill turns, so an announcement in any phrasing or language (a bare “查 U 盘文件系统格式和 Linux 兼容性。”) no longer ends the turn. Subagents and peer tasks are exempt — their short replies are reports — and a genuine short answer costs one confirming request.
 - The `/resume` and `killi -r` list shows where each session was left, not only how it began (`first prompt → latest prompt`), so several sessions in one folder, say five terminal tabs, can be told apart.
 
 ## 0.12.1 — 2026-12-02
@@ -209,7 +214,7 @@ Fixes from a bug hunt across the whole crate.
 
 ## 0.9.26 — 2026-11-30
 
-- A model with a `display_name` is looked up by its alias again. Its effort list comes from its own `support_efforts` instead of the common levels a nameless model gets, the model picker marks the active model, and a first pair session defaults to the model's alias instead of its shown name, which the config does not know.
+- A model with a `display_name` is looked up by its alias again. Its effort list comes from its own `support_efforts` instead of the common levels a nameless model gets, the model picker marks the active model.
 
 ## 0.9.25 — 2026-11-30
 
@@ -339,7 +344,7 @@ A stability release for the agent loop and its harness, from a full audit of bot
 - Compaction: a failed automatic compaction waits for the conversation to grow before trying again, instead of retrying before every step; a provider that sends no usage no longer keeps automatic compaction from firing; prompts kept through a compaction are cut by characters, so Chinese prompts keep their full 4,000.
 - Resuming a session restores its swarm mode and task list, and shows the notices about it (a different folder, skipped log lines) right away.
 - Plan mode reads a command the way bash does, so quoting, escapes, comments, heredocs, `$$`, line continuations, brace expansion and redirects can no longer hide a write or a second command, and flags that write or run programs behind read-only names are refused (`git --output`, `git grep -O`, `sed w`/`e`, `xargs -I`/`-J` into the command name, `uniq` with a glob, `rg --hostname-bin`, cargo/go/pnpm/npm options that write or run code). Plan-mode git can't run a bare repository's hooks. Many safe commands it used to refuse now run: `grep -E 'a|b'`, `rg '-> Result'`, `git stash list`, `git reflog`, `cargo fmt --check`, `test -d x && …`, `… || true`, `od`, `xxd`, and `2>/dev/null` or `>&2` redirects. The checks stay fast on any command, however long.
-- Pressing Esc on a plan approval makes the agent stop and wait for you instead of revising and asking again. `/pair` keeps the Mac awake.
+- Pressing Esc on a plan approval makes the agent stop and wait for you instead of revising and asking again.
 - What you type during `/btw`, `/recap`, `/compact`, `/schedule` or `/provider` goes back into the prompt when it finishes (Esc drops it and says "Cancelled.") instead of reaching a later turn. Answer corrections are in English.
 - A `killi send` task is refused while the receiving session is in plan mode, is marked as a peer's request, can't write your memory, fires SubagentStop rather than the session's hooks, and is reported failed (not completed) when it stops at the step limit.
 - Spilled tool output is readable only by you, and session folders are made private even if they already existed. A log write that fails partway no longer loses the next record. `/prune` holds a session's lock while deleting it.
@@ -442,7 +447,7 @@ A stability release for the agent loop and its harness, from a full audit of bot
 
 ## 0.8.4 — 2026-11-19
 
-- Subagents and pair children send the provider their session's own cache key instead of one
+- Subagents send the provider their session's own cache key instead of one
   of their own, so their first request reuses the session's cached system prompt and tools on
   providers that key their cache by it (on Meta, about 19k tokens per subagent).
 - `scripts/sessions.py` counts a session's subagents and tasks, and flags a last prompt no
@@ -462,7 +467,7 @@ A stability release for the agent loop and its harness, from a full audit of bot
   retried) now leaves an `abort` entry in the session log, with how long it ran and whether a
   first token came, after the retries it waited through. `scripts/sessions.py` reports dropped
   requests that got no token for 30 s.
-- A subagent or pair child sends the provider a conversation id of its own,
+- A subagent sends the provider a conversation id of its own,
   `<session id>/agent-N`, instead of `agent-N`, which every session's first subagent shared.
   Forks and tasks from other sessions keep the session's id.
 
@@ -631,7 +636,7 @@ A stability release for the agent loop and its harness, from a full audit of bot
 ## 0.6.83 — 2026-11-13
 
 - The task list now stays current for every agent, not just the main interactive one. A
-  subagent, a `/pair` role or a task from another session that finished its work with
+  subagent or a task from another session that finished its work with
   items still open or in progress was never reminded, so the screen kept showing the
   old list as still running. The stale-list and end-of-turn reminders now cover them
   too, and `todo_write` refuses a list with more than one `in_progress` item (the
@@ -646,10 +651,6 @@ A stability release for the agent loop and its harness, from a full audit of bot
   it — and a successful edit clears the count, so verifying after a change is not churn.
 
 ## 0.6.81 — 2026-11-13
-
-- `/pair` role handoffs now stand out in the conversation: the active role and its stage
-  appear in a bold header, with the model and effort on a separate line that wraps on narrow
-  terminals. Ordinary notices keep their existing appearance.
 
 ## 0.6.80 — 2026-11-12
 
@@ -721,24 +722,13 @@ A stability release for the agent loop and its harness, from a full audit of bot
 ## 0.6.75 — 2026-11-11
 
 - After a slash command and a space, the `/` menu now offers that command's subcommands and
-  choices as it already offered `/model`'s and `/effort`'s: `/pair` suggests `mentor`,
-  `executor`, `stop`, `resume` and `status`; `/swarm` suggests `on` and `off`; `/goal`
+  choices as it already offered `/model`'s and `/effort`'s: `/swarm` suggests `on` and `off`; `/goal`
   suggests `done` and `clear`; `/later` suggests `done`. Typing part of one fuzzy-completes
   it, and the menu closes once the subcommand (or something else) is typed, so an argument
   after it is never blocked.
 
 ## 0.6.74 — 2026-11-11
 
-- `/pair` runs one task with two roles: a mentor model that plans and reviews, and an
-  executor model that does the work. The setup asks for each role's model and effort
-  (remembered for the next pair), and the next prompt is the task. The pair works in
-  rounds — the mentor's plan, the executor's turn, the mentor's review — until the
-  mentor puts `TASK_COMPLETE` in a review, 100 executor turns run, or you stop it.
-  Each role keeps its own history and log under the session's, and the usage line after
-  it ends splits Mentor and Executor requests and tokens. While it runs, typing sends
-  an interjection to the mentor, `/pair status` says where it stands, `/pair resume`
-  drives on after one, and `/pair stop` ends it; `/undo`, `/new` and `/resume` wait
-  until the pair is over.
 ## 0.6.73 — 2026-11-10
 
 - `killi login`, `killi logout` and the first-run configuration import list now use a

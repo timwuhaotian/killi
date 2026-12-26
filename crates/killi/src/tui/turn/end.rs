@@ -214,10 +214,6 @@ impl App {
         self.recap = None;
         self.recap_unsaved = None;
 
-        self.pair_ctl = None;
-        self.pair_setup = None;
-        self.pair_driving = false;
-        self.pair_interrupt = false;
         *snapshots = Snapshots::new(cwd);
     }
 

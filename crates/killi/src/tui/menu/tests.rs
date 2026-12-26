@@ -135,19 +135,8 @@ fn arguments_complete_after_the_command() {
 
 #[test]
 fn subcommands_are_discoverable_and_fuzzy_complete_without_blocking_arguments() {
-    let entries = ["pair", "swarm", "goal", "later"].map(|name| entry(name, &[], ""));
+    let entries = ["swarm", "goal", "later"].map(|name| entry(name, &[], ""));
     let none = |_: &str| Vec::new();
-    let s = suggest("/pair ", &entries, none).unwrap();
-    assert_eq!(
-        values(&s),
-        ["mentor", "executor", "stop", "resume", "status"]
-    );
-    assert_eq!((s.start, s.fill), (6, Fill::Argument));
-    assert_eq!(
-        values(&suggest("/pair rsm", &entries, none).unwrap()),
-        ["resume"]
-    );
-    assert!(suggest("/pair resume", &entries, none).is_none());
     assert_eq!(
         values(&suggest("/swarm ", &entries, none).unwrap()),
         ["on", "off"]
@@ -164,7 +153,7 @@ fn subcommands_are_discoverable_and_fuzzy_complete_without_blocking_arguments() 
     );
     assert!(suggest("/later done 3", &entries, none).is_none());
     assert!(suggest("/goal write documentation", &entries, none).is_none());
-    assert!(suggest("/pair ", &[], none).is_none());
+    assert!(suggest("/swarm ", &[], none).is_none());
 }
 
 #[test]

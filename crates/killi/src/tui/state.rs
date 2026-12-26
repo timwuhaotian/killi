@@ -103,10 +103,6 @@ pub(super) enum Input {
 
     CustomProvider(CustomFlow, Vec<String>),
 
-    PairModel(Role, String),
-
-    PairEffort(Role, String),
-
     Wake,
     GoalResume,
     GoalDeadline,
@@ -356,16 +352,6 @@ pub(super) struct App {
 
     pub(super) undo_warned: bool,
 
-    pub(super) pair_ctl: Option<PairControls>,
-
-    pub(super) pair_cfg: PairConfig,
-
-    pub(super) pair_setup: Option<PairSetup>,
-
-    pub(super) pair_driving: bool,
-
-    pub(super) pair_interrupt: bool,
-
     pub(super) bg_rx: Option<mpsc::UnboundedReceiver<crate::agent::BgFuture>>,
     pub(super) bg_running: FuturesUnordered<crate::agent::BgFuture>,
 
@@ -374,25 +360,6 @@ pub(super) struct App {
     pub(super) wake_held: bool,
 
     pub(super) undo_wake: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum PairStep {
-    MentorModel,
-    MentorEffort,
-    ExecutorModel,
-    ExecutorEffort,
-    Task,
-}
-
-pub(super) struct PairSetup {
-    pub(super) step: PairStep,
-    pub(super) mentor_model: String,
-    pub(super) mentor_effort: String,
-    pub(super) executor_model: String,
-    pub(super) executor_effort: String,
-
-    pub(super) config_only: Option<Role>,
 }
 
 #[derive(Default)]

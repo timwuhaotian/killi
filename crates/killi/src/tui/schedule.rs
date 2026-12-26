@@ -287,11 +287,7 @@ fn cadence(interval: Duration) -> String {
 
 impl App {
     pub(super) fn schedule_ready(&self) -> bool {
-        self.editor.is_empty()
-            && self.picker.is_none()
-            && self.asking.is_none()
-            && self.pair_ctl.is_none()
-            && self.pair_setup.is_none()
+        self.editor.is_empty() && self.picker.is_none() && self.asking.is_none()
     }
 
     pub(super) fn take_scheduled(&mut self) -> Option<Input> {

@@ -153,65 +153,20 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
 
         flush_recap(&mut app, &mut agent);
 
-        let setup_dropped = app.pair_setup.as_ref().is_some_and(|setup| {
-            matches!(&input, Input::Prompt(..)) && setup.step != PairStep::Task
-        });
-        if setup_dropped {
-            app.pair_setup = None;
-            app.notice("Pair setup cancelled.");
-        }
         match input {
             Input::Prompt(prompt, images) => {
-                let task_pending = app
-                    .pair_setup
-                    .as_ref()
-                    .is_some_and(|setup| setup.step == PairStep::Task);
-                if task_pending {
-                    let sent = mention::expand(&cwd, &prompt);
-                    pair_kickoff(
-                        &mut app,
-                        &mut agent,
-                        &session,
-                        &mut snapshots,
-                        &mut keys,
-                        &mut rx,
-                        &prompt,
-                        &sent,
-                        &images,
-                    )
-                    .await?;
-                } else if agent.pair_active() {
-                    if let Some(ctl) = agent.pair_ctl() {
-                        ctl.interject
-                            .borrow_mut()
-                            .push_back((mention::expand(&cwd, &prompt), images.clone()));
-                        app.pair_ctl = Some(ctl);
-                    }
-                    agent.pair_interject();
-                    pair_turn(
-                        &mut app,
-                        &mut agent,
-                        &mut snapshots,
-                        &mut keys,
-                        &mut rx,
-                        Some((prompt, images)),
-                        false,
-                    )
-                    .await?;
-                } else {
-                    let sent = mention::expand(&cwd, &prompt);
-                    prompt_turn(
-                        &mut app,
-                        &mut agent,
-                        &mut snapshots,
-                        &mut keys,
-                        &mut rx,
-                        &prompt,
-                        &sent,
-                        &images,
-                    )
-                    .await?;
-                }
+                let sent = mention::expand(&cwd, &prompt);
+                prompt_turn(
+                    &mut app,
+                    &mut agent,
+                    &mut snapshots,
+                    &mut keys,
+                    &mut rx,
+                    &prompt,
+                    &sent,
+                    &images,
+                )
+                .await?;
             }
             Input::Wake => {
                 wake_turn(&mut app, &mut agent, &mut snapshots, &mut keys, &mut rx).await?;
@@ -285,9 +240,6 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
             }
             Input::Resume(path) if crate::session::is_locked(&path) => {
                 app.notice("that session is still running; continue it there, or start /new");
-            }
-            Input::Resume(_) if agent.pair_active() => {
-                app.notice("A pair is still running; /pair stop ends it before a resume.");
             }
             Input::Resume(path) => match crate::session::Session::resume(&path) {
                 Err(e) => app.error_report(&e),
@@ -485,12 +437,6 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                     }
                     Err(e) => app.error_from("/image", &e),
                 }
-            }
-            Input::PairModel(role, alias) => {
-                pair_pick(&mut app, session.config(), role, &alias, false)
-            }
-            Input::PairEffort(role, effort) => {
-                pair_pick(&mut app, session.config(), role, &effort, true)
             }
             Input::Provider(preset, key) => {
                 provider_add(

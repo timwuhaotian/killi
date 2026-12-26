@@ -231,7 +231,7 @@ impl App {
             }
             Heard::Say(text) => {
                 self.steer(text, Vec::new());
-                self.take_pair_interrupt()
+                false
             }
             _ => false,
         }

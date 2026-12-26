@@ -261,13 +261,12 @@ pub enum Surface {
     Root,
     Subagent,
     Advisor,
-    Pair,
     Utility,
 }
 
 impl Surface {
     fn needs_tools(self) -> bool {
-        matches!(self, Surface::Root | Surface::Subagent | Surface::Pair)
+        matches!(self, Surface::Root | Surface::Subagent)
     }
 }
 
@@ -277,7 +276,6 @@ impl std::fmt::Display for Surface {
             Surface::Root => "the root agent",
             Surface::Subagent => "subagents",
             Surface::Advisor => "the advisor",
-            Surface::Pair => "pair agents",
             Surface::Utility => "utility requests",
         })
     }
@@ -377,7 +375,7 @@ mod tests {
             tool_use: false,
             ..Capabilities::default()
         };
-        for surface in [Surface::Root, Surface::Subagent, Surface::Pair] {
+        for surface in [Surface::Root, Surface::Subagent] {
             assert!(!capabilities.supports(surface));
             assert!(capabilities.validate("m", surface).is_err());
         }
