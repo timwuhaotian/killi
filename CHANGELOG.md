@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.8 — 2026-12-27
+
+- The fresh-session center mark is now a static pixel-planet mosaic with sparse, randomly timed local highlights. Clicking it casts a brief flare across the pressed side instead of pushing or rotating the old turning K.
+
 ## 0.16.7 — 2026-12-26
 
 - Plan mode now highlights the prompt's top and bottom borders and `❯` marker in teal, so an active plan session is obvious at a glance.

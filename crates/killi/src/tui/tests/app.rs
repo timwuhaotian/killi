@@ -2486,49 +2486,58 @@ fn a_crash_record_says_where_the_panic_was() {
 }
 
 #[test]
-fn the_k_turns_in_a_fresh_sessions_blank_rows_until_a_prompt_is_sent() {
-    let mut app = test_app();
-    app.content_rows = 2;
-    app.idle_mark = Some(Instant::now());
-    let (rows, _, _) = app.live();
-    assert_eq!(
-        rows.len(),
-        app.height - 2,
-        "the cube only fills the padding"
-    );
-    assert!(rows.iter().all(|row| text::width(row) <= app.width));
-    assert!(
-        rows.iter()
-            .any(|row| unstyled(row).contains(|c| ('\u{2801}'..='\u{28ff}').contains(&c))),
-        "{rows:?}"
-    );
-    app.content_rows = 22;
-    assert!(
-        app.live()
-            .0
-            .iter()
-            .all(|row| !unstyled(row).contains(|c| ('\u{2801}'..='\u{28ff}').contains(&c))),
-        "no room, no cube"
-    );
-    app.content_rows = 2;
-    app.commit_prompt("hello");
-    let (rows, _, _) = app.live();
-    assert!(app.idle_mark.is_none());
-    assert!(
-        rows.iter()
-            .all(|row| !unstyled(row).contains(|c| ('\u{2801}'..='\u{28ff}').contains(&c))),
-        "{rows:?}"
-    );
+fn the_planet_fills_a_fresh_sessions_blank_rows_until_a_prompt_is_sent() {
+    for width in [80, 60] {
+        let mut app = test_app();
+        app.width = width;
+        app.content_rows = 2;
+        app.idle_mark = Some(Instant::now());
+        let (rows, _, _) = app.live();
+        assert_eq!(
+            rows.len(),
+            app.height - 2,
+            "the planet only fills the padding"
+        );
+        assert!(
+            rows.iter().all(|row| text::width(row) <= app.width),
+            "width {width}: {rows:?}"
+        );
+        let place = app.mark_rect.expect("planet is visible");
+        assert_eq!(
+            place.column,
+            (app.width - place.columns) / 2,
+            "width {width}"
+        );
+        assert_eq!(place.row, 0, "width {width}");
+        assert!(place.column + place.columns <= app.width, "width {width}");
+        assert!(
+            rows.iter().any(|row| unstyled(row).contains('█')),
+            "width {width}: {rows:?}"
+        );
+        app.content_rows = 22;
+        assert!(
+            app.live().0.iter().all(|row| !unstyled(row).contains('█')),
+            "no room, no planet"
+        );
+        app.content_rows = 2;
+        app.commit_prompt("hello");
+        let (rows, _, _) = app.live();
+        assert!(app.idle_mark.is_none());
+        assert!(
+            rows.iter().all(|row| !unstyled(row).contains('█')),
+            "{rows:?}"
+        );
+    }
 }
 
 #[test]
-fn a_press_on_the_turning_k_pushes_it_and_a_press_elsewhere_does_not() {
+fn a_click_on_the_planet_creates_a_local_flare_and_a_click_elsewhere_does_not() {
     let mut app = test_app();
     app.content_rows = 2;
     app.live();
     assert!(
         app.mark_rect.is_none() && app.mark_click.is_none(),
-        "no mark, no push"
+        "no planet, no flare"
     );
 
     let press = |app: &mut App, row: usize, column: usize| {
@@ -2555,15 +2564,15 @@ fn a_press_on_the_turning_k_pushes_it_and_a_press_elsewhere_does_not() {
         (column + columns - 1, 1.0),
     ] {
         press(&mut app, row + rows - 1, col);
-        let (at, pushed) = app.mark_click.expect("pushed");
-        assert_eq!(pushed, side, "column {col}");
+        let (at, pressed_side) = app.mark_click.expect("local flare");
+        assert_eq!(pressed_side, side, "column {col}");
         assert!(at.elapsed() < Duration::from_secs(1));
     }
     app.mark_rect = None;
     press(&mut app, row, column);
     assert!(
         app.mark_click.is_none(),
-        "no mark on screen: nothing to push"
+        "no planet on screen: nothing to light"
     );
 }
 
