@@ -197,7 +197,8 @@ body { font-family: var(--font-mono); font-size: 13px; line-height: var(--row-1)
 /* Spinner */
 .ki-working { white-space: pre; }
 .ki-working .ki-label { color: var(--fg-muted); }
-.ki-word { display: inline-block; background: var(--bg-selected); }
+.ki-word { display: inline-block; background: var(--bg-selected); --word-start: #458b86; --word-mid: #5e89aa; --word-end: #7c75a2; --word-light: white; }
+[data-theme="light"] .ki-word { --word-start: #04645e; --word-mid: #015b7c; --word-end: #4f4c8a; --word-light: black; }
 .ki-word > span { display: inline-block; }
 .ki-word .ki-cell, .ki-planet span { display: inline-block; width: 1ch; }
 .ki-quarter { color: var(--lagoon); }
@@ -419,7 +420,7 @@ pre.dts { background: var(--bg-sunken); padding: var(--row-half) var(--cell-2); 
 <tr><td>Prompt caret</td><td><code>❯</code></td><td><code>fin</code></td><td>—</td></tr>
 <tr><td>Your message</td><td><code>❯</code> (bold) on the tint</td><td><code>fin</code></td><td>—</td></tr>
 <tr><td>Running tool call</td><td><code>◐ ◓ ◑ ◒</code> (frames)</td><td><code>lagoon</code></td><td>the elapsed time</td></tr>
-<tr><td>Working</td><td>a pixel planet and a static action word (<code>thinking</code>, <code>writing</code>, …)</td><td>banner colors on <code>bg-selected</code></td><td>what it is doing, plain</td></tr>
+<tr><td>Working</td><td>a pixel planet and an action word with a sweeping highlight (<code>thinking</code>, <code>writing</code>, …)</td><td>banner colors on <code>bg-selected</code></td><td>what it is doing, plain</td></tr>
 <tr><td>Done</td><td><code>✓</code></td><td><code>lagoon</code> (<code>ok</code>)</td><td>the result: <code>24 lines</code></td></tr>
 <tr><td>Failed</td><td><code>✗</code> (bold)</td><td><code>danger</code></td><td>the reason</td></tr>
 <tr><td>Warning, retry</td><td><code>⚠</code></td><td><code>warn</code></td><td><code>retry</code></td></tr>
@@ -437,9 +438,9 @@ pre.dts { background: var(--bg-sunken); padding: var(--row-half) var(--cell-2); 
 <h2>States</h2>
 <p>A tool call is <code>running</code> in the live area, then <code>done</code> or <code>failed</code> in the scrollback, in the same column. Render the glyph in column 0 (<code>lagoon</code> once done, bold <code>danger</code> when failed), the tool's name in <code>body-strong</code> — <code>lagoon</code> too while the call runs — its arguments in <code>fg</code> — a path keeps its folders in <code>fg-muted</code> so the file stands out, and a <code>bash</code> call is a <code>lagoon</code> <code>$</code> and the command with its first word strong — then <code>· result · time</code> in <code>fg-muted</code> (time only from a second up). A failure puts its reason in <code>danger</code> and, for <code>bash</code>, shows the last lines of output under the gutter instead of the first. A call that only keeps the task list prints no row unless it failed. The first row of a session that leaves output out says <code>Ctrl+O</code> shows it; the rows after it only count.</p>
 <h2>Motion</h2>
-<p>Only four things move, on one 100ms tick: the light circling the planet's ring on the working row, the quarter glyph of each running tool call, the elapsed timers, and the stream of tokens as they arrive. No fades, no slides, no blinking. The terminal's own cursor marks where you type. On the web, <code>prefers-reduced-motion</code> holds every animation on its first frame.</p>
+<p>On the working row, light circles the planet's ring and sweeps across the action word on the same 100 ms tick. Each running tool call turns its quarter glyph, timers advance and tokens stream in as they arrive. No slides or blinking. The terminal's own cursor marks where you type. On the web, <code>prefers-reduced-motion</code> holds every animation on its first frame.</p>
 <h2>Logo</h2>
-<p><code>assets/Logos/killi-mark.svg</code> is the mark for the docs and icons: a prompt caret <code>❯</code> in <code>lagoon</code> with a cursor bar in <code>fin</code>. It never appears in the terminal. There the banner is the block-letter <code>KILLI</code> in its lagoon-to-periwinkle gradient (<code>tui/banner.rs</code>; the three stops are lagoon and the hues of the status line's figures, deeper on a light terminal). The working planet uses the same palette. In a window narrower than 70 columns or shorter than 30 rows the banner is the wordmark and the setup lines alone.</p>
+<p><code>assets/Logos/killi-mark.svg</code> is the mark for the docs and icons: a prompt caret <code>❯</code> in <code>lagoon</code> with a cursor bar in <code>fin</code>. It never appears in the terminal. There the banner is the block-letter <code>KILLI</code> in its lagoon-to-periwinkle gradient (<code>tui/banner.rs</code>; the three stops are lagoon and the hues of the status line's figures, deeper on a light terminal). The planet and action word use the same palette. In a window narrower than 70 columns or shorter than 30 rows the banner is the wordmark and the setup lines alone.</p>
 <h2>Components</h2>
 <p>Nine families, each with a live preview and guidelines below: <code>Banner</code>, <code>Prompt</code>, <code>Turn</code>, <code>ToolCall</code>, <code>TaskList</code>, <code>Question</code>, <code>StatusBar</code>, <code>Diff</code>, <code>Spinner</code>. The React bundle (<code>window.Killi</code>) renders them for the web from the same glyphs, colors and spacing the TUI prints.</p></div>
 
@@ -566,8 +567,9 @@ pre.dts { background: var(--bg-sunken); padding: var(--row-half) var(--cell-2); 
 <section class="comp" id="c-Spinner">
   <div class="comp-head"><h3>Spinner</h3><span class="muted">Signals</span></div>
   <div class="stage ki-stage" id="stage-Spinner"></div>
-  <div class="guide"><p>The working rows, nearest the prompt while Killi works. First row: a four-cell pixel planet <code>⣠⢾⡷⠋</code> to the left of a static action word (<code>thinking</code>, <code>writing</code>, <code>working</code>, …). The island uses <code>bg-selected</code> with one space at each end and one between the planet and the word. If the island doesn't fit, drop the planet and its gap. The detail follows in plain text.</p>
+  <div class="guide"><p>The working rows, nearest the prompt while Killi works. First row: a four-cell pixel planet <code>⣠⢾⡷⠋</code> to the left of an action word (<code>thinking</code>, <code>writing</code>, <code>working</code>, …). The island uses <code>bg-selected</code> with one space at each end and one between the planet and the word. If the island doesn't fit, drop the planet and its gap. The detail follows in plain text.</p>
 <p>The planet is lit from the upper left, with its right side in shadow. Light travels around the tilted ring in 16 frames at 100 ms per frame. The dots shift every other frame so the motion survives without color.</p>
+<p>The action word keeps the banner gradient even when the planet is hidden. The banner's highlight sweeps from left to right every 22 frames, lifting each letter toward white on dark backgrounds or black on light ones.</p>
 <p>Second row: the elapsed time in <code>fg-strong</code> under the action word, then <code>·</code> in <code>fg-faint</code> and <code>Esc</code> in <code>lagoon</code> with <code>to interrupt</code> in <code>fg-muted</code>, like every other key hint. A running tool call turns the quarter glyph <code>◐ ◓ ◑ ◒</code> instead.</p>
 <p><strong>Provide:</strong> <code>action</code>, <code>detail</code>, <code>elapsed</code>; <code>Quarter</code> for a tool row.</p>
 <ul>
@@ -1222,28 +1224,43 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   var PLANET = ['⣠⢾⡷⠋', '⣀⣾⡷⠋', '⣠⣺⡷⠋', '⣠⣞⡷⠋', '⣠⢾⡵⠋', '⣠⢾⡧⠋', '⣠⢾⣷⠉', '⣠⢾⣷⠋'];
   var SHADING = ['var(--tokens)', 'color-mix(in srgb, var(--lagoon), var(--fg) 38%)',
     'color-mix(in srgb, var(--tokens), var(--bg-selected) 30%)', 'var(--effort)'];
-  function Planet() {
-    var planet = React.useRef(null), visible = useState(true);
-    useEffect(function () {
-      if (!window.IntersectionObserver) return;
-      var observer = new IntersectionObserver(function (entries) { visible[1](entries[0].isIntersecting); });
-      observer.observe(planet.current);
-      return function () { observer.disconnect(); };
-    }, []);
-    var frame = useTick(visible[0], 0) % 16;
+  function Planet(props) {
+    var frame = props.frame % 16;
     var orbit = frame * Math.PI / 8, position = 1.5 * (1 - Math.cos(orbit));
     var light = 52 + 28 * Math.sin(orbit);
-    return h('span', { className: 'ki-planet', 'aria-hidden': true, ref: planet },
+    return h('span', { className: 'ki-planet', 'aria-hidden': true },
       PLANET[Math.floor(frame / 2)].split('').map(function (glyph, i) {
         var glow = Math.round(light * Math.max(0, 1 - Math.abs(i - position)));
         var color = 'color-mix(in srgb, ' + SHADING[i] + ', var(--fg) ' + glow + '%)';
         return h('span', { key: i, style: { color: color } }, glyph);
       }));
   }
+  function actionWord(action, frame) {
+    return Array.from(action).map(function (letter, i, letters) {
+      var t = 2 * i / Math.max(1, letters.length - 1);
+      var stops = t < 1 ? 'var(--word-start), var(--word-mid)' : 'var(--word-mid), var(--word-end)';
+      var base = 'color-mix(in srgb, ' + stops + ' ' + (t < 1 ? t : t - 1) * 100 + '%)';
+      var at = (i + 1) / letters.length;
+      var arc = Math.sqrt(1 - Math.pow(2 * at - 1, 2)) / 2;
+      var progress = at < 0.5 ? arc : 1 - arc;
+      var step = Math.floor(frame * 3 - progress * 50);
+      var intensity = Math.max(0, Math.min(step / 3, 1, (14 - step) / 3));
+      var lift = 0.22 + 0.65 * intensity;
+      var color = 'color-mix(in srgb, ' + base + ', var(--word-light) ' + lift * 100 + '%)';
+      return h('span', { key: i, style: { color: color } }, letter);
+    });
+  }
   function Working(props) {
     var action = props.action || 'working';
     var row = React.useRef(null), space = React.useRef(null), label = React.useRef(null);
     var fit = useState(true), showPlanet = fit[0], setShowPlanet = fit[1];
+    var visible = useState(true), frame = useTick(visible[0], 0);
+    useEffect(function () {
+      if (!window.IntersectionObserver) return;
+      var observer = new IntersectionObserver(function (entries) { visible[1](entries[0].isIntersecting); });
+      observer.observe(label.current);
+      return function () { observer.disconnect(); };
+    }, []);
     React.useLayoutEffect(function () {
       if (!window.ResizeObserver) return;
       var observer = new ResizeObserver(function () {
@@ -1258,8 +1275,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       h('div', null,
         h('span', { className: 'ki-word' },
           h('span', { className: 'ki-cell', ref: space }, ' '),
-          showPlanet ? h(React.Fragment, null, h(Planet), h('span', { className: 'ki-cell' }, ' ')) : null,
-          h('span', { ref: label }, action), h('span', { className: 'ki-cell' }, ' ')),
+          showPlanet ? h(React.Fragment, null, h(Planet, { frame: frame }), h('span', { className: 'ki-cell' }, ' ')) : null,
+          h('span', { ref: label }, actionWord(action, frame % 22)), h('span', { className: 'ki-cell' }, ' ')),
         props.detail ? h('span', null, ' ' + props.detail) : null),
       h('div', { style: { paddingLeft: showPlanet ? '6ch' : '1ch' } },
         h('span', { className: 'ki-strong' }, clock(props.elapsed)),

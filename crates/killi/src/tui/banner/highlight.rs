@@ -9,18 +9,25 @@ const BRIGHTNESS: f32 = 1.75;
 type Rgb = (f32, f32, f32);
 
 pub fn color(base: Rgb, group: usize, groups: usize, elapsed: Duration) -> Rgb {
+    match strength(group, groups, elapsed) {
+        0.0 => base,
+        1.0 => brighten(base),
+        t => mix(base, brighten(base), t),
+    }
+}
+
+pub(super) fn strength(group: usize, groups: usize, elapsed: Duration) -> f32 {
     if elapsed >= DURATION {
-        return base;
+        return 0.0;
     }
     let local = elapsed.as_secs_f32() - activation(group, groups);
     if !(0.0..SCENE).contains(&local) {
-        return base;
+        return 0.0;
     }
-    let bright = brighten(base);
     match (local * 30.0) as usize {
-        step @ 0..=2 => mix(base, bright, step as f32 / 3.0),
-        3..=11 => bright,
-        step => mix(bright, base, (step - 11) as f32 / 3.0),
+        step @ 0..=2 => step as f32 / 3.0,
+        3..=11 => 1.0,
+        step => 1.0 - (step - 11) as f32 / 3.0,
     }
 }
 

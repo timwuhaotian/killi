@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.6 — 2026-12-26
+
+- Status words shimmer again. The banner’s highlight sweeps across each word, even when the terminal is too narrow to show the planet.
+
 ## 0.16.5 — 2026-12-26
 
 - A small ringed planet animates to the left of each status word, replacing the mirrored waves and shimmer. The text stays still, and the planet disappears when space is tight so the timer and `Esc` hint keep their place.
