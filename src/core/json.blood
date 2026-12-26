@@ -1,0 +1,128 @@
+namespace killi.core
+
+pub fn jget(v: std.json.Value, key: str) -> std.json.Value {
+    v.get(key) catch { std.NotFound { .. } => .Null }
+}
+
+pub fn jstr(v: std.json.Value, key: str) -> str {
+    jget(v, key).as_str() ?? ""
+}
+
+pub fn jstr_opt(v: std.json.Value, key: str) -> Option<str> {
+    jget(v, key).as_str()
+}
+
+pub fn ju64(v: std.json.Value, key: str, fallback: u64) -> u64 {
+    jget(v, key).as_u64() ?? fallback
+}
+
+pub fn jbool(v: std.json.Value, key: str, fallback: bool) -> bool {
+    jget(v, key).as_bool() ?? fallback
+}
+
+pub fn jrole(m: std.json.Value) -> str { jstr(m, "role") }
+
+fn parse_or_null(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
+}
+
+pub fn msg_system(text: str) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("role", "system")
+    w.field_str("content", text)
+    w.end_object()
+    parse_or_null(w.finish())
+}
+
+pub fn msg_user(text: str) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("role", "user")
+    w.field_str("content", text)
+    w.end_object()
+    parse_or_null(w.finish())
+}
+
+pub fn msg_tool(tool_call_id: str, content: str) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("role", "tool")
+    w.field_str("tool_call_id", tool_call_id)
+    w.field_str("content", content)
+    w.end_object()
+    parse_or_null(w.finish())
+}
+
+pub fn msg_assistant(text: str, reasoning: str, calls: Vec<ToolCall>) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("role", "assistant")
+    if text.is_empty() { w.field("content", std.json.Value.Null) } else { w.field_str("content", text) }
+    if !reasoning.is_empty() { w.field_str("reasoning_content", reasoning) }
+    if calls.len() > 0 {
+        w.key("tool_calls")
+        w.begin_array()
+        for c in calls {
+            w.begin_object()
+            w.field_str("id", c.id)
+            w.field_str("type", "function")
+            w.key("function")
+            w.begin_object()
+            w.field_str("name", c.name)
+            let args = if c.arguments.trim().is_empty() { "{}" } else { c.arguments }
+            w.field_str("arguments", args)
+            w.end_object()
+            w.end_object()
+        }
+        w.end_array()
+    }
+    w.end_object()
+    parse_or_null(w.finish())
+}
+
+pub fn msg_content_text(m: std.json.Value) -> str {
+    let c = jget(m, "content")
+    if c is .Str { return c.as_str() ?? "" }
+    let out = ""
+    if c is .List {
+        let n = c.len()
+        loop (i: u64 = 0) {
+            if i >= n { break out }
+            let item = c.at(i) ?? std.json.Value.Null
+            if jstr(item, "type") == "text" { out.push(jstr(item, "text")) }
+            continue(i + 1)
+        }
+    }
+    out
+}
+
+pub fn toml_to_json(v: toml.Value) -> std.json.Value {
+    match v {
+        .Str { v: s } => .Str { value: s.clone() },
+        .Int { v: n } => parse_or_null(std.text.show(n)),
+        .Float { v: f } => std.json.Value.from_f64(f),
+        .Bool { v: b } => .Bool { value: b },
+        .DateTime { raw, .. } => .Str { value: raw.clone() },
+        .Array { items } => {
+            let w = std.json.Writer.new()
+            w.begin_array()
+            for item in items { w.value(toml_to_json(item)) }
+            w.end_array()
+            parse_or_null(w.finish())
+        }
+        .Table { entries } => {
+            let ob = std.json.object()
+            for e in entries { ob.push(e.key, toml_to_json(e.value)) }
+            ob.finish()
+        }
+    }
+}
+
+pub fn string_list(items: Vec<str>) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for s in items { w.str(s) }
+    w.end_array()
+    parse_or_null(w.finish())
+}

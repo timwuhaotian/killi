@@ -1,0 +1,9 @@
+namespace killi.tools
+
+pub fn specs(names: Vec<str>, plan_mode: bool) -> Vec<killi.core.ToolSpec> {
+    []
+}
+
+pub fn execute(call: killi.core.ToolCall, mut ctx: killi.core.ToolContext) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Process, std.sys.Env, http.Client } {
+    killi.core.ToolOutput.fail("tool not implemented: ${call.name}")
+}

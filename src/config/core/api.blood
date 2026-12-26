@@ -1,0 +1,29 @@
+namespace killi.config
+
+pub fn load() -> killi.core.Config needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    killi.core.Config {}
+}
+
+pub fn load_from(path: str) -> killi.core.Config needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = killi.core.read_text_opt(path) ?? ""
+    parse_toml_config(text)?
+}
+
+pub fn parse_toml_config(text: str) -> killi.core.Config fails { killi.core.Error } {
+    killi.core.Config {}
+}
+
+pub fn resolve_model(cfg: killi.core.Config, alias: str) -> killi.core.ResolvedModel needs { std.sys.Env } fails { killi.core.Error } {
+    killi.core.ResolvedModel {}
+}
+
+pub fn resolve_default(cfg: killi.core.Config) -> killi.core.ResolvedModel needs { std.sys.Env } fails { killi.core.Error } {
+    killi.core.ResolvedModel {}
+}
+
+pub fn last_choice() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    .None
+}
+
+pub fn save_choice(alias: str) needs { std.sys.Fs, std.sys.Env } {
+}

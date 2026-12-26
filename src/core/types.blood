@@ -1,0 +1,333 @@
+namespace killi.core
+
+@derive(Copy, Eq)
+pub enum Mode {
+    Focus,
+    Orchestrate,
+}
+
+pub fn Mode.name(m: Mode) -> str {
+    match m { .Focus => "focus", .Orchestrate => "orchestrate" }
+}
+
+pub fn Mode.about(m: Mode) -> str {
+    match m { .Focus => "subagents yield to your messages", .Orchestrate => "all subagents run in the background" }
+}
+
+pub fn Mode.parse(s: str) -> Option<Mode> {
+    if s == "focus" { return .Some(.Focus) }
+    if s == "orchestrate" { return .Some(.Orchestrate) }
+    .None
+}
+
+@derive(Copy, Eq)
+pub enum Verbosity {
+    Normal,
+    UltraConcise,
+}
+
+pub fn Verbosity.name(v: Verbosity) -> str {
+    match v { .Normal => "normal", .UltraConcise => "ultra-concise" }
+}
+
+pub fn Verbosity.parse(s: str) -> Option<Verbosity> {
+    if s == "normal" { return .Some(.Normal) }
+    if s == "ultra-concise" { return .Some(.UltraConcise) }
+    .None
+}
+
+@derive(Copy, Eq)
+pub enum Support {
+    Supported,
+    Unsupported,
+    Unknown,
+}
+
+@derive(Copy, Eq)
+pub enum Protocol {
+    OpenAi,
+    Anthropic,
+    Responses,
+    CommandCode,
+}
+
+pub fn Protocol.from_name(s: str) -> Protocol {
+    if s == "anthropic" { return .Anthropic }
+    if s == "responses" { return .Responses }
+    if s == "commandcode" || s == "command-code" { return .CommandCode }
+    .OpenAi
+}
+
+@derive(Copy, Eq)
+pub enum PlanKind {
+    ChatGpt,
+    Grok,
+}
+
+pub enum Thinking {
+    Off,
+    On,
+    Effort { effort: str },
+}
+
+@derive(Copy, Eq)
+pub struct Capabilities {
+    pub tool_use: bool = true
+    pub image_in: bool = false
+    pub thinking: bool = true
+    pub always_thinking: bool = false
+    pub fast: Support = .Unknown
+    pub persistent: Support = .Unknown
+}
+
+pub struct CapabilityPatch {
+    pub tool_use: Option<bool> = .None
+    pub image_in: Option<bool> = .None
+    pub thinking: Option<bool> = .None
+    pub always_thinking: Option<bool> = .None
+    pub fast: Option<Support> = .None
+    pub persistent: Option<Support> = .None
+}
+
+pub fn Capabilities.patch(c: Capabilities, p: CapabilityPatch) -> Capabilities {
+    Capabilities {
+        tool_use: p.tool_use ?? c.tool_use,
+        image_in: p.image_in ?? c.image_in,
+        thinking: p.thinking ?? c.thinking,
+        always_thinking: p.always_thinking ?? c.always_thinking,
+        fast: p.fast ?? c.fast,
+        persistent: p.persistent ?? c.persistent,
+    }
+}
+
+pub struct ProviderConfig {
+    pub kind: str = ""
+    pub base_url: Option<str> = .None
+    pub api_key: Option<str> = .None
+    pub api_key_env: Option<str> = .None
+    pub custom_headers: Map<str, str> = Map.new()
+    pub tool_names: Map<str, str> = Map.new()
+    pub session_header: Option<str> = .None
+    pub ca_file: Option<str> = .None
+}
+
+pub struct ModelConfig {
+    pub provider: str = ""
+    pub model: str = ""
+    pub max_context_size: Option<u64> = .None
+    pub max_output_size: Option<u64> = .None
+    pub patch: CapabilityPatch = CapabilityPatch {}
+    pub catalog_patch: CapabilityPatch = CapabilityPatch {}
+    pub protocol: Option<str> = .None
+    pub base_url: Option<str> = .None
+    pub cache_control: bool = false
+    pub default_effort: Option<str> = .None
+    pub support_efforts: Vec<str> = []
+    pub display_name: Option<str> = .None
+}
+
+pub struct ResolvedModel {
+    pub alias: str = ""
+    pub model: str = ""
+    pub display_name: Option<str> = .None
+    pub protocol: Protocol = .OpenAi
+    pub base_url: str = ""
+    pub api_key: str = ""
+    pub headers: Map<str, str> = Map.new()
+    pub tool_names: Map<str, str> = Map.new()
+    pub session_header: Option<str> = .None
+    pub ca_file: Option<str> = .None
+    pub max_output: Option<u64> = .None
+    pub context_window: Option<u64> = .None
+    pub capabilities: Capabilities = Capabilities {}
+    pub thinking: Thinking = .Off
+    pub cache_control: bool = false
+    pub plan: Option<PlanKind> = .None
+}
+
+pub fn ResolvedModel.redacted_key(m: ResolvedModel) -> str {
+    if m.api_key.is_empty() { return "unset" }
+    "<redacted ${m.api_key.len()} chars>"
+}
+
+pub enum CompactAt {
+    Tokens { tokens: u64 },
+    Percent { percent: u64 },
+}
+
+@derive(Copy, Eq)
+pub struct BudgetLimits {
+    pub time_ms: u64 = 0
+    pub tokens: u64 = 0
+    pub requests: u64 = 0
+    pub subagents: u64 = 0
+}
+
+pub struct AgentSettings {
+    pub compact_at: Option<CompactAt> = .None
+    pub plan_allow: Vec<str> = []
+    pub notify_after: Option<u64> = .None
+    pub notify: Option<bool> = .None
+    pub swarm_parallel: Option<u64> = .None
+    pub subagent_timeout: Option<u64> = .None
+    pub swarm: Option<bool> = .None
+    pub verbosity: Option<Verbosity> = .None
+    pub mode: Option<Mode> = .None
+    pub peers: Option<bool> = .None
+    pub max_steps: Option<u64> = .None
+    pub max_steps_interactive: Option<u64> = .None
+    pub budget: BudgetLimits = BudgetLimits {}
+}
+
+pub struct Config {
+    pub default_model: Option<str> = .None
+    pub backup_model: Option<str> = .None
+    pub advisor_model: Option<str> = .None
+    pub advisor_orchestrate: bool = true
+    pub providers: Map<str, ProviderConfig> = Map.new()
+    pub models: Map<str, ModelConfig> = Map.new()
+    pub thinking_enabled: Option<bool> = .None
+    pub agent: AgentSettings = AgentSettings {}
+    pub skills_dirs: Vec<str> = []
+    pub mcp_eager: Vec<str> = []
+    pub prompt_system: Option<str> = .None
+    pub ui_theme: Option<str> = .None
+    pub ui_fullscreen: Option<bool> = .None
+    pub ui_recap: Option<bool> = .None
+    pub search_provider: Option<str> = .None
+    pub search_url: Option<str> = .None
+    pub search_api_key: Option<str> = .None
+    pub search_api_key_env: Option<str> = .None
+    pub image_base_url: Option<str> = .None
+    pub image_model: Option<str> = .None
+    pub image_api_key: Option<str> = .None
+    pub image_api_key_env: Option<str> = .None
+    pub image_size: Option<str> = .None
+    pub mcp: std.json.Value = std.json.Value.Null
+    pub hooks: std.json.Value = std.json.Value.Null
+    pub extra: std.json.Value = std.json.Value.Null
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("HOME") ?? "/"
+}
+
+pub fn killi_home() -> str needs { std.sys.Env } {
+    std.path.join(home_dir(), ".killi")
+}
+
+@derive(Copy, Eq)
+pub struct Usage {
+    pub prompt: u64 = 0
+    pub cached: u64 = 0
+    pub cache_reported: bool = false
+    pub completion: u64 = 0
+    pub reasoning: u64 = 0
+}
+
+pub struct ToolCall {
+    pub id: str = ""
+    pub name: str = ""
+    pub arguments: str = "{}"
+    pub extra_content: Option<std.json.Value> = .None
+}
+
+pub struct ToolSpec {
+    pub name: str
+    pub description: str
+    pub parameters: std.json.Value
+}
+
+pub struct ToolOutput {
+    pub text: str = ""
+    pub is_error: bool = false
+    pub brief: str = ""
+    pub display: Option<str> = .None
+    pub image: Option<str> = .None
+}
+
+pub fn ToolOutput.ok(text: str) -> ToolOutput {
+    ToolOutput { text: text.clone(), is_error: false }
+}
+
+pub fn ToolOutput.fail(text: str) -> ToolOutput {
+    let first = text.lines().get(0) ?? ""
+    let brief = if first.len() > 80 { first[0..first.floor_char_boundary(80)].trim_end().clone() } else { first }
+    ToolOutput { text: text.clone(), is_error: true, brief }
+}
+
+pub struct Image {
+    pub label: str = ""
+    pub url: str = ""
+}
+
+pub struct Todo {
+    pub content: str = ""
+    pub status: str = "pending"
+}
+
+pub struct Question {
+    pub id: str = ""
+    pub text: str = ""
+    pub options: Vec<str> = []
+    pub plan: bool = false
+}
+
+pub struct Slot {
+    pub swarm: str = ""
+    pub index: u64 = 0
+}
+
+pub enum AgentEvent {
+    Text { text: str },
+    Reasoning { text: str },
+    Retry { attempt: u64, wait_ms: u64, reason: str },
+    Discard { reason: str },
+    Settled,
+    ToolStart { id: str, summary: str },
+    ToolEnd { id: str, is_error: bool, brief: str, display: Option<str>, output: str },
+    ToolDelta { index: u64 },
+    Usage { usage: Usage },
+    Todos { items: Vec<Todo> },
+    Ask { question: Question },
+    Notice { text: str },
+    PairTurn { role: str, model: str, effort: str, what: str },
+    Swarm { id: str, description: str, items: Vec<str> },
+    Started,
+    Finished { is_error: bool },
+    Detached,
+    Sub { label: str, slot: Option<Slot>, event: Box<AgentEvent> },
+}
+
+pub enum Error {
+    Invalid { msg: str }
+    Io { msg: str }
+    Http { status: u64, msg: str }
+    Json { msg: str }
+    Timeout
+    Cancelled
+    Refused { msg: str }
+    Missing { msg: str }
+}
+
+pub fn Error.invalid(msg: str) -> Error { .Invalid { msg: msg.clone() } }
+pub fn Error.io(msg: str) -> Error { .Io { msg: msg.clone() } }
+pub fn Error.json(msg: str) -> Error { .Json { msg: msg.clone() } }
+pub fn Error.http(status: u64, msg: str) -> Error { .Http { status, msg: msg.clone() } }
+
+pub fn Error.message(move e: Error) -> str {
+    match e {
+        .Invalid { msg } => msg,
+        .Io { msg } => msg,
+        .Http { status, msg } => "HTTP ${status}: ${msg}",
+        .Json { msg } => msg,
+        .Timeout => "timed out",
+        .Cancelled => "cancelled",
+        .Refused { msg } => msg,
+        .Missing { msg } => msg,
+    }
+}
+
+pub fn from_bad(e: std.json.Bad) -> Error {
+    Error.json(std.text.show(e))
+}
