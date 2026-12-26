@@ -1970,22 +1970,27 @@ fn on_its_way() -> crate::tui::state::PendingSuggestion {
 fn the_empty_prompt_carries_an_island_while_the_next_prompt_is_asked() {
     let mut app = test_app();
     app.suggesting = Some(on_its_way());
-    let (rows, _, _) = app.live();
-    let at = rows
-        .iter()
-        .position(|r| unstyled(r).starts_with("❯  suggesting… "))
-        .expect("the island stands in the placeholder's place");
+    let (rows, at, column) = app.live();
+    assert_eq!(column, 2);
+    let line = unstyled(&rows[at]);
+    assert!(line.starts_with("❯  "), "{line}");
+    assert!(line.ends_with(" suggesting… "), "{line}");
+    assert_eq!(text::width(&line), column + 18);
     assert!(
         rows[at].contains(&SELECT.to_string()),
         "on the island's ground: {:?}",
         rows[at]
     );
-    assert!(
-        !unstyled(&rows[at]).contains("ask, / for commands"),
-        "{:?}",
-        rows[at]
-    );
+    assert!(!line.contains("ask, / for commands"), "{line}");
 
+    let width = app.width;
+    for (narrow, expected) in [(19, "❯  suggesting… "), (14, "❯ ")] {
+        app.width = narrow;
+        let (rows, row, col) = app.live();
+        assert_eq!((row, col), (at, column));
+        assert_eq!(unstyled(&rows[row]), expected);
+    }
+    app.width = width;
     app.suggesting = None;
     app.suggestion = Some("run the tests".into());
     let shown = shown(&mut app);
@@ -2013,7 +2018,10 @@ fn a_paused_draft_carries_the_island_a_cell_after_the_cursor() {
     app.editor.insert("fix the bu");
     app.suggesting = Some(on_its_way());
     let (rows, row, column) = app.live();
-    assert_eq!(unstyled(&rows[row]), "❯ fix the bu  suggesting… ");
+    let line = unstyled(&rows[row]);
+    assert!(line.starts_with("❯ fix the bu  "), "{line}");
+    assert!(line.ends_with(" suggesting… "), "{line}");
+    assert_eq!(text::width(&line), column + 1 + 18);
     assert_eq!(
         column,
         2 + "fix the bu".len(),

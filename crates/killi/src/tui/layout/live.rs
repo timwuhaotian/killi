@@ -231,14 +231,16 @@ impl App {
             .filter(|_| !self.editor.is_empty())
             .unwrap_or("");
         let (mut input, cursor_row, cursor_col) = self.editor.render(&prompt, width, &known, ghost);
-        if let Some(hint) = self.placeholder() {
-            input[0] = fit(&format!("{FIN}❯{RESET} {hint}"), width);
-        } else if self.completing() {
-            let island = self.completing_island();
-            if cursor_col + 1 + text::width(&island) <= width {
-                input[cursor_row].push(' ');
+        if self.completing() {
+            let gap = if self.editor.is_empty() { "" } else { " " };
+            let room = width.saturating_sub(cursor_col + gap.len());
+            let island = banner::working_island(self.spinner, "suggesting…", room);
+            if text::width(&island) <= room {
+                input[cursor_row].push_str(gap);
                 input[cursor_row].push_str(&island);
             }
+        } else if let Some(hint) = self.placeholder() {
+            input[0] = fit(&format!("{FIN}❯{RESET} {hint}"), width);
         }
         let first = self
             .input_first

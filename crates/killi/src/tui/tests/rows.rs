@@ -502,7 +502,7 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
         "~128 out",
         118,
     );
-    let island = banner::working_island(30, "thinking");
+    let island = banner::working_island(30, "thinking", 118 - text::width(" 45s Esc"));
     assert_eq!(
         unstyled(styled.strip_prefix(&island).unwrap()),
         " The internal § references · ~128 out · 45s · Esc to interrupt"
@@ -571,7 +571,7 @@ fn the_snapshot_rows_show_the_whole_word_at_once() {
 fn the_working_rows_leave_out_an_empty_detail() {
     let secs = Duration::from_secs;
     let row = working_row(0, secs(45), "writing", "", "5 out", 118);
-    let island = banner::working_island(0, "writing");
+    let island = banner::working_island(0, "writing", 118 - text::width(" 45s Esc"));
     assert_eq!(
         unstyled(row.strip_prefix(&island).unwrap()),
         " 5 out · 45s · Esc to interrupt"
@@ -585,15 +585,24 @@ fn narrow_islands_keep_the_clock_and_escape_key_whole() {
         let row = working_row(30, elapsed, "thinking", "检查引用", "~128 out", width);
         let plain = unstyled(&row);
         assert!(text::width(&row) <= width, "{width}: {plain}");
-        let tail = match width {
-            0..=9 => continue,
-            10..=13 => " thinking ",
-            14..=19 => " Esc",
-            20..=37 => " 2m05s Esc",
-            38..=53 => " ~128 out  2m05s Esc",
-            _ => " ~128 out · 2m05s · Esc to interrupt",
-        };
-        assert!(plain.ends_with(tail), "{width}: {plain}");
+        if width < 10 {
+            continue;
+        }
+        let (left, right) = plain.split_once(" thinking ").unwrap();
+        assert_eq!(
+            text::width(left),
+            if width < 25 { 0 } else { 5 },
+            "{width}: {plain}"
+        );
+        let full = " ~128 out · 2m05s · Esc to interrupt";
+        match width {
+            10..=13 => assert_eq!(right, ""),
+            14..=19 => assert_eq!(right, " Esc"),
+            20..=34 => assert_eq!(right, " 2m05s Esc"),
+            35..=50 => assert_eq!(right, " ~128 out  2m05s Esc"),
+            51..=60 => assert_eq!(right, full),
+            _ => assert!(right.ends_with(full), "{width}: {plain}"),
+        }
     }
 }
 

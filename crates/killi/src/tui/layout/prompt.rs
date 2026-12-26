@@ -10,9 +10,6 @@ impl App {
                 "{FAINT}{suggestion}{RESET}{DIM} · Tab or → fills it{RESET}"
             ));
         }
-        if self.completing() {
-            return Some(self.completing_island());
-        }
         Some(format!(
             "{FAINT}{}{RESET}",
             placeholder(self.busy.is_some())

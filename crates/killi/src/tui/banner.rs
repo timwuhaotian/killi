@@ -4,7 +4,7 @@ mod highlight;
 mod island;
 mod mark;
 pub use highlight::DURATION as HIGHLIGHT_DURATION;
-pub use island::{word_island, working_island};
+pub use island::working_island;
 pub use mark::{Click, Place, mark, place};
 
 const LOGO: [&str; 6] = [

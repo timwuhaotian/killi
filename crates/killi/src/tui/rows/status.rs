@@ -19,10 +19,8 @@ pub(in crate::tui) fn working_row(
     let time = clock(elapsed);
     let key = format!(" {LAGOON}Esc{RESET}");
     let compact = format!(" {DIM}{time}{RESET}{key}");
-    let mut island = banner::working_island(frame, action);
-    if text::width(&island) + text::width(&compact) > width {
-        island = banner::word_island(frame, action);
-    }
+    let compact_width = text::width(&compact);
+    let mut island = banner::working_island(frame, action, width.saturating_sub(compact_width));
     let room = width.saturating_sub(text::width(&island));
     let output = format!(" {TOKENS}{out}{RESET}");
     let full = format!(
@@ -34,7 +32,7 @@ pub(in crate::tui) fn working_row(
             island.push_str(&format!(" {} {FAINT}·{RESET}", clip(detail, left - 3)));
         }
         island.push_str(&full);
-    } else if let Some(left) = room.checked_sub(text::width(&compact)) {
+    } else if let Some(left) = room.checked_sub(compact_width) {
         if text::width(&output) < left {
             island.push_str(&output);
             island.push(' ');

@@ -1,81 +1,68 @@
-use super::{RESET, color, gradient, is_light, truecolor};
-use crate::tui::text::{BOLD, SELECT, no_color};
+use super::{RESET, color, gradient, is_light, truecolor, width};
+use crate::tui::text::SELECT;
 
-const PULSE: [char; 16] = [
-    '▁', '▁', '▂', '▂', '▃', '▄', '▅', '▅', '▄', '▃', '▂', '▂', '▃', '▃', '▂', '▁',
+const PLANET: [&str; 8] = [
+    "⣠⢾⡷⠋",
+    "⣀⣾⡷⠋",
+    "⣠⣺⡷⠋",
+    "⣠⣞⡷⠋",
+    "⣠⢾⡵⠋",
+    "⣠⢾⡧⠋",
+    "⣠⢾⣷⠉",
+    "⣠⢾⣷⠋",
 ];
 
-pub fn working_island(frame: usize, word: &str) -> String {
-    let phase = frame % PULSE.len();
-    let [a, b, c] = [0, 4, 8].map(|offset| PULSE[(phase + offset) % PULSE.len()]);
-    let left = ink(0.0, 0.0);
-    let right = ink(1.0, 0.0);
-    let label = shimmer(frame, word);
-    format!("{SELECT} {left}{a}{b}{c} {label} {right}{c}{b}{a} {RESET}")
-}
+const SHADING: [(f32, f32); 4] = [(0.45, 0.1), (0.0, 0.38), (0.8, 0.0), (1.0, 0.14)];
 
-pub fn word_island(frame: usize, word: &str) -> String {
-    format!("{SELECT} {} {RESET}", shimmer(frame, word))
-}
-
-fn shimmer(frame: usize, word: &str) -> String {
-    let span = word.chars().count().saturating_sub(1).max(1) as f32;
-    let sweep = (frame % 32) as f32 / 16.0 - 0.5;
-    let mut out = String::new();
-    for (i, c) in word.chars().enumerate() {
-        let at = i as f32 / span;
-        let glow = (1.0 - (at - sweep).abs() * 3.0).max(0.0);
-        if no_color() && glow > 0.6 {
-            out.push_str(BOLD);
-            out.push(c);
-            out.push_str("\x1b[22m");
-        } else {
-            out.push_str(&ink(at, 0.22 + 0.35 * glow * glow));
-            out.push(c);
-        }
+pub fn working_island(frame: usize, word: &str, room: usize) -> String {
+    if width(word) + SHADING.len() + 3 > room {
+        return format!("{SELECT} {word} {RESET}");
     }
-    out
-}
-
-fn ink(at: f32, lift: f32) -> String {
-    let (r, g, b) = gradient(at);
+    let phase = frame % (PLANET.len() * 2);
+    let orbit = phase as f32 * std::f32::consts::PI / PLANET.len() as f32;
+    let (depth, offset) = orbit.sin_cos();
+    let position = 1.5 * (1.0 - offset);
     let highlight = if is_light() { 0.0 } else { 255.0 };
-    let mix = |channel| channel + (highlight - channel) * lift;
-    color(mix(r), mix(g), mix(b), truecolor())
+    let exact = truecolor();
+    let mut island = format!("{SELECT} ");
+    for (i, pixel) in PLANET[phase / 2].chars().enumerate() {
+        let glow = (1.0 - (i as f32 - position).abs()).max(0.0) * (0.52 + 0.28 * depth);
+        let (hue, base) = SHADING[i];
+        let lift = base + (1.0 - base) * glow;
+        let (r, g, b) = gradient(hue);
+        let mix = |channel| channel + (highlight - channel) * lift;
+        island.push_str(&color(mix(r), mix(g), mix(b), exact));
+        island.push(pixel);
+    }
+    island.push_str(&format!("\x1b[39m {word} {RESET}"));
+    island
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{tests::unstyled, width};
+    use super::super::tests::unstyled;
     use super::*;
 
     #[test]
-    fn waves_mirror_each_other_without_moving_or_hiding_the_label() {
-        for word in ["contrapposto", "downloading", "检查"] {
-            for frame in 0..64 {
-                let island = working_island(frame, word);
-                assert_eq!(width(&island), width(word) + 10);
+    fn only_the_planet_moves_and_the_label_stays_whole() {
+        for word in ["contrapposto", "downloading", "suggesting…", "检查"] {
+            let room = width(word) + 7;
+            for frame in 0..16 {
+                let island = working_island(frame, word, room);
+                assert_eq!(width(&island), room);
                 assert!(island.starts_with(&SELECT.to_string()));
                 assert_eq!(island.matches(RESET).count(), 1);
-                assert!(island.ends_with(RESET));
-                let plain = unstyled(&island);
-                let (left, right) = plain.split_once(word).unwrap();
-                assert_eq!(left, right.chars().rev().collect::<String>());
-                assert!(left.starts_with(' ') && left.ends_with(' '));
-                assert_eq!(left.trim().chars().filter(|c| PULSE.contains(c)).count(), 3);
+                assert!(island.ends_with(&format!("\x1b[39m {word} {RESET}")));
+                let compact = working_island(frame, word, room - 1);
+                assert_eq!(compact, format!("{SELECT} {word} {RESET}"));
             }
         }
     }
 
     #[test]
-    fn the_pulse_and_shimmer_loop_and_the_prompt_only_gets_the_word() {
-        let frame = |i| working_island(i, "working");
+    fn the_orbit_loops_and_moves_even_without_color() {
+        let frame = |i| working_island(i, "working", 80);
         assert_ne!(unstyled(&frame(0)), unstyled(&frame(4)));
-        assert_eq!(frame(0), frame(32));
-        assert_ne!(
-            crate::tui::text::plain(&word_island(0, "suggesting…")),
-            crate::tui::text::plain(&word_island(16, "suggesting…"))
-        );
-        assert_eq!(unstyled(&word_island(0, "suggesting…")), " suggesting… ");
+        assert_eq!(frame(0), frame(16));
     }
 }

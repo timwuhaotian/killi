@@ -27,10 +27,6 @@ impl App {
             && self.ghost().is_none()
     }
 
-    pub(super) fn completing_island(&self) -> String {
-        banner::word_island(self.spinner, "suggesting…")
-    }
-
     pub(super) fn ask_suggestion(&mut self) {
         let text = self.editor.text();
         let draft = !text.trim().is_empty()

@@ -481,7 +481,8 @@ fn live_line(
     transfer: Option<Transfer>,
     columns: usize,
 ) -> String {
-    let mut line = banner::working_island(frame, word);
+    let room = columns.saturating_sub(1 + width(detail) + usize::from(!detail.is_empty()));
+    let mut line = banner::working_island(frame, word, room);
     if !detail.is_empty() {
         line.push_str(&format!(" {detail}"));
     }

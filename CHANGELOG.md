@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.5 — 2026-12-26
+
+- A small ringed planet animates to the left of each status word, replacing the mirrored waves and shimmer. The text stays still, and the planet disappears when space is tight so the timer and `Esc` hint keep their place.
+
 ## 0.16.4 — 2026-12-26
 
 - The working island shows the full action immediately, with a soft shimmer and mirrored waves. In narrow terminals the waves give way to the timer and `Esc` hint.

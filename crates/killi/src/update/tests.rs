@@ -366,13 +366,9 @@ fn before_the_download_starts_there_is_only_the_island_and_its_detail() {
         line.ends_with("for updates") && !line.contains("MB"),
         "{line:?}"
     );
-    let plain = crate::tui::text::plain(&line);
-    assert!(
-        plain.contains('c') && plain.ends_with("for updates"),
-        "the action word: {plain:?}"
-    );
-    assert!(
-        plain.chars().filter(|c| matches!(c, '▁'..='▅')).count() == 6,
-        "waves round the word: {plain:?}"
-    );
+    let island = banner::working_island(40, "checking", 99);
+    assert_eq!(line, format!("{island} for updates"));
+    let narrow = live_line(40, "checking", "for updates", None, 23);
+    assert_eq!(width(&narrow), 22);
+    assert!(narrow.ends_with(" for updates"));
 }
