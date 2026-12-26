@@ -1,0 +1,87 @@
+namespace killi.tools
+
+priv fn skydive_run_impl(args: std.json.Value, previous: SkydiveWindow, host: i32, cancelled: bool) -> SkydiveStep needs { SkydiveBridge, std.sys.Fs, std.sys.Env } {
+    let plan = skydive_plan(args, previous)
+    if !plan.ok {
+        return SkydiveStep { window: skydive_default_window(), output: skydive_error_output(plan.error) }
+    }
+    let home = killi.core.killi_home()
+    std.sys.Fs.make_dir_all(home) catch {
+        std.sys.IoError { .. } => {
+            return SkydiveStep { window: skydive_default_window(), output: skydive_error_output("Cannot lock desktop") }
+        }
+    }
+    let maybe_lock = std.sys.Fs.try_lock_path(std.path.join(home, "skydive-desktop"), .Exclusive) catch {
+        std.sys.IoError { .. } => {
+            return SkydiveStep { window: skydive_default_window(), output: skydive_error_output("Desktop busy or unavailable") }
+        }
+    }
+    match maybe_lock {
+        .None => SkydiveStep { window: skydive_default_window(), output: skydive_error_output("Desktop busy or unavailable") }
+        .Some(guard) => {
+            defer std.sys.Fs.Lock.release(move guard)
+            let reply = SkydiveBridge.run_native(plan.json, host, previous, cancelled)
+            SkydiveStep { window: skydive_next_window(reply.output, reply.window), output: reply.output }
+        }
+    }
+}
+
+pub fn skydive_run(args: std.json.Value, previous: SkydiveWindow, host: i32) -> SkydiveStep needs { SkydiveBridge, std.sys.Fs, std.sys.Env } {
+    skydive_run_impl(args, previous, host, false)
+}
+
+pub fn skydive_run_cancelled(args: std.json.Value, previous: SkydiveWindow, host: i32, cancelled: bool) -> SkydiveStep needs { SkydiveBridge, std.sys.Fs, std.sys.Env } {
+    skydive_run_impl(args, previous, host, cancelled)
+}
+
+pub fn skydive_window_state_path(ctx: killi.core.ToolContext) -> str needs { std.sys.Env } {
+    let dir = if ctx.session_dir.is_empty() { killi.core.killi_home() } else { ctx.session_dir }
+    std.path.join(dir, "skydive-window.json")
+}
+
+pub fn skydive_load_window(path: str) -> SkydiveWindow needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return skydive_default_window(),
+        std.Malformed { .. } => return skydive_default_window(),
+    }
+    skydive_decode_window(text) ?? skydive_default_window()
+}
+
+pub fn skydive_store_window(path: str, window: SkydiveWindow) -> bool needs { std.sys.Fs } {
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return false }
+    }
+    std.sys.Fs.write(path, std.bytes.of_str(skydive_encode_window(window))) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    true
+}
+
+pub fn skydive_clear_window(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+pub fn skydive_reset_window(ctx: killi.core.ToolContext) needs { std.sys.Fs, std.sys.Env } {
+    let path = skydive_window_state_path(ctx)
+    let removed = skydive_clear_window(path)
+    let _ = removed
+}
+
+pub fn exec_skydive_tool(call: killi.core.ToolCall, mut ctx: killi.core.ToolContext) -> Option<killi.core.ToolOutput> needs { SkydiveBridge, std.sys.Fs, std.sys.Env } {
+    if call.name != killi.core.TOOL_SKYDIVE { return .None }
+    if !ctx.images {
+        return .Some(skydive_error_output("Skydive requires a model that accepts images."))
+    }
+    let args = std.json.Value.parse(call.arguments) catch {
+        std.json.Bad { .. } => return .Some(skydive_error_output("Invalid skydive arguments.")),
+    }
+    let host = SkydiveBridge.host_pid()
+    let path = skydive_window_state_path(ctx)
+    let previous = skydive_load_window(path)
+    let step = skydive_run(args, previous, host)
+    let stored = skydive_store_window(path, step.window)
+    let _ = stored
+    .Some(step.output)
+}

@@ -1,0 +1,14 @@
+namespace killi.skills
+
+pub fn load(cwd: str, extra_dirs: Vec<str>) -> Vec<killi.core.SkillInfo> needs { std.sys.Fs, std.sys.Env } {
+    []
+}
+
+pub fn render_prompt_list(skills: Vec<killi.core.SkillInfo>) -> str {
+    ""
+}
+
+pub fn match_command(skills: Vec<killi.core.SkillInfo>, name: str) -> Option<killi.core.SkillInfo> {
+    for s in skills { if s.name == name { return .Some(s.clone()) } }
+    .None
+}

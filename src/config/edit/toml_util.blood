@@ -1,0 +1,337 @@
+namespace killi.config
+
+pub fn editt_toml_string(s: str) -> str {
+    toml.format_toml_string(s)
+}
+
+pub fn editt_toml_key(k: str) -> str {
+    if toml.is_valid_bare_key(k) { k.clone() } else { toml.format_toml_string(k) }
+}
+
+pub fn editt_toml_sorted_entries(entries: Vec<toml.Entry>) -> Vec<toml.Entry> {
+    let m: Map<str, toml.Value> = Map.new()
+    for e in entries {
+        m.insert(e.key.clone(), e.value.clone())
+    }
+    let ks = m.keys()
+    ks.sort()
+    let out: Vec<toml.Entry> = []
+    for k in ks {
+        match m.lookup(k) {
+            .Some(v) => out.push(toml.Entry { key: k.clone(), value: v }),
+            .None => {},
+        }
+    }
+    out
+}
+
+pub fn editt_toml_inline(v: toml.Value) -> str {
+    match v {
+        .Str { v: s } => toml.format_toml_string(s),
+        .Int { v: n } => std.text.show(n),
+        .Float { v: f } => std.text.show(f),
+        .Bool { v: b } => if b { "true" } else { "false" },
+        .DateTime { raw, .. } => raw.clone(),
+        .Array { items } => {
+            let parts: Vec<str> = []
+            for item in items { parts.push(editt_toml_inline(item)) }
+            "[${std.text.join(parts, ", ")}]"
+        },
+        .Table { entries } => {
+            let sorted = editt_toml_sorted_entries(entries)
+            if sorted.len() == 0 { return "{}" }
+            let parts: Vec<str> = []
+            for e in sorted {
+                parts.push("${editt_toml_key(e.key)} = ${editt_toml_inline(e.value)}")
+            }
+            "{ ${std.text.join(parts, ", ")} }"
+        },
+    }
+}
+
+pub fn editt_toml_value_eq(a: toml.Value, b: toml.Value) -> bool {
+    match a {
+        .Str { v: x } => match b { .Str { v: y } => x == y, _ => false },
+        .Int { v: x } => match b { .Int { v: y } => x == y, _ => false },
+        .Float { v: x } => match b { .Float { v: y } => x == y, _ => false },
+        .Bool { v: x } => match b { .Bool { v: y } => x == y, _ => false },
+        .DateTime { raw: x, .. } => match b { .DateTime { raw: y, .. } => x == y, _ => false },
+        .Array { items: xs } => match b {
+            .Array { items: ys } => {
+                if xs.len() != ys.len() { return false }
+                loop (i: u64 = 0) {
+                    if i >= xs.len() { break true }
+                    if !editt_toml_value_eq(xs[i], ys[i]) { break false }
+                    continue(i + 1)
+                }
+            },
+            _ => false,
+        },
+        .Table { entries: xe } => match b {
+            .Table { entries: ye } => {
+                let sx = editt_toml_sorted_entries(xe)
+                let sy = editt_toml_sorted_entries(ye)
+                if sx.len() != sy.len() { return false }
+                loop (i: u64 = 0) {
+                    if i >= sx.len() { break true }
+                    if sx[i].key != sy[i].key { break false }
+                    if !editt_toml_value_eq(sx[i].value, sy[i].value) { break false }
+                    continue(i + 1)
+                }
+            },
+            _ => false,
+        },
+    }
+}
+
+pub fn editt_toml_table_merge(had: toml.Value, given: toml.Value) -> toml.Value {
+    let entries: Vec<toml.Entry> = []
+    match had {
+        .Table { entries: he } => { for e in he { entries.push(toml.Entry { key: e.key.clone(), value: e.value.clone() }) } },
+        _ => {},
+    }
+    match given {
+        .Table { entries: ge } => { for e in ge { entries.push(toml.Entry { key: e.key.clone(), value: e.value.clone() }) } },
+        _ => return given.clone(),
+    }
+    toml.Value.Table { entries: editt_toml_sorted_entries(entries) }
+}
+
+fn editt_toml_has_scalars(entries: Vec<toml.Entry>) -> bool {
+    for e in entries {
+        if !(e.value is .Table) { return true }
+    }
+    false
+}
+
+pub fn editt_toml_doc_table(path: str, entries: Vec<toml.Entry>) -> str {
+    let sorted = editt_toml_sorted_entries(entries)
+    let scalars: Vec<str> = []
+    let sub_blocks: Vec<str> = []
+    for e in sorted {
+        match e.value {
+            .Table { entries: se } => {
+                let tname = editt_toml_key(e.key)
+                let tpath = if path.is_empty() { tname } else { "${path}.${tname}" }
+                let sub = editt_toml_doc_table(tpath, se)
+                if se.len() == 0 {
+                    sub_blocks.push("[${tpath}]")
+                } else if editt_toml_has_scalars(se) {
+                    if sub.is_empty() { sub_blocks.push("[${tpath}]") } else { sub_blocks.push("[${tpath}]\n${sub}") }
+                } else {
+                    if !sub.is_empty() { sub_blocks.push(sub) }
+                }
+            },
+            _ => scalars.push("${editt_toml_key(e.key)} = ${editt_toml_inline(e.value)}"),
+        }
+    }
+    let blocks: Vec<str> = []
+    if scalars.len() > 0 { blocks.push(std.text.join(scalars, "\n")) }
+    for b in sub_blocks { blocks.push(b.clone()) }
+    std.text.join(blocks, "\n\n")
+}
+
+pub fn editt_toml_doc(v: toml.Value) -> str {
+    match v {
+        .Table { entries } => {
+            let body = editt_toml_doc_table("", entries)
+            if body.is_empty() { "" } else { "${body}\n" }
+        },
+        _ => "",
+    }
+}
+
+pub fn editt_vec_insert_str(base: Vec<str>, at: u64, add: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = base.len()
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        if i == at { for a in add { out.push(a.clone()) } }
+        out.push(base[i].clone())
+        continue(i + 1)
+    }
+    if at >= n { for a in add { out.push(a.clone()) } }
+    out
+}
+
+pub fn editt_vec_insert_one(base: Vec<str>, at: u64, line: str) -> Vec<str> {
+    editt_vec_insert_str(base, at, [line.clone()])
+}
+
+pub fn editt_trim_single_quotes(s: str) -> str {
+    let cur: str = s.clone()
+    loop {
+        if cur.starts_with("\"") || cur.starts_with("'") {
+            if cur.is_empty() { break }
+            cur = cur[1..].clone()
+        } else { break }
+    }
+    loop {
+        if !cur.is_empty() && (cur.ends_with("\"") || cur.ends_with("'")) {
+            cur = cur[..cur.len() - 1].clone()
+        } else { break }
+    }
+    cur
+}
+
+pub fn editt_find_opt(s: str, needle: str) -> Option<u64> {
+    let at = s.find(needle) catch { std.NotFound { .. } => return .None }
+    .Some(at)
+}
+
+pub fn editt_read_file(path: str) -> str needs { std.sys.Fs } fails { killi.core.Error } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => fail killi.core.Error.io("could not read ${path}"),
+        std.Malformed { .. } => fail killi.core.Error.invalid("invalid UTF-8 in ${path}"),
+    }
+}
+
+pub fn editt_read_file_opt(path: str) -> Option<str> needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => fail killi.core.Error.invalid("invalid UTF-8 in ${path}"),
+    }
+    .Some(text)
+}
+
+pub fn editt_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+pub fn editt_write_file(path: str, text: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    killi.core.write_atomic_text(path, text)?
+}
+
+pub fn editt_parse_toml(text: str, context: str) -> toml.Value fails { killi.core.Error } {
+    toml.parse(text) catch {
+        toml.Error { msg, line, .. } => fail killi.core.Error.invalid("${context}: ${msg} (line ${line})"),
+    }
+}
+
+pub fn editt_validate_config_text(text: str, context: str) -> toml.Value fails { killi.core.Error } {
+    let root = editt_parse_toml(text, context)?
+    match root.get("providers") {
+        .Some(pv) => match pv {
+            .Table { entries } => {
+                for e in entries {
+                    let ok = match e.value {
+                        .Table { entries: pe } => {
+                            let ok_t = true
+                            let found_type = false
+                            for p in pe {
+                                if p.key == "type" {
+                                    match p.value { .Str { .. } => found_type = true, _ => ok_t = false }
+                                }
+                                if p.key == "base_url" || p.key == "api_key" || p.key == "api_key_env" || p.key == "session_header" || p.key == "ca_file" {
+                                    match p.value { .Str { .. } => {}, _ => ok_t = false }
+                                }
+                            }
+                            found_type && ok_t
+                        },
+                        _ => false,
+                    }
+                    if !ok { fail killi.core.Error.invalid(context) }
+                }
+            },
+            _ => fail killi.core.Error.invalid(context),
+        },
+        .None => {},
+    }
+    match root.get("models") {
+        .Some(mv) => match mv {
+            .Table { entries } => {
+                for e in entries {
+                    let ok = match e.value {
+                        .Table { entries: me } => {
+                            let has_p = false
+                            let has_m = false
+                            for f in me {
+                                if f.key == "provider" { if f.value is .Str { has_p = true } }
+                                if f.key == "model" { if f.value is .Str { has_m = true } }
+                            }
+                            has_p && has_m
+                        },
+                        _ => false,
+                    }
+                    if !ok { fail killi.core.Error.invalid(context) }
+                }
+            },
+            _ => fail killi.core.Error.invalid(context),
+        },
+        .None => {},
+    }
+    match root.get("agent") {
+        .Some(av) => match av {
+            .Table { entries } => {
+                for e in entries {
+                    match e.key {
+                        "mode" => match e.value {
+                            .Str { v: s } => {
+                                if s != "focus" && s != "orchestrate" && s != "normal" && s != "ultra-concise" {
+                                    fail killi.core.Error.invalid(context)
+                                }
+                            },
+                            _ => fail killi.core.Error.invalid(context),
+                        },
+                        "verbosity" => match e.value {
+                            .Str { v: s } => {
+                                if s != "normal" && s != "ultra-concise" { fail killi.core.Error.invalid(context) }
+                            },
+                            _ => fail killi.core.Error.invalid(context),
+                        },
+                        "swarm" | "peers" | "notify" => match e.value {
+                            .Bool { .. } => {},
+                            _ => fail killi.core.Error.invalid(context),
+                        },
+                        "swarm_parallel" | "max_steps" => match e.value {
+                            .Int { .. } => {},
+                            _ => fail killi.core.Error.invalid(context),
+                        },
+                        "compact_at" => match e.value {
+                            .Int { v: n } => { if n < 0 { fail killi.core.Error.invalid(context) } },
+                            .Str { v: s } => {
+                                let t = s.trim()
+                                if !t.ends_with("%") { fail killi.core.Error.invalid(context) }
+                                let digits = t[..t.len() - 1].trim()
+                                let pct = std.text.parse_u64(digits) catch { _ => fail killi.core.Error.invalid(context) }
+                                if pct > 100 { fail killi.core.Error.invalid(context) }
+                            },
+                            _ => fail killi.core.Error.invalid(context),
+                        },
+                        _ => {},
+                    }
+                }
+            },
+            _ => {},
+        },
+        .None => {},
+    }
+    root
+}
+
+
+pub fn editt_json_array(items: Vec<std.json.Value>) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for item in items { w.value(item) }
+    w.end_array()
+    std.json.Value.parse(w.finish()) catch { std.json.Bad { .. } => .Null }
+}
+
+pub fn editt_jmap_to_obj(m: Map<str, std.json.Value>) -> std.json.Value {
+    let ks = m.keys()
+    ks.sort()
+    let w = std.json.Writer.new()
+    w.begin_object()
+    for k in ks {
+        match m.lookup(k) {
+            .Some(v) => {
+                w.key(k)
+                w.value(v)
+            },
+            .None => {},
+        }
+    }
+    w.end_object()
+    std.json.Value.parse(w.finish()) catch { std.json.Bad { .. } => .Null }
+}

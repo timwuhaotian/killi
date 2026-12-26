@@ -1,0 +1,230 @@
+namespace killi.llm
+
+test "wire anthropic prepared body and merged tool results" {
+    let m = wire_tmodel(.Anthropic)
+    m.model = "gpt-test"
+    m.tool_names = wire_tmap([("bash", "run_command")])
+    let msgs = wire_tarr(r#"[{"role":"system","content":"rules"},{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]},{"role":"assistant","content":"on it","tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{\"cmd\":\"ls\"}"}}]},{"role":"tool","tool_call_id":"c1","content":"out"}]"#)
+    let body = wire_tj(encode_request(m, msgs, [wire_tspec("bash")], true)?)
+    assert(body.get("max_tokens")?.as_u64() == .Some(64000))
+    assert(body.get("stream")?.as_bool() == .Some(true))
+    assert(killi.core.jstr(wire_list_vec(body.get("system")?)[0], "text") == "rules")
+    assert(wire_list_vec(body.get("system")?)[0].get("cache_control")?.get("type")?.as_str() == .Some("ephemeral"))
+    let tools = wire_list_vec(body.get("tools")?)
+    assert(killi.core.jstr(tools[0], "name") == "run_command")
+    assert(tools[0].get("cache_control")?.get("type")?.as_str() == .Some("ephemeral"))
+    let out_msgs = wire_list_vec(body.get("messages")?)
+    assert(out_msgs.len() == 3)
+    let u0 = wire_list_vec(out_msgs[0].get("content")?)
+    assert(killi.core.jstr(u0[1], "text") == IMAGE_OMITTED)
+    let a0 = wire_list_vec(out_msgs[1].get("content")?)
+    assert(killi.core.jstr(a0[1], "type") == "tool_use")
+    assert(a0[1].get("input")?.get("cmd")?.as_str() == .Some("ls"))
+    assert(a0[1].get("name")?.as_str() == .Some("run_command"))
+    let t0 = wire_list_vec(out_msgs[2].get("content")?)
+    assert(t0[0].get("tool_use_id")?.as_str() == .Some("c1"))
+    assert(t0[0].get("cache_control")?.get("type")?.as_str() == .Some("ephemeral"))
+    assert(body.get("thinking")?.get("type")?.as_str() == .Some("disabled"))
+}
+
+test "wire anthropic disabled thinking omitted for refusing models" {
+    for name in ["claude-opus-5-5", "anthropic/claude-sonnet-5-5", "claude-fable-5-2", "claude-mythos-5"] {
+        let m = wire_tmodel(.Anthropic)
+        m.model = name.clone()
+        let b = wire_tj(encode_request(m, wire_tarr(r#"[{"role":"user","content":"hi"}]"#), [], true)?)
+        assert(!wire_has(b, "thinking"))
+    }
+    for name in ["claude-sonnet-4-5-20250929", "claude-opus-4-8", "claude-haiku-5-5", "claude-sonnet-5", "MiniMax-M3.1-Flash"] {
+        let m = wire_tmodel(.Anthropic)
+        m.model = name.clone()
+        let b = wire_tj(encode_request(m, wire_tarr(r#"[{"role":"user","content":"hi"}]"#), [], true)?)
+        assert(b.get("thinking")?.get("type")?.as_str() == .Some("disabled"))
+    }
+}
+
+test "wire anthropic thinking budgets and adaptive effort" {
+    let m = wire_tmodel(.Anthropic)
+    m.model = "claude-sonnet-4-5-20250929"
+    m.thinking = .On
+    let b = wire_tj(encode_request(m, wire_tarr(r#"[{"role":"user","content":"hi"}]"#), [], true)?)
+    assert(b.get("thinking")?.get("type")?.as_str() == .Some("enabled"))
+    assert(b.get("thinking")?.get("budget_tokens")?.as_u64() == .Some(32000))
+
+    m.max_output = .Some(1024)
+    let tiny = wire_tj(encode_request(m, wire_tarr(r#"[{"role":"user","content":"hi"}]"#), [], true)?)
+    assert(tiny.get("thinking")?.get("type")?.as_str() == .Some("disabled"))
+
+    m.max_output = .Some(2000)
+    m.thinking = .Effort { effort: "low" }
+    let low = wire_tj(encode_request(m, wire_tarr(r#"[{"role":"user","content":"hi"}]"#), [], true)?)
+    assert(low.get("thinking")?.get("budget_tokens")?.as_u64() == .Some(1024))
+
+    m.thinking = .Effort { effort: "custom" }
+    let cust = wire_tj(encode_request(m, wire_tarr(r#"[{"role":"user","content":"hi"}]"#), [], true)?)
+    assert(!wire_has(cust.get("thinking")?, "budget_tokens"))
+    assert(cust.get("output_config")?.get("effort")?.as_str() == .Some("custom"))
+
+    m.model = "claude-opus-4-6"
+    m.thinking = .Effort { effort: "medium" }
+    let adaptive = wire_tj(encode_request(m, wire_tarr(r#"[{"role":"user","content":"hi"}]"#), [], true)?)
+    assert(adaptive.get("thinking")?.get("type")?.as_str() == .Some("adaptive"))
+    assert(adaptive.get("thinking")?.get("display")?.as_str() == .Some("summarized"))
+    assert(adaptive.get("output_config")?.get("effort")?.as_str() == .Some("medium"))
+}
+
+test "wire anthropic image blocks user merge and empty tool result" {
+    let m = wire_tmodel(.Anthropic)
+    m.capabilities.image_in = true
+    let hist = wire_tarr(r#"[{"role":"user","content":"what is [Image #1]"},{"role":"user","content":[{"type":"text","text":"[Image #1]:"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]"#)
+    let body = wire_tj(encode_request(m, hist, [], true)?)
+    let out = wire_list_vec(body.get("messages")?)
+    assert(out.len() == 1)
+    let blocks = wire_list_vec(out[0].get("content")?)
+    assert(blocks.len() == 3)
+    assert(killi.core.jstr(blocks[2], "type") == "image")
+    assert(blocks[2].get("source")?.get("media_type")?.as_str() == .Some("image/png"))
+    assert(blocks[2].get("source")?.get("data")?.as_str() == .Some("AAAA"))
+
+    let pad = "x".repeat(80)
+    let long_id = "${pad}+/="
+    let ltpl = r#"[{"role":"assistant","tool_calls":[{"id":"__ID","type":"function","function":{"name":"read","arguments":"{}"}}]},{"role":"tool","tool_call_id":"__ID","content":""}]"#
+    let long_hist = wire_tarr(ltpl.replace("__ID", long_id))
+    let lb = wire_tj(encode_request(m, long_hist, [], true)?)
+    let lm = wire_list_vec(lb.get("messages")?)
+    let call_block = wire_list_vec(lm[0].get("content")?)[0]
+    let sent_id = call_block.get("id")?.as_str() ?? ""
+    assert(sent_id.len() <= 64 && !sent_id.is_empty())
+    let res_block = wire_list_vec(lm[1].get("content")?)[0]
+    assert(res_block.get("tool_use_id")?.as_str() == .Some(sent_id))
+    assert(res_block.get("content")?.as_str() == .Some("(empty)"))
+}
+
+test "wire anthropic scalar reasoning only non-claude and whitespace skipped" {
+    let m = wire_tmodel(.Anthropic)
+    m.model = "claude-sonnet-4-5"
+    let hist = wire_tarr(r#"[{"role":"assistant","content":"  \n  ","reasoning_content":"plan","tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":"{\"path\":\"x\"}"}}]}]"#)
+    let b = wire_tj(encode_request(m, hist, [], true)?)
+    let blocks = wire_list_vec(wire_list_vec(b.get("messages")?)[0].get("content")?)
+    assert(blocks.len() == 1)
+    assert(blocks[0].get("type")?.as_str() == .Some("tool_use"))
+
+    m.model = "compatible"
+    let b2 = wire_tj(encode_request(m, hist, [], true)?)
+    let blocks2 = wire_list_vec(wire_list_vec(b2.get("messages")?)[0].get("content")?)
+    assert(blocks2.len() == 2)
+    assert(blocks2[0].get("type")?.as_str() == .Some("thinking"))
+    assert(blocks2[0].get("thinking")?.as_str() == .Some("plan"))
+}
+
+test "wire responses input items origin replay and strict tools" {
+    let m = wire_tmodel(.Responses)
+    m.model = "gpt-5"
+    m.alias = "m"
+    let hist = wire_tarr(r#"[{"role":"system","content":"sys"},{"role":"user","content":"hi"},{"role":"assistant","content":"ok","reasoning_items":[{"type":"reasoning","killi_origin":"m","status":"completed","encrypted_content":"e"},{"type":"reasoning","killi_origin":"other","encrypted_content":"bad"}],"tool_calls":[{"id":"functions.read:0xxxxxxxxx","type":"function","function":{"name":"read","arguments":""}}]},{"role":"tool","tool_call_id":"functions.read:0xxxxxxxxx","content":"data"}]"#)
+    let tools: Vec<killi.core.ToolSpec> = [killi.core.ToolSpec { name: "read", description: "R", parameters: wire_tj(r#"{"type":"object"}"#) }]
+    let body = wire_tj(encode_request(m, hist, tools, true)?)
+    assert(body.get("store")?.as_bool() == .Some(false))
+    assert(body.get("instructions")?.as_str() == .Some("sys"))
+    let input = wire_list_vec(body.get("input")?)
+    assert(input.len() == 5)
+    assert(input[0].get("content")?.as_str() == .Some("hi"))
+    assert(input[1].get("encrypted_content")?.as_str() == .Some("e"))
+    assert(!wire_has(input[1], "killi_origin"))
+    assert(!wire_has(input[1], "status"))
+    assert(input[2].get("content")?.as_str() == .Some("ok"))
+    assert(input[3].get("type")?.as_str() == .Some("function_call"))
+    assert(input[3].get("arguments")?.as_str() == .Some("{}"))
+    assert(input[4].get("type")?.as_str() == .Some("function_call_output"))
+    let sent_cid = input[3].get("call_id")?.as_str() ?? ""
+    assert(input[4].get("call_id")?.as_str() == .Some(sent_cid))
+    assert(wire_list_vec(body.get("tools")?)[0].get("strict")?.as_bool() == .Some(false))
+
+    assert(wire_has(body, "include") == false)
+}
+
+test "wire responses reasoning include and max output floor" {
+    let m = wire_tmodel(.Responses)
+    m.model = "gpt-5"
+    m.max_output = .Some(4000)
+    m.context_window = .Some(100)
+    m.thinking = .Effort { effort: "high" }
+    let pad4000 = "x".repeat(4000)
+    let long_hist = wire_tarr("[{\"role\":\"user\",\"content\":\"${pad4000}\"}]")
+    let body = wire_tj(encode_request(m, long_hist, [], true)?)
+    assert(body.get("max_output_tokens")?.as_u64() == .Some(16))
+    assert(body.get("reasoning")?.get("effort")?.as_str() == .Some("high"))
+    assert(wire_has(body, "include"))
+    assert(wire_list_vec(body.get("include")?)[0].as_str() == .Some("reasoning.encrypted_content"))
+
+    let p = wire_tmodel(.Responses)
+    p.plan = .Some(.ChatGpt)
+    p.max_output = .Some(4000)
+    let pb = wire_tj(encode_request(p, long_hist, [], true)?)
+    assert(!wire_has(pb, "max_output_tokens"))
+    assert(pb.get("store")?.as_bool() == .Some(false))
+}
+
+test "wire responses images and empty reasoning-only turn not replayed" {
+    let m = wire_tmodel(.Responses)
+    let img = wire_tarr(r#"[{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]},{"role":"assistant","content":"seen"},{"role":"user","content":"go"}]"#)
+    let body = wire_tj(encode_request(m, img, [], true)?)
+    let parts = wire_list_vec(wire_list_vec(body.get("input")?)[0].get("content")?)
+    assert(parts[0].get("type")?.as_str() == .Some("input_text"))
+    assert(parts[1].get("text")?.as_str() == .Some(IMAGE_OMITTED))
+
+    m.capabilities.image_in = true
+    let b2 = wire_tj(encode_request(m, img, [], true)?)
+    let parts2 = wire_list_vec(wire_list_vec(b2.get("input")?)[0].get("content")?)
+    assert(parts2[1].get("type")?.as_str() == .Some("input_image"))
+    assert(parts2[1].get("image_url")?.as_str() == .Some("data:image/png;base64,AAAA"))
+
+    let bare = wire_tarr(r#"[{"role":"user","content":"hi"},{"role":"assistant","content":"","reasoning_items":[{"type":"reasoning","killi_origin":"m","encrypted_content":"e"}]},{"role":"user","content":"again"}]"#)
+    let bb = wire_tj(encode_request(m, bare, [], true)?)
+    let inp = wire_list_vec(bb.get("input")?)
+    assert(inp.len() == 2)
+    assert(inp[1].get("content")?.as_str() == .Some("again"))
+}
+
+test "wire commandcode request format history and headers" {
+    let m = wire_tmodel(.CommandCode)
+    m.base_url = "https://api.commandcode.ai"
+    m.model = "meta/muse-spark-1.3-contributor"
+    m.api_key = "user_key"
+    m.alias = "commandcode/spark"
+    m.capabilities.image_in = true
+    m.thinking = .Effort { effort: "xhigh" }
+    let msgs = wire_tarr(r#"[{"role":"system","content":"sys"},{"role":"user","content":"read it"},{"role":"assistant","content":"on it","reasoning_content":"plan","tool_calls":[{"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]},{"role":"tool","tool_call_id":"c1","content":"data"}]"#)
+    let body = wire_tj(encode_request(m, msgs, [wire_tspec("read")], true)?)
+    assert(endpoint_url(m) == "https://api.commandcode.ai/alpha/generate")
+    assert(body.get("permissionMode")?.as_str() == .Some("auto-accept"))
+    let params = body.get("params")?
+    assert(params.get("model")?.as_str() == .Some("meta/muse-spark-1.3-contributor"))
+    assert(params.get("max_tokens")?.as_u64() == .Some(64000))
+    assert(params.get("reasoning_effort")?.as_str() == .Some("xhigh"))
+    assert(params.get("system")?.is_array())
+    let wm = wire_list_vec(params.get("messages")?)
+    assert(wm.len() == 3)
+    let ac = wire_list_vec(wm[1].get("content")?)
+    assert(ac.len() == 3)
+    assert(ac[0].get("type")?.as_str() == .Some("reasoning"))
+    assert(ac[2].get("type")?.as_str() == .Some("tool-call"))
+    let tc0 = wm[2].get("content")?
+    assert(killi.core.jstr(wire_list_vec(tc0)[0], "toolName") == "read")
+    assert(wire_list_vec(tc0)[0].get("output")?.get("value")?.as_str() == .Some("data"))
+
+    let hs = header_pairs(m, true)
+    assert(wire_hdr(hs, "authorization") == "Bearer user_key")
+    assert(wire_hdr(hs, "user-agent") == "cli")
+    assert(wire_hdr(hs, "x-command-code-version") == "1.88.5")
+    assert(wire_hdr(hs, "x-session-id") == (body.get("threadId")?.as_str() ?? "mismatch"))
+    assert(wire_hdr(hs, "traceparent").starts_with("00-"))
+    assert((body.get("threadId")?.as_str() ?? "").len() == 36)
+
+    let imgs = wire_tarr(r#"[{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},{"type":"image_url","image_url":{"url":"https://example/x.png"}}]}]"#)
+    let ib = wire_tj(encode_request(m, imgs, [], true)?)
+    let ic = wire_list_vec(wire_list_vec(ib.get("params")?.get("messages")?)[0].get("content")?)
+    assert(ic.len() == 3)
+    assert(ic[1].get("type")?.as_str() == .Some("image"))
+    assert(ic[1].get("mimeType")?.as_str() == .Some("image/png"))
+    assert(ic[2].get("text")?.as_str() == .Some("[image: https://example/x.png]"))
+}

@@ -1,0 +1,265 @@
+namespace killi.llm
+
+priv fn wire_tj(s: str) -> std.json.Value {
+    std.json.Value.parse(s) ?? .Null
+}
+
+priv fn wire_tarr(s: str) -> Vec<std.json.Value> {
+    wire_list_vec(wire_tj(s))
+}
+
+priv fn wire_tmodel(protocol: killi.core.Protocol) -> killi.core.ResolvedModel {
+    killi.core.ResolvedModel {
+        alias: "m",
+        model: "gpt-test",
+        protocol: protocol,
+        base_url: "http://localhost",
+        api_key: "k",
+        capabilities: killi.core.Capabilities { image_in: false },
+    }
+}
+
+priv fn wire_tspec(name: str) -> killi.core.ToolSpec {
+    killi.core.ToolSpec { name: name.clone(), description: "Run", parameters: wire_tj(r#"{"type":"object"}"#) }
+}
+
+priv fn wire_tmap(pairs: Vec<(str, str)>) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    for p in pairs { m.insert(p.0.clone(), p.1.clone()) }
+    m
+}
+
+priv fn wire_hdr(pairs: Vec<(str, str)>, name: str) -> str {
+    for p in pairs { if p.0 == name { return p.1.clone() } }
+    ""
+}
+
+test "wire endpoints and base headers" {
+    let m = wire_tmodel(.OpenAi)
+    assert(endpoint_url(m) == "http://localhost/chat/completions")
+    let a = m.clone()
+    a.protocol = .Anthropic
+    a.base_url = "https://api.anthropic.com"
+    assert(endpoint_url(a) == "https://api.anthropic.com/v1/messages")
+    a.protocol = .Responses
+    assert(endpoint_url(a) == "https://api.anthropic.com/responses")
+    a.protocol = .CommandCode
+    assert(endpoint_url(a) == "https://api.anthropic.com/alpha/generate")
+
+    let hs = header_pairs(m, true)
+    assert(wire_hdr(hs, "authorization") == "Bearer k")
+    assert(wire_hdr(hs, "content-type") == "application/json")
+    assert(wire_hdr(hs, "user-agent") == "killi/0.16.2")
+
+    a.protocol = .Anthropic
+    a.thinking = .Effort { effort: "high" }
+    a.model = "claude-sonnet-4-5-20250929"
+    a.session_header = .Some("x-session")
+    a.headers.insert("x-custom", "yes")
+    let ah = header_pairs(a, true)
+    assert(wire_hdr(ah, "x-api-key") == "k")
+    assert(wire_hdr(ah, "anthropic-version") == "2023-06-01")
+    assert(wire_hdr(ah, "anthropic-beta") == "interleaved-thinking-2025-05-14")
+    assert(wire_hdr(ah, "x-custom") == "yes")
+    assert(wire_hdr(ah, "x-session") == "m")
+    assert(wire_hdr(ah, "authorization") == "")
+
+    a.thinking = .Off
+    assert(wire_hdr(header_pairs(a, true), "anthropic-beta") == "")
+
+    a.protocol = .Responses
+    a.plan = .Some(.ChatGpt)
+    let ph = header_pairs(a, true)
+    assert(wire_hdr(ph, "authorization") == "")
+    a.plan = .Some(.Grok)
+    assert(wire_hdr(header_pairs(a, true), "authorization") == "")
+}
+
+test "wire openai prepared body and immutability" {
+    let model = killi.core.ResolvedModel {
+        alias: "m",
+        model: "gpt-test",
+        protocol: .OpenAi,
+        base_url: "https://api.example.com/v1",
+        api_key: "k",
+        tool_names: wire_tmap([("bash", "run_command")]),
+    }
+    let messages = wire_tarr(r#"[{"role":"system","content":"rules"},{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]},{"role":"assistant","content":"on it","tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{\"cmd\":\"ls\"}"}}]},{"role":"tool","tool_call_id":"c1","content":"out"}]"#)
+    let before = std.json.encode(wire_arr(messages))
+    let sent = wire_tj(encode_request(model, messages, [wire_tspec("bash")], true)?)
+    assert(sent.get("model")?.as_str() == .Some("gpt-test"))
+    assert(sent.get("stream")?.as_bool() == .Some(true))
+    assert(sent.get("stream_options")?.get("include_usage")?.as_bool() == .Some(true))
+    assert(sent.get("prompt_cache_key")?.as_str() == .Some("m"))
+    let body_msgs = wire_list_vec(sent.get("messages")?)
+    assert(body_msgs.len() == 4)
+    let user_parts = wire_list_vec(killi.core.jget(body_msgs[1], "content"))
+    assert(user_parts.len() == 2)
+    assert(killi.core.jstr(user_parts[1], "text") == IMAGE_OMITTED)
+    assert(killi.core.jstr(user_parts[1], "type") == "text")
+    let call = wire_list_vec(killi.core.jget(body_msgs[2], "tool_calls"))[0]
+    assert(killi.core.jstr(killi.core.jget(call, "function"), "name") == "run_command")
+    assert(killi.core.jstr(call, "id") == "c1")
+    let tools = wire_list_vec(killi.core.jget(sent, "tools"))
+    assert(killi.core.jstr(killi.core.jget(tools[0], "function"), "name") == "run_command")
+    assert(std.json.encode(wire_arr(messages)) == before)
+    assert(encode_request(model, messages, [wire_tspec("bash")], true)? == encode_request(model, messages, [wire_tspec("bash")], true)?)
+}
+
+test "wire openai max token field variants and caps" {
+    let m = wire_tmodel(.OpenAi)
+    m.max_output = .Some(2000)
+    m.context_window = .Some(2000)
+    let msgs = wire_tarr(r#"[{"role":"user","content":"hello"},{"role":"assistant","reasoning_content":"plan","content":"ok"}]"#)
+    let b = wire_tj(encode_request(m, msgs, [], true)?)
+    let mt = b.get("max_tokens")?.as_u64() ?? 0
+    assert(mt > 0 && mt < 2000)
+    assert(!wire_has(b, "max_completion_tokens"))
+    assert(killi.core.jstr(wire_list_vec(b.get("messages")?)[1], "reasoning_content") == "plan")
+
+    m.model = "gpt-5"
+    let b5 = wire_tj(encode_request(m, msgs, [], true)?)
+    assert(wire_has(b5, "max_completion_tokens"))
+    assert(!wire_has(b5, "max_tokens"))
+
+    m.model = "o3-mini"
+    assert(wire_has(wire_tj(encode_request(m, msgs, [], true)?), "max_completion_tokens"))
+    m.model = "openai"
+    let bo = wire_tj(encode_request(m, msgs, [], true)?)
+    assert(wire_has(bo, "max_tokens"))
+    assert(!wire_has(bo, "max_completion_tokens"))
+}
+
+test "wire openai thinking effort rules and reasoning replay" {
+    let m = wire_tmodel(.OpenAi)
+    m.thinking = .On
+    let plain = wire_tarr(r#"[{"role":"user","content":"hi"}]"#)
+    assert(!wire_has(wire_tj(encode_request(m, plain, [], true)?), "reasoning_effort"))
+    let has_r = wire_tarr(r#"[{"role":"user","content":"hi"},{"role":"assistant","reasoning_content":""}]"#)
+    assert(wire_tj(encode_request(m, has_r, [], true)?).get("reasoning_effort")?.as_str() == .Some("medium"))
+    m.thinking = .Effort { effort: "low" }
+    assert(wire_tj(encode_request(m, plain, [], true)?).get("reasoning_effort")?.as_str() == .Some("low"))
+
+    let replay = wire_tarr(r#"[{"role":"assistant","content":"ok","reasoning_items":[{"type":"summary","index":0,"summary":"plan"},{"type":"encrypted","index":0,"data":"cipher"},{"type":"reasoning.text","index":0,"text":"keep"},{"type":"reasoning","encrypted_content":"responses-only"}]}]"#)
+    let body = wire_tj(encode_request(m, replay, [], true)?)
+    let msg = wire_list_vec(body.get("messages")?)[0]
+    assert(!wire_has(msg, "reasoning_items"))
+    let details = wire_list_vec(killi.core.jget(msg, "reasoning_details"))
+    assert(details.len() == 3)
+    assert(!wire_has(details[0], "index"))
+    assert(!wire_has(details[1], "index"))
+    assert(details[2].get("index")?.as_u64() == .Some(0))
+    assert(wire_has(replay[0], "reasoning_items"))
+}
+
+test "wire gemini signatures and prompt cache key rules" {
+    let hist = wire_tarr(r#"[{"role":"assistant","tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":"{}"},"extra_content":{"google":{"thought_signature":"sig-a"}}},{"id":"b","function":{"name":"read","arguments":"{}"}}]}]"#)
+    let gm = wire_tmodel(.OpenAi)
+    gm.base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+    let gb = wire_tj(encode_request(gm, hist, [], true)?)
+    assert(!wire_has(gb, "prompt_cache_key"))
+    let gcalls = wire_list_vec(wire_list_vec(gb.get("messages")?)[0].get("tool_calls")?)
+    assert(gcalls[0].get("extra_content")?.get("google")?.get("thought_signature")?.as_str() == .Some("sig-a"))
+    assert(!wire_has(gcalls[1], "extra_content"))
+
+    let non_gem = wire_tmodel(.OpenAi)
+    let nb = wire_tj(encode_request(non_gem, hist, [], true)?)
+    assert(nb.get("prompt_cache_key")?.as_str() == .Some("m"))
+    let ncalls = wire_list_vec(wire_list_vec(nb.get("messages")?)[0].get("tool_calls")?)
+    assert(!wire_has(ncalls[0], "extra_content"))
+
+    let fresh = wire_tarr(r#"[{"role":"assistant","tool_calls":[{"id":"a","function":{"name":"read","arguments":"{}"}}]}]"#)
+    let fb = wire_tj(encode_request(gm, fresh, [], true)?)
+    let fcall = wire_list_vec(wire_list_vec(fb.get("messages")?)[0].get("tool_calls")?)[0]
+    assert(fcall.get("extra_content")?.get("google")?.get("thought_signature")?.as_str() == .Some("skip_thought_signature_validator"))
+}
+
+test "wire gemini host detection exact" {
+    assert(wire_is_gemini("https://generativelanguage.googleapis.com/v1beta/openai"))
+    assert(wire_is_gemini("https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/l/endpoints/openapi"))
+    assert(!wire_is_gemini("https://api.openai.com/v1"))
+    assert(!wire_is_gemini("https://evil.example/generativelanguage.googleapis.com"))
+    assert(!wire_is_gemini(""))
+}
+
+test "wire cache breakpoints system and newest message" {
+    let m = wire_tmodel(.OpenAi)
+    m.cache_control = true
+    let hist = wire_tarr(r#"[{"role":"system","content":"rules"},{"role":"user","content":"run it"},{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"bash","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c","content":"done"}]"#)
+    let body = wire_tj(encode_request(m, hist, [], true)?)
+    let ms = wire_list_vec(body.get("messages")?)
+    let s0 = ms[0].get("content")?
+    assert(s0.is_array())
+    assert(wire_list_vec(s0)[0].get("cache_control")?.get("type")?.as_str() == .Some("ephemeral"))
+    assert(ms[1].get("content")?.as_str() == .Some("run it"))
+    assert(ms[2].get("content")?.is_null())
+    assert(wire_list_vec(ms[3].get("content")?)[0].get("cache_control")?.get("type")?.as_str() == .Some("ephemeral"))
+    assert(hist[0].get("content")?.as_str() == .Some("rules"))
+
+    let m2 = wire_tmodel(.OpenAi)
+    m2.cache_control = true
+    m2.capabilities.image_in = true
+    let one = wire_tarr(r#"[{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA"}}]}]"#)
+    let ob = wire_tj(encode_request(m2, one, [], true)?)
+    let parts = wire_list_vec(wire_list_vec(ob.get("messages")?)[0].get("content")?)
+    assert(wire_has(parts[0], "cache_control"))
+    assert(!wire_has(parts[1], "cache_control"))
+}
+
+test "wire capability validation refuses new images and missing tool use" {
+    let m = wire_tmodel(.OpenAi)
+    let new_img = wire_tarr(r#"[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA"}}]}]"#)
+    assert((try encode_request(m, new_img, [], true)).is_err())
+
+    let hist = wire_tarr(r#"[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:old"}}]},{"role":"assistant","content":"seen"},{"role":"user","content":"continue"}]"#)
+    let b = wire_tj(encode_request(m, hist, [], true)?)
+    let p0 = wire_list_vec(wire_list_vec(b.get("messages")?)[0].get("content")?)[0]
+    assert(killi.core.jstr(p0, "text") == IMAGE_OMITTED)
+
+    let no_tools = wire_tmodel(.OpenAi)
+    no_tools.capabilities.tool_use = false
+    assert((try encode_request(no_tools, hist, [wire_tspec("bash")], true)).is_err())
+
+    let no_think = wire_tmodel(.OpenAi)
+    no_think.capabilities.thinking = false
+    no_think.thinking = .On
+    assert((try encode_request(no_think, hist, [], true)).is_err())
+}
+
+test "wire history repair call arguments and exact openai ids" {
+    let m = wire_tmodel(.OpenAi)
+    let long_id = "call_1__thought__plus/="
+    let hist = wire_tarr(r#"[{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":""}},{"id":"c2","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}},{"id":"c3","type":"function","function":{"name":"write","arguments":"{\"path\":\"a\",\"content\":\"fn ma"}}]}]"#)
+    let body = wire_tj(encode_request(m, hist, [], true)?)
+    let s = std.json.encode(body)
+    assert(!s.contains("fn ma"))
+    assert(!s.contains(long_id))
+    let tc = wire_list_vec(wire_list_vec(body.get("messages")?)[0].get("tool_calls")?)
+    assert(tc[0].get("function")?.get("arguments")?.as_str() == .Some("{}"))
+    assert(tc[1].get("function")?.get("arguments")?.as_str() == .Some(r#"{"path":"a"}"#))
+    assert(tc[2].get("function")?.get("arguments")?.as_str() == .Some("{}"))
+}
+
+test "wire wire_id and argument helpers match Rust rules" {
+    assert(wire_id("toolu_01AbC-9") == "toolu_01AbC-9")
+    let pad = "x".repeat(80)
+    let a = "${pad}+a"
+    let b = "${pad}+b"
+    assert(wire_id(a) != wire_id(b))
+    assert(wire_id(a).len() <= 64)
+    assert(wire_id(a) == wire_id(a))
+    assert(wire_id("functions.read:0") != wire_id("functions_read_0"))
+    assert(wire_id("").len() > 1)
+    assert(wire_arguments_valid("{}"))
+    assert(!wire_arguments_valid(""))
+    assert(wire_json_arguments("bad") == "{}")
+    assert(wire_arguments_object("[1]").is_object())
+}
+
+test "wire drops signed thinking versions" {
+    assert(drops_signed_thinking("claude-opus-4-6"))
+    assert(drops_signed_thinking("anthropic/claude-sonnet-5-1"))
+    assert(!drops_signed_thinking("claude-sonnet-4-5-20250929"))
+    assert(!drops_signed_thinking("kimi-k2-0905-preview"))
+    assert(!drops_signed_thinking("MiniMax-M3.1-Flash"))
+}

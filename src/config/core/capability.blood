@@ -1,0 +1,246 @@
+namespace killi.config
+
+@derive(Copy, Eq)
+pub enum Surface {
+    Root,
+    Subagent,
+    Advisor,
+    Pair,
+    Utility,
+}
+
+@derive(Copy, Eq)
+pub enum Feature {
+    Fast,
+    Persistent,
+}
+
+pub struct ModelCapabilities {
+    pub names: Vec<str> = []
+    pub patch: killi.core.CapabilityPatch = killi.core.CapabilityPatch {}
+}
+
+pub fn cfgc_opt_bool_or(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+    match a { .Some(v) => .Some(v), .None => b }
+}
+
+pub fn cfgc_opt_support_or(a: Option<killi.core.Support>, b: Option<killi.core.Support>) -> Option<killi.core.Support> {
+    match a { .Some(v) => .Some(v), .None => b }
+}
+
+pub fn capc_has_name(names: Vec<str>, wanted: str) -> bool {
+    for name in names {
+        if name == wanted { return true }
+    }
+    false
+}
+
+pub fn cap_support_from_toml(v: toml.Value) -> Option<killi.core.Support> fails { killi.core.Error } {
+    match v {
+        .Bool { v: b } => {
+            if b { return .Some(.Supported) }
+            return .Some(.Unsupported)
+        },
+        .Str { v: s } => {
+            if s == "supported" { return .Some(.Supported) }
+            if s == "unsupported" { return .Some(.Unsupported) }
+            if s == "unknown" { return .Some(.Unknown) }
+            fail killi.core.Error.invalid("unknown capability support `${s}`, expected supported, unsupported or unknown")
+        },
+        _ => fail killi.core.Error.invalid("capability support must be a boolean or supported, unsupported, unknown"),
+    }
+}
+
+pub fn cap_patch_from_names(names: Vec<str>) -> killi.core.CapabilityPatch {
+    let tool_use: Option<bool> = if capc_has_name(names, "tool_use_unsupported") {
+        .Some(false)
+    } else if capc_has_name(names, "tool_use") {
+        .Some(true)
+    } else { .None }
+    let image_in: Option<bool> = if capc_has_name(names, "image_in_unsupported") {
+        .Some(false)
+    } else if capc_has_name(names, "image_in") {
+        .Some(true)
+    } else { .None }
+    let thinking: Option<bool> = if capc_has_name(names, "thinking_unsupported") {
+        .Some(false)
+    } else if capc_has_name(names, "thinking") {
+        .Some(true)
+    } else { .None }
+    let always_thinking: Option<bool> = if capc_has_name(names, "always_thinking_unsupported") {
+        .Some(false)
+    } else if capc_has_name(names, "always_thinking") {
+        .Some(true)
+    } else { .None }
+    let fast: Option<killi.core.Support> = if capc_has_name(names, "fast_unsupported") {
+        .Some(.Unsupported)
+    } else if capc_has_name(names, "fast_unknown") {
+        .Some(.Unknown)
+    } else if capc_has_name(names, "fast") || capc_has_name(names, "fast_supported") {
+        .Some(.Supported)
+    } else { .None }
+    let persistent: Option<killi.core.Support> = if capc_has_name(names, "persistent_unsupported") {
+        .Some(.Unsupported)
+    } else if capc_has_name(names, "persistent_unknown") {
+        .Some(.Unknown)
+    } else if capc_has_name(names, "persistent") || capc_has_name(names, "persistent_supported") {
+        .Some(.Supported)
+    } else { .None }
+    killi.core.CapabilityPatch {
+        tool_use,
+        image_in,
+        thinking,
+        always_thinking,
+        fast,
+        persistent,
+    }
+}
+
+pub fn cap_toml_bool(t: toml.Value, key: str) -> Option<bool> fails { killi.core.Error } {
+    let raw = t.get(key)
+    if raw is .None { return .None }
+    match raw {
+        .Some(v) => match v {
+            .Bool { v: b } => .Some(b),
+            _ => fail killi.core.Error.invalid("invalid type: expected a boolean for `${key}`"),
+        },
+        .None => .None,
+    }
+}
+
+pub fn cap_patch_from_table(t: toml.Value) -> killi.core.CapabilityPatch fails { killi.core.Error } {
+    killi.core.CapabilityPatch {
+        tool_use: cap_toml_bool(t, "tool_use")?,
+        image_in: cap_toml_bool(t, "image_in")?,
+        thinking: cap_toml_bool(t, "thinking")?,
+        always_thinking: cap_toml_bool(t, "always_thinking")?,
+        fast: match t.get("fast") { .Some(v) => cap_support_from_toml(v)?, .None => .None },
+        persistent: match t.get("persistent") { .Some(v) => cap_support_from_toml(v)?, .None => .None },
+    }
+}
+
+pub fn cap_patch_overlay(earlier: killi.core.CapabilityPatch, later: killi.core.CapabilityPatch) -> killi.core.CapabilityPatch {
+    killi.core.CapabilityPatch {
+        tool_use: cfgc_opt_bool_or(later.tool_use, earlier.tool_use),
+        image_in: cfgc_opt_bool_or(later.image_in, earlier.image_in),
+        thinking: cfgc_opt_bool_or(later.thinking, earlier.thinking),
+        always_thinking: cfgc_opt_bool_or(later.always_thinking, earlier.always_thinking),
+        fast: cfgc_opt_support_or(later.fast, earlier.fast),
+        persistent: cfgc_opt_support_or(later.persistent, earlier.persistent),
+    }
+}
+
+fn capc_json_support(v: std.json.Value) -> Option<killi.core.Support> {
+    if v is .Bool {
+        let b = v.as_bool() ?? false
+        if b { return .Some(.Supported) }
+        return .Some(.Unsupported)
+    }
+    if v is .Str {
+        let s = v.as_str() ?? ""
+        if s == "supported" { return .Some(.Supported) }
+        if s == "unsupported" { return .Some(.Unsupported) }
+        if s == "unknown" { return .Some(.Unknown) }
+        return .None
+    }
+    if v.is_object() {
+        if killi.core.jget(v, "supported").as_bool() is .Some(true) {
+            return .Some(.Supported)
+        }
+        if killi.core.jget(v, "supported").as_bool() is .Some(false) {
+            return .Some(.Unsupported)
+        }
+    }
+    .None
+}
+
+fn capc_catalog_lookup(entry: std.json.Value, name: str) -> Option<killi.core.Support> {
+    let direct = capc_json_support(killi.core.jget(entry, name))
+    if direct.is_some() { return direct }
+    let from_caps = capc_json_support(killi.core.jget(killi.core.jget(entry, "capabilities"), name))
+    if from_caps.is_some() { return from_caps }
+    capc_json_support(killi.core.jget(killi.core.jget(entry, "features"), name))
+}
+
+pub fn cap_patch_from_catalog(entry: std.json.Value) -> killi.core.CapabilityPatch {
+    killi.core.CapabilityPatch {
+        fast: capc_catalog_lookup(entry, "fast"),
+        persistent: capc_catalog_lookup(entry, "persistent"),
+    }
+}
+
+pub fn model_capabilities_from_toml(v: toml.Value) -> ModelCapabilities fails { killi.core.Error } {
+    match v {
+        .Array { items } => {
+            let names: Vec<str> = []
+            for item in items {
+                match item {
+                    .Str { v: s } => names.push(s.clone()),
+                    _ => fail killi.core.Error.invalid("invalid type: expected a string in capabilities"),
+                }
+            }
+            let patch = cap_patch_from_names(names)
+            ModelCapabilities { names, patch }
+        },
+        .Table { .. } => ModelCapabilities { names: [], patch: cap_patch_from_table(v)? },
+        _ => fail killi.core.Error.invalid("capabilities must be an array of names or a table"),
+    }
+}
+
+pub fn model_capabilities_resolved(m: ModelCapabilities, catalog: killi.core.CapabilityPatch) -> killi.core.Capabilities {
+    let base = killi.core.Capabilities {}
+    base.patch(catalog).patch(m.patch)
+}
+
+pub fn model_config_capabilities(m: killi.core.ModelConfig) -> killi.core.Capabilities {
+    let base = killi.core.Capabilities {}
+    base.patch(m.catalog_patch).patch(m.patch)
+}
+
+pub fn surface_needs_tools(s: Surface) -> bool {
+    match s { .Root | .Subagent | .Pair => true, _ => false }
+}
+
+pub fn surface_label(s: Surface) -> str {
+    match s {
+        .Root => "the root agent",
+        .Subagent => "subagents",
+        .Advisor => "the advisor",
+        .Pair => "pair agents",
+        .Utility => "utility requests",
+    }
+}
+
+pub fn feature_label(f: Feature) -> str {
+    match f { .Fast => "fast mode", .Persistent => "persistent mode" }
+}
+
+pub fn capabilities_supports(c: killi.core.Capabilities, s: Surface) -> bool {
+    if surface_needs_tools(s) { return c.tool_use }
+    true
+}
+
+pub fn capabilities_validate(c: killi.core.Capabilities, alias: str, s: Surface) fails { killi.core.Error } {
+    if capabilities_supports(c, s) { return }
+    fail killi.core.Error.invalid("model `${alias}` does not support tool use required for ${surface_label(s)}")
+}
+
+pub fn capabilities_validate_thinking(c: killi.core.Capabilities, alias: str, t: killi.core.Thinking) fails { killi.core.Error } {
+    let is_off = match t { .Off => true, _ => false }
+    if !is_off && !c.thinking {
+        fail killi.core.Error.invalid("model `${alias}` does not support thinking; use effort off")
+    }
+    if is_off && c.always_thinking {
+        fail killi.core.Error.invalid("model `${alias}` is always thinking; effort off is unavailable")
+    }
+}
+
+pub fn capabilities_require(c: killi.core.Capabilities, alias: str, f: Feature) fails { killi.core.Error } {
+    let support = match f { .Fast => c.fast, .Persistent => c.persistent }
+    let label = feature_label(f)
+    match support {
+        .Supported => return,
+        .Unsupported => fail killi.core.Error.invalid("model `${alias}` does not support ${label}"),
+        .Unknown => fail killi.core.Error.invalid("model `${alias}` has unknown ${label} support"),
+    }
+}

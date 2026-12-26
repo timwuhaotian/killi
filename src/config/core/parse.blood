@@ -1,0 +1,340 @@
+namespace killi.config
+
+pub fn cfgc_tget(v: toml.Value, key: str) -> Option<toml.Value> {
+    v.get(key)
+}
+
+pub fn cfgc_topt_str(v: toml.Value, key: str) -> Option<str> fails { killi.core.Error } {
+    match v.get(key) {
+        .None => .None,
+        .Some(val) => match val {
+            .Str { v: s } => .Some(s.clone()),
+            _ => fail killi.core.Error.invalid("invalid type: expected a string for `${key}`"),
+        },
+    }
+}
+
+pub fn cfgc_treq_str(v: toml.Value, key: str) -> str fails { killi.core.Error } {
+    match cfgc_topt_str(v, key)? {
+        .Some(s) => s,
+        .None => fail killi.core.Error.invalid("missing field `${key}`"),
+    }
+}
+
+pub fn cfgc_topt_u64(v: toml.Value, key: str) -> Option<u64> fails { killi.core.Error } {
+    match v.get(key) {
+        .None => .None,
+        .Some(val) => match val {
+            .Int { v: n } => {
+                if n < 0 { fail killi.core.Error.invalid("invalid value: integer `${n}`, expected non-negative integer for `${key}`") }
+                .Some(n.to_u64())
+            },
+            _ => fail killi.core.Error.invalid("invalid type: expected a non-negative integer for `${key}`"),
+        },
+    }
+}
+
+pub fn cfgc_topt_bool(v: toml.Value, key: str) -> Option<bool> fails { killi.core.Error } {
+    match v.get(key) {
+        .None => .None,
+        .Some(val) => match val {
+            .Bool { v: b } => .Some(b),
+            _ => fail killi.core.Error.invalid("invalid type: expected a boolean for `${key}`"),
+        },
+    }
+}
+
+pub fn cfgc_tstr_map(v: toml.Value, key: str) -> Map<str, str> fails { killi.core.Error } {
+    let out: Map<str, str> = Map.new()
+    let raw = match v.get(key) {
+        .None => return out,
+        .Some(val) => val,
+    }
+    match raw {
+        .Table { entries } => {
+            for e in entries {
+                match e.value {
+                    .Str { v: s } => out.insert(e.key.clone(), s.clone()),
+                    _ => fail killi.core.Error.invalid("invalid type: expected string values in `${key}`"),
+                }
+            }
+        },
+        _ => fail killi.core.Error.invalid("invalid type: expected a table for `${key}`"),
+    }
+    out
+}
+
+pub fn cfgc_tstr_vec(v: toml.Value, key: str) -> Vec<str> fails { killi.core.Error } {
+    let out: Vec<str> = []
+    let raw = match v.get(key) {
+        .None => return out,
+        .Some(val) => val,
+    }
+    match raw {
+        .Array { items } => {
+            for item in items {
+                match item {
+                    .Str { v: s } => out.push(s.clone()),
+                    _ => fail killi.core.Error.invalid("invalid type: expected a string in `${key}`"),
+                }
+            }
+        },
+        _ => fail killi.core.Error.invalid("invalid type: expected an array for `${key}`"),
+    }
+    out
+}
+
+pub fn cfgc_parse_compact_at(v: toml.Value) -> killi.core.CompactAt fails { killi.core.Error } {
+    match v {
+        .Int { v: n } => {
+            if n < 0 { fail killi.core.Error.invalid("compact_at must not be negative") }
+            return .Tokens { tokens: n.to_u64() }
+        },
+        .Str { v: s } => {
+            let trimmed = s.trim()
+            if !trimmed.ends_with("%") {
+                fail killi.core.Error.invalid("compact_at percentages must end with %, such as \"80%\"")
+            }
+            let digits = trimmed[0..trimmed.len() - 1].trim()
+            let parsed: Option<u64> = (try { std.num.parse_u64(digits)? }).ok()
+            let percent = match parsed {
+                .Some(n) => n,
+                .None => fail killi.core.Error.invalid("compact_at percentages must be whole numbers, such as \"80%\""),
+            }
+            if percent > 100 {
+                fail killi.core.Error.invalid("compact_at percentages must be at most 100%")
+            }
+            return .Percent { percent }
+        },
+        _ => fail killi.core.Error.invalid("invalid compact_at: expected a token count or a percentage such as \"80%\""),
+    }
+}
+
+pub fn cfgc_parse_provider(v: toml.Value) -> killi.core.ProviderConfig fails { killi.core.Error } {
+    killi.core.ProviderConfig {
+        kind: cfgc_treq_str(v, "type")?,
+        base_url: cfgc_topt_str(v, "base_url")?,
+        api_key: cfgc_topt_str(v, "api_key")?,
+        api_key_env: cfgc_topt_str(v, "api_key_env")?,
+        custom_headers: cfgc_tstr_map(v, "custom_headers")?,
+        tool_names: cfgc_tstr_map(v, "tool_names")?,
+        session_header: cfgc_topt_str(v, "session_header")?,
+        ca_file: cfgc_topt_str(v, "ca_file")?,
+    }
+}
+
+pub fn cfgc_parse_model(v: toml.Value) -> killi.core.ModelConfig fails { killi.core.Error } {
+    let patch = match v.get("capabilities") {
+        .None => killi.core.CapabilityPatch {},
+        .Some(val) => model_capabilities_from_toml(val)?.patch,
+    }
+    let catalog_patch = match v.get("catalog_capabilities") {
+        .None => killi.core.CapabilityPatch {},
+        .Some(val) => model_capabilities_from_toml(val)?.patch,
+    }
+    killi.core.ModelConfig {
+        provider: cfgc_treq_str(v, "provider")?,
+        model: cfgc_treq_str(v, "model")?,
+        max_context_size: cfgc_topt_u64(v, "max_context_size")?,
+        max_output_size: cfgc_topt_u64(v, "max_output_size")?,
+        patch,
+        catalog_patch,
+        protocol: cfgc_topt_str(v, "protocol")?,
+        base_url: cfgc_topt_str(v, "base_url")?,
+        cache_control: (cfgc_topt_bool(v, "cache_control")? ?? false),
+        default_effort: cfgc_topt_str(v, "default_effort")?,
+        support_efforts: cfgc_tstr_vec(v, "support_efforts")?,
+        display_name: cfgc_topt_str(v, "display_name")?,
+    }
+}
+
+fn cfgc_parse_agent(v: Option<toml.Value>) -> killi.core.AgentSettings fails { killi.core.Error } {
+    let a = match v {
+        .None => return killi.core.AgentSettings {},
+        .Some(val) => val,
+    }
+    let compact_at: Option<killi.core.CompactAt> = .None
+    if a.get("compact_at") is .Some(ca) {
+        compact_at = .Some(cfgc_parse_compact_at(ca)?)
+    }
+    let mode: Option<killi.core.Mode> = .None
+    let verbosity: Option<killi.core.Verbosity> = .None
+    if (cfgc_topt_str(a, "verbosity")?) is .Some(vb) {
+        match killi.core.Verbosity.parse(vb) {
+            .Some(parsed) => verbosity = .Some(parsed),
+            .None => fail killi.core.Error.invalid("unknown verbosity `${vb}`, expected `normal` or `ultra-concise`"),
+        }
+    }
+    if (cfgc_topt_str(a, "mode")?) is .Some(md) {
+        match killi.core.Mode.parse(md) {
+            .Some(m) => mode = .Some(m),
+            .None => match killi.core.Verbosity.parse(md) {
+                .Some(vb) => {
+                    if verbosity.is_none() { verbosity = .Some(vb) }
+                },
+                .None => fail killi.core.Error.invalid("unknown mode `${md}`, expected `focus` or `orchestrate`"),
+            },
+        }
+    }
+    let budget = killi.core.BudgetLimits {}
+    if cfgc_topt_u64(a, "max_turn_seconds")? is .Some(secs) {
+        if secs > 0 { budget.time_ms = secs * 1000 }
+    }
+    if cfgc_topt_u64(a, "max_turn_tokens")? is .Some(tokens) {
+        if tokens > 0 { budget.tokens = tokens }
+    }
+    if cfgc_topt_u64(a, "max_turn_requests")? is .Some(reqs) {
+        if reqs > 0 { budget.requests = reqs }
+    }
+    if cfgc_topt_u64(a, "max_turn_subagents")? is .Some(sub) {
+        if sub > 0 { budget.subagents = sub }
+    }
+    killi.core.AgentSettings {
+        compact_at,
+        plan_allow: cfgc_tstr_vec(a, "plan_allow")?,
+        notify_after: cfgc_topt_u64(a, "notify_after")?,
+        notify: cfgc_topt_bool(a, "notify")?,
+        swarm_parallel: cfgc_topt_u64(a, "swarm_parallel")?,
+        subagent_timeout: cfgc_topt_u64(a, "subagent_timeout")?,
+        swarm: cfgc_topt_bool(a, "swarm")?,
+        verbosity,
+        mode,
+        peers: cfgc_topt_bool(a, "peers")?,
+        max_steps: cfgc_topt_u64(a, "max_steps")?,
+        max_steps_interactive: cfgc_topt_u64(a, "max_steps_interactive")?,
+        budget,
+    }
+}
+
+fn cfgc_parse_hooks(v: toml.Value) fails { killi.core.Error } {
+    match v {
+        .Table { entries } => {
+            for e in entries {
+                match e.value {
+                    .Array { items } => {
+                        for item in items {
+                            match item {
+                                .Table { .. } => {
+                                    let _ = cfgc_treq_str(item, "command")?
+                                },
+                                _ => fail killi.core.Error.invalid("invalid hook entry: expected a table"),
+                            }
+                        }
+                    },
+                    _ => fail killi.core.Error.invalid("invalid hooks: expected an array of hook tables"),
+                }
+            }
+        },
+        _ => fail killi.core.Error.invalid("invalid hooks: expected a table"),
+    }
+}
+
+pub fn cfgc_config_from_toml(root: toml.Value) -> killi.core.Config fails { killi.core.Error } {
+    let providers: Map<str, killi.core.ProviderConfig> = Map.new()
+    let models: Map<str, killi.core.ModelConfig> = Map.new()
+    if root.get("providers")is .Some(pv) {
+        match pv {
+            .Table { entries } => {
+                for e in entries { providers.insert(e.key.clone(), cfgc_parse_provider(e.value)?) }
+            },
+            _ => fail killi.core.Error.invalid("invalid type: expected a table for `providers`"),
+        }
+    }
+    if root.get("models")is .Some(mv) {
+        match mv {
+            .Table { entries } => {
+                for e in entries { models.insert(e.key.clone(), cfgc_parse_model(e.value)?) }
+            },
+            _ => fail killi.core.Error.invalid("invalid type: expected a table for `models`"),
+        }
+    }
+    let thinking_enabled: Option<bool> = match root.get("thinking") {
+        .None => .None,
+        .Some(tv) => cfgc_topt_bool(tv, "enabled")?,
+    }
+    let advisor_orchestrate = match cfgc_topt_bool(root, "advisor_orchestrate")? {
+        .Some(b) => b,
+        .None => true,
+    }
+    let skills_dirs: Vec<str> = []
+    let mcp_eager: Vec<str> = []
+    let mcp_json = std.json.Value.Null
+    if root.get("skills")is .Some(sv) {
+        skills_dirs = cfgc_tstr_vec(sv, "dirs")?
+    }
+    if root.get("mcp")is .Some(mcv) {
+        mcp_eager = cfgc_tstr_vec(mcv, "eager")?
+        mcp_json = killi.core.toml_to_json(mcv)
+    }
+    let prompt_system: Option<str> = .None
+    if root.get("prompt")is .Some(pv) { prompt_system = cfgc_topt_str(pv, "system")? }
+    let ui_theme: Option<str> = .None
+    let ui_fullscreen: Option<bool> = .None
+    let ui_recap: Option<bool> = .None
+    if root.get("ui")is .Some(uv) {
+        ui_theme = cfgc_topt_str(uv, "theme")?
+        ui_fullscreen = cfgc_topt_bool(uv, "fullscreen")?
+        ui_recap = cfgc_topt_bool(uv, "recap")?
+    }
+    let search_provider: Option<str> = .None
+    let search_url: Option<str> = .None
+    let search_api_key: Option<str> = .None
+    let search_api_key_env: Option<str> = .None
+    if root.get("search")is .Some(sv) {
+        search_provider = cfgc_topt_str(sv, "provider")?
+        search_url = cfgc_topt_str(sv, "url")?
+        search_api_key = cfgc_topt_str(sv, "api_key")?
+        search_api_key_env = cfgc_topt_str(sv, "api_key_env")?
+    }
+    let image_base_url: Option<str> = .None
+    let image_model: Option<str> = .None
+    let image_api_key: Option<str> = .None
+    let image_api_key_env: Option<str> = .None
+    let image_size: Option<str> = .None
+    if root.get("image")is .Some(iv) {
+        image_base_url = cfgc_topt_str(iv, "base_url")?
+        image_model = cfgc_topt_str(iv, "model")?
+        image_api_key = cfgc_topt_str(iv, "api_key")?
+        image_api_key_env = cfgc_topt_str(iv, "api_key_env")?
+        image_size = cfgc_topt_str(iv, "size")?
+    }
+    let hooks_json = std.json.Value.Null
+    if root.get("hooks")is .Some(hv) {
+        cfgc_parse_hooks(hv)?
+        hooks_json = killi.core.toml_to_json(hv)
+    }
+    let extra_json = std.json.Value.Null
+    if root.get("models_filter")is .Some(mfv) {
+        let ob = std.json.object()
+        ob.push("models_filter", killi.core.toml_to_json(mfv))
+        extra_json = ob.finish()
+    }
+    killi.core.Config {
+        default_model: cfgc_topt_str(root, "default_model")?,
+        backup_model: cfgc_topt_str(root, "backup_model")?,
+        advisor_model: cfgc_topt_str(root, "advisor_model")?,
+        advisor_orchestrate,
+        providers,
+        models,
+        thinking_enabled,
+        agent: cfgc_parse_agent(root.get("agent"))?,
+        skills_dirs,
+        mcp_eager,
+        prompt_system,
+        ui_theme,
+        ui_fullscreen,
+        ui_recap,
+        search_provider,
+        search_url,
+        search_api_key,
+        search_api_key_env,
+        image_base_url,
+        image_model,
+        image_api_key,
+        image_api_key_env,
+        image_size,
+        mcp: mcp_json,
+        hooks: hooks_json,
+        extra: extra_json,
+    }
+}

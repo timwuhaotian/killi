@@ -1,0 +1,52 @@
+namespace killi.tools
+
+pub fn tloc_first_bad_utf8(bytes: [u8]) -> u64 {
+    loop (i: u64 = 0) {
+        if i >= bytes.len() { break i }
+        let w = std.bytes.utf8_step(bytes, i) catch { std.Malformed { .. } => break i }
+        continue(i + w)
+    }
+}
+
+pub fn tloc_edit(ctx: killi.core.ToolContext, args: std.json.Value) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Env } {
+    let .Some(path) = killi.core.jstr_opt(args, "path") else {
+        return tloc_err("edit needs `path` and `edits`.")
+    }
+    let edits = match tloc_parse_edits(args) {
+        .Ok(list) => list,
+        .Err(message) => return tloc_err(message),
+    }
+    let full = tloc_resolve(ctx.cwd, path)
+    let .Some(st) = tloc_stat_follow(full) else {
+        return tloc_err("Could not read ${path}: I/O error. To create a file, use write.")
+    }
+    if st.kind != std.sys.FileKind.File {
+        return tloc_err("${path} is not a regular file (a device, FIFO or socket may block, or never end); edit only edits regular files. Use bash instead.")
+    }
+    if st.len > LOCAL_MAX_READ {
+        return tloc_err("${path} is ${st.len / (1024 * 1024)} MB, too large to edit whole. Edit part of it with bash (e.g. `sed -i`), or split it first.")
+    }
+    let bytes = std.sys.Fs.read(full) catch {
+        std.sys.IoError { .. } => return tloc_err("Could not read ${path}: I/O error. To create a file, use write."),
+    }
+    if tloc_is_binary(bytes) {
+        return tloc_err("${path} is a binary file; edit only works on text.")
+    }
+    if !std.bytes.is_valid_utf8(bytes) {
+        let bad = tloc_first_bad_utf8(bytes)
+        return tloc_err("${path} isn't valid UTF-8 (first bad byte at offset ${bad}); edit would rewrite bytes it can't show. Use bash (e.g. iconv) or write.")
+    }
+    let file = tloc_text_decode(bytes)
+    let applied = match tloc_apply(file.text, edits, path) {
+        .Ok(a) => a,
+        .Err(message) => return tloc_err(message),
+    }
+    let encoded = tloc_text_encode(file, applied.text)
+    if tloc_atomic_write_text(full, encoded) is .Some(msg) {
+        return tloc_err("Could not write ${path}: ${msg}")
+    }
+    let result = tloc_ok("Applied ${applied.count} replacement(s) to ${path}.")
+    result.brief = "+${applied.added} −${applied.removed}"
+    result.display = .Some(applied.diff)
+    result
+}

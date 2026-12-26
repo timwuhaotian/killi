@@ -1,0 +1,93 @@
+namespace killi.llm
+
+pub fn apply_sse_data(protocol: killi.core.Protocol, data: str, mut reply: killi.core.LlmReply, on_delta: (killi.core.Delta) -> ()) -> bool fails { killi.core.Error } {
+    wire_apply_sse(protocol, data, mut reply, on_delta, .None)?
+}
+
+pub fn apply_sse_for_model(model: killi.core.ResolvedModel, data: str, mut reply: killi.core.LlmReply, on_delta: (killi.core.Delta) -> ()) -> bool fails { killi.core.Error } {
+    wire_apply_sse(model.protocol, data, mut reply, on_delta, .Some(model.clone()))?
+}
+
+priv fn wire_apply_sse(protocol: killi.core.Protocol, data: str, mut reply: killi.core.LlmReply, on_delta: (killi.core.Delta) -> (), model: Option<killi.core.ResolvedModel>) -> bool fails { killi.core.Error } {
+    let trimmed = data.trim()
+    let payload = if trimmed.starts_with("data:") { trimmed[5..].trim() } else { trimmed }
+    let before_calls = reply.tool_calls.len()
+    let before_reasoning_items = reply.reasoning_items.len()
+    if payload.is_empty() { return false }
+    if payload == "[DONE]" {
+        if protocol is .OpenAi {
+            let fin = wire_oai_finish(mut reply)?
+            if model is .Some(m) { wire_map_new_names(mut reply, 0, m.tool_names) }
+            return fin
+        }
+        reply.tool_calls = wire_repair_call_list(reply.tool_calls)
+        if protocol is .Anthropic || protocol is .Responses { reply.reasoning_key = "" }
+        return true
+    }
+    let event = match wire_parse(payload) {
+        .Some(v) => v,
+        .None => {
+            if payload.starts_with("{") || payload.starts_with("[") {
+                fail killi.core.Error.json("malformed SSE JSON: ${wire_truncate(payload, 200)}")
+            }
+            return false
+        },
+    }
+    if !event.is_object() { return false }
+    let done = match protocol {
+        .OpenAi => {
+            wire_openai_sse(event, mut reply, on_delta)?
+            if reply.finish_reason.is_some() { let _ = wire_oai_finish(mut reply)? }
+            false
+        },
+        .Anthropic => wire_anthropic_sse(event, mut reply, on_delta)?,
+        .Responses => wire_responses_sse(event, mut reply, on_delta)?,
+        .CommandCode => wire_cc_sse(event, mut reply, on_delta)?,
+    }
+    if model is .Some(m) {
+        if protocol is .OpenAi {
+            if reply.finish_reason.is_some() || done { wire_map_new_names(mut reply, 0, m.tool_names) }
+        } else {
+            wire_map_new_names(mut reply, before_calls, m.tool_names)
+        }
+        if protocol is .Responses { wire_stamp_origins(mut reply, before_reasoning_items, m.alias) }
+    }
+    if done {
+        if model is .Some(m) {
+            if !(protocol is .CommandCode) { wire_map_new_names(mut reply, 0, m.tool_names) }
+        }
+        return true
+    }
+    false
+}
+
+priv fn wire_map_new_names(mut reply: killi.core.LlmReply, from: u64, names: Map<str, str>) {
+    let calls: Vec<killi.core.ToolCall> = []
+    loop (i: u64 = 0) {
+        if i >= reply.tool_calls.len() { break }
+        let tc = reply.tool_calls[i].clone()
+        let mapped = if i >= from { wire_session_name(names, tc.name) } else { tc.name }
+        let tc2 = wire_copy_tool_name(tc, mapped)
+        calls.push(tc2)
+        continue(i + 1)
+    }
+    reply.tool_calls = calls
+}
+
+priv fn wire_copy_tool_name(move tc: killi.core.ToolCall, move name: str) -> killi.core.ToolCall {
+    killi.core.ToolCall { id: tc.id, name: name, arguments: tc.arguments, extra_content: tc.extra_content }
+}
+
+priv fn wire_stamp_origins(mut reply: killi.core.LlmReply, from: u64, origin: str) {
+    let items: Vec<std.json.Value> = []
+    loop (i: u64 = 0) {
+        if i >= reply.reasoning_items.len() { break }
+        let item = reply.reasoning_items[i].clone()
+        let updated = if i >= from && killi.core.jstr(item, "type") == "reasoning" && killi.core.jstr(item, "killi_origin").is_empty() {
+            wire_set(item, "killi_origin", .Str { value: origin.clone() })
+        } else { item }
+        items.push(updated)
+        continue(i + 1)
+    }
+    reply.reasoning_items = items
+}

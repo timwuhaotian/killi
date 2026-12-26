@@ -1,0 +1,593 @@
+namespace killi.config
+
+pub fn editt_toml_str_array(items: Vec<str>) -> toml.Value {
+    let vals: Vec<toml.Value> = []
+    for s in items { vals.push(toml.Value.Str { v: s.clone() }) }
+    toml.Value.Array { items: vals }
+}
+
+pub fn impt_json_obj_sorted_entries(v: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let m = impt_json_obj_map(v)
+    let ks = m.keys()
+    ks.sort()
+    let out: Vec<(str, std.json.Value)> = []
+    for k in ks {
+        match m.lookup(k) {
+            .Some(val) => out.push((k.clone(), val)),
+            .None => {},
+        }
+    }
+    out
+}
+
+fn impt_rfind_opt(s: str, needle: str) -> Option<u64> {
+    let at = s.rfind(needle) catch { std.NotFound { .. } => return .None }
+    .Some(at)
+}
+
+fn impt_zip_slash(a: Option<str>, b: Option<str>) -> Option<str> {
+    match a {
+        .Some(x) => match b {
+            .Some(y) => Option.Some("${x}/${y}"),
+            .None => Option.None,
+        },
+        .None => Option.None,
+    }
+}
+
+fn impt_opt_or(a: Option<str>, b: Option<str>) -> Option<str> {
+    match a {
+        .Some(v) => Option.Some(v.clone()),
+        .None => b.clone(),
+    }
+}
+
+fn impt_opencode_protocol(npm: Option<str>) -> str {
+    match npm {
+        .Some(n) => if n == "@ai-sdk/anthropic" { "anthropic" } else { "openai" },
+        .None => "openai",
+    }
+}
+
+fn impt_opencode_key(provider: std.json.Value, auth: std.json.Value, name: str) -> Option<str> {
+    let options = killi.core.jget(provider, "options")
+    match impt_jstr(options, "apiKey") {
+        .Some(k) => return Option.Some(k),
+        .None => {},
+    }
+    let entry = killi.core.jget(auth, name)
+    match impt_jstr(entry, "type") {
+        .Some(t) => if t == "api" { impt_jstr(entry, "key") } else { Option.None },
+        .None => Option.None,
+    }
+}
+
+pub fn import_opencode_build(config: std.json.Value, auth: std.json.Value, dst_dir: str) -> ImportReport fails { killi.core.Error } {
+    let prov_items = impt_json_obj_sorted_entries(killi.core.jget(config, "provider"))
+    if !(killi.core.jget(config, "provider") is .Object) {
+        fail killi.core.Error.invalid("no providers in opencode config")
+    }
+    let p_entries: Vec<toml.Entry> = []
+    let m_entries: Vec<toml.Entry> = []
+    let skipped: Vec<str> = []
+    for item in prov_items {
+        let name = item.0.clone()
+        let provider = item.1.clone()
+        let key = match impt_opencode_key(provider, auth, name) {
+            .Some(k) => k,
+            .None => {
+                skipped.push(name)
+                continue
+            },
+        }
+        let listed = impt_json_obj_sorted_entries(killi.core.jget(provider, "models"))
+        if listed.len() == 0 {
+            skipped.push(name)
+            continue
+        }
+        let npm = impt_jstr(provider, "npm")
+        let proto = impt_opencode_protocol(npm)
+        let fields: Vec<toml.Entry> = [toml.Entry { key: "type", value: editt_toml_str(proto) }]
+        match impt_jstr(killi.core.jget(provider, "options"), "baseURL") {
+            .Some(u) => fields.push(toml.Entry { key: "base_url", value: editt_toml_str(u) }),
+            .None => {},
+        }
+        fields.push(toml.Entry { key: "api_key", value: editt_toml_str(key) })
+        p_entries.push(toml.Entry { key: name.clone(), value: editt_toml_tbl(fields) })
+
+        for lm in listed {
+            let id = lm.0.clone()
+            let model = lm.1.clone()
+            let mf: Vec<toml.Entry> = [
+                toml.Entry { key: "provider", value: editt_toml_str(name) },
+                toml.Entry { key: "model", value: editt_toml_str(id) },
+            ]
+            let limits = killi.core.jget(model, "limit")
+            match impt_ju64(limits, "context") {
+                .Some(c) => mf.push(toml.Entry { key: "max_context_size", value: editt_toml_u64(c) }),
+                .None => {},
+            }
+            match impt_ju64(limits, "output") {
+                .Some(o) => mf.push(toml.Entry { key: "max_output_size", value: editt_toml_u64(o) }),
+                .None => {},
+            }
+            let caps: Vec<str> = []
+            if impt_jbool(model, "reasoning") == .Some(true) { caps.push("thinking") }
+            if impt_jbool(model, "attachment") == .Some(true) { caps.push("image_in") }
+            if caps.len() > 0 { mf.push(toml.Entry { key: "capabilities", value: editt_toml_str_array(caps) }) }
+            m_entries.push(toml.Entry { key: "${name}/${id}", value: editt_toml_tbl(mf) })
+        }
+    }
+    if p_entries.len() == 0 {
+        fail killi.core.Error.invalid("opencode's config has no provider with an API key and models to import")
+    }
+    let msorted = editt_toml_sorted_entries(m_entries)
+    let configured = impt_jstr(config, "model")
+    let default_alias: Option<str> = match configured {
+        .Some(c) => {
+            let found = false
+            for e in msorted { if e.key == c { found = true } }
+            if found { Option.Some(c.clone()) } else if msorted.len() > 0 { Option.Some(msorted[0].key.clone()) } else { Option.None }
+        },
+        .None => if msorted.len() > 0 { Option.Some(msorted[0].key.clone()) } else { Option.None },
+    }
+    let notes: Vec<str> = []
+    let out_entries: Vec<toml.Entry> = []
+    match default_alias {
+        .Some(alias) => {
+            out_entries.push(toml.Entry { key: "default_model", value: editt_toml_str(alias) })
+            let same = match configured { .Some(c) => c == alias, .None => false }
+            if !same {
+                let shown = match configured { .Some(c) => c.clone(), .None => "(none)" }
+                notes.push("opencode's default model ${shown} wasn't imported, so `${alias}` is the default")
+            }
+        },
+        .None => {},
+    }
+    let provider_count = p_entries.len()
+    let model_count = msorted.len()
+    out_entries.push(toml.Entry { key: "providers", value: editt_toml_tbl(p_entries) })
+    out_entries.push(toml.Entry { key: "models", value: editt_toml_tbl(msorted) })
+    if skipped.len() > 0 {
+        notes.push("Skipped providers without an API key (opencode OAuth, or no models): ${std.text.join(skipped, ", ")}")
+    }
+
+    let servers: Map<str, std.json.Value> = Map.new()
+    for item in impt_json_obj_sorted_entries(killi.core.jget(config, "mcp")) {
+        let name = item.0.clone()
+        let server = item.1.clone()
+        if impt_jbool(server, "enabled") == .Some(false) { continue }
+        let em: Map<str, std.json.Value> = Map.new()
+        let did_cmd = false
+        match killi.core.jget(server, "command") {
+            .List { items } => {
+                if items.len() > 0 {
+                    em.insert("command", items[0].clone())
+                    let args: Vec<std.json.Value> = []
+                    loop (i: u64 = 1) {
+                        if i >= items.len() { break }
+                        match items[i] {
+                            .Str { .. } => args.push(items[i].clone()),
+                            _ => {},
+                        }
+                        continue(i + 1)
+                    }
+                    if args.len() > 0 { em.insert("args", editt_json_array(args)) }
+                    did_cmd = true
+                }
+            },
+            _ => {},
+        }
+        if !did_cmd {
+            match impt_jstr(server, "url") {
+                .Some(u) => em.insert("url", std.json.Value.Str { value: u }),
+                .None => {},
+            }
+        }
+        if em.len() > 0 { servers.insert(name, editt_jmap_to_obj(em)) }
+    }
+
+    let cfg_path = std.path.join(dst_dir, "config.toml")
+    ImportReport {
+        config_text: editt_toml_doc(editt_toml_tbl(out_entries)),
+        mcp_text: impt_mcp_json_string(servers),
+        mcp_is_raw_copy: false,
+        summary: "Imported ${provider_count} providers and ${model_count} models into ${cfg_path}",
+        notes: notes,
+        skipped: skipped,
+        provider_count: provider_count,
+        model_count: model_count,
+    }
+}
+
+pub fn import_opencode_from(config_path: str, auth_path: str, dst_dir: str, force: bool) -> ImportReport needs { std.sys.Fs } fails { killi.core.Error } {
+    let config = match impt_read_json(config_path)? {
+        .Some(c) => c,
+        .None => fail killi.core.Error.invalid("no opencode config at ${config_path} to import"),
+    }
+    let auth = match impt_read_json(auth_path)? {
+        .Some(a) => a,
+        .None => std.json.Value.Null,
+    }
+    if !(killi.core.jget(config, "provider") is .Object) {
+        fail killi.core.Error.invalid("no providers in ${config_path}")
+    }
+    let rep = import_opencode_build(config, auth, dst_dir)?
+    import_write_report(rep, dst_dir, force, .None)?
+}
+
+pub fn import_opencode(force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let home = killi.core.home_dir()
+    import_opencode_from(
+        std.path.join(home, ".config/opencode/opencode.json"),
+        std.path.join(home, ".local/share/opencode/auth.json"),
+        killi.core.killi_home(),
+        force,
+    )?
+}
+
+struct ImptPiModel {
+    id: str,
+    api: Option<str>,
+    base_url: Option<str>,
+    context: Option<u64>,
+    output: Option<u64>,
+    reasoning: bool,
+    image: bool,
+}
+
+fn impt_pi_protocol(api: Option<str>) -> str {
+    match api {
+        .Some(a) => {
+            if a == "openai-responses" || a == "openai-codex-responses" || a == "azure-openai-responses" {
+                return "openai_responses"
+            }
+            if a == "anthropic-messages" { return "anthropic" }
+            "openai"
+        },
+        .None => "openai",
+    }
+}
+
+fn impt_pi_models(provider: std.json.Value, catalog: std.json.Value) -> Vec<ImptPiModel> {
+    let inline = killi.core.jget(provider, "models")
+    let listed: Vec<std.json.Value> = match inline {
+        .List { items } => {
+            if items.len() > 0 {
+                let v: Vec<std.json.Value> = []
+                loop (i: u64 = 0) {
+                    if i >= items.len() { break }
+                    v.push(items[i].clone())
+                    continue(i + 1)
+                }
+                v
+            } else {
+                impt_pi_catalog_items(catalog)
+            }
+        },
+        _ => impt_pi_catalog_items(catalog),
+    }
+    let out: Vec<ImptPiModel> = []
+    for m in listed {
+        match impt_jstr(m, "id") {
+            .Some(id) => {
+                let image = match killi.core.jget(m, "input") {
+                    .List { items } => {
+                        let found = false
+                        loop (i: u64 = 0) {
+                            if i >= items.len() { break }
+                            match items[i] { .Str { value: s } => { if s == "image" { found = true } }, _ => {} }
+                            continue(i + 1)
+                        }
+                        found
+                    },
+                    _ => false,
+                }
+                out.push(ImptPiModel {
+                    id: id,
+                    api: impt_jstr(m, "api"),
+                    base_url: impt_jstr(m, "baseUrl"),
+                    context: impt_ju64(m, "contextWindow"),
+                    output: impt_ju64(m, "maxTokens"),
+                    reasoning: impt_jbool(m, "reasoning") == .Some(true),
+                    image: image,
+                })
+            },
+            .None => {},
+        }
+    }
+    out
+}
+
+fn impt_pi_catalog_items(catalog: std.json.Value) -> Vec<std.json.Value> {
+    let v: Vec<std.json.Value> = []
+    match killi.core.jget(catalog, "models") {
+        .List { items } => {
+            loop (i: u64 = 0) {
+                if i >= items.len() { break }
+                v.push(items[i].clone())
+                continue(i + 1)
+            }
+        },
+        _ => {},
+    }
+    v
+}
+
+fn impt_pi_key_fields(provider: std.json.Value, is_omp: bool, env: Map<str, str>) -> Option<(str, str)> {
+    let raw = match impt_jstr(provider, "apiKey") {
+        .Some(r) => r,
+        .None => return Option.None,
+    }
+    if !is_omp { return Option.Some(("api_key", raw)) }
+    if raw.starts_with("!") { return Option.None }
+    if impt_env_get(env, raw).is_some() {
+        return Option.Some(("api_key_env", raw))
+    }
+    Option.Some(("api_key", raw))
+}
+
+fn impt_pi_shape(
+    providers_obj: std.json.Value,
+    catalog: std.json.Value,
+    configured: Option<str>,
+    effort: Option<str>,
+    source: str,
+    src_label: str,
+    dst_dir: str,
+    is_omp: bool,
+    env: Map<str, str>,
+) -> ImportReport fails { killi.core.Error } {
+    if !(providers_obj is .Object) { fail killi.core.Error.invalid("no providers in ${src_label}") }
+    let p_entries: Vec<toml.Entry> = []
+    let m_entries: Vec<toml.Entry> = []
+    let skipped: Vec<str> = []
+    for item in impt_json_obj_sorted_entries(providers_obj) {
+        let name = item.0.clone()
+        let provider = item.1.clone()
+        let key_pair = match impt_pi_key_fields(provider, is_omp, env) {
+            .Some(kp) => kp,
+            .None => {
+                skipped.push(name)
+                continue
+            },
+        }
+        let listed = impt_pi_models(provider, killi.core.jget(catalog, name))
+        if listed.len() == 0 {
+            skipped.push(name)
+            continue
+        }
+        let first_api = impt_opt_or(impt_jstr(provider, "api"), listed[0].api)
+        let kind = impt_pi_protocol(first_api)
+        let pfields: Vec<toml.Entry> = [toml.Entry { key: "type", value: editt_toml_str(kind) }]
+        let burl = impt_opt_or(impt_jstr(provider, "baseUrl"), listed[0].base_url)
+        match burl {
+            .Some(u) => pfields.push(toml.Entry { key: "base_url", value: editt_toml_str(u) }),
+            .None => {},
+        }
+        pfields.push(toml.Entry { key: key_pair.0.clone(), value: editt_toml_str(key_pair.1) })
+        match killi.core.jget(provider, "headers") {
+            .Object { .. } => {
+                let hm: Map<str, str> = Map.new()
+                let hobj = killi.core.jget(provider, "headers")
+                for hk in impt_json_obj_sorted_entries(hobj) {
+                    match hk.1 {
+                        .Str { value: hs } => hm.insert(hk.0.clone(), hs.clone()),
+                        _ => {},
+                    }
+                }
+                if hm.len() > 0 {
+                    let centries: Vec<toml.Entry> = []
+                    for ck in hm.keys() {
+                        match hm.lookup(ck) {
+                            .Some(cv) => centries.push(toml.Entry { key: ck.clone(), value: editt_toml_str(cv) }),
+                            .None => {},
+                        }
+                    }
+                    pfields.push(toml.Entry { key: "custom_headers", value: editt_toml_tbl(centries) })
+                }
+            },
+            _ => {},
+        }
+        p_entries.push(toml.Entry { key: name.clone(), value: editt_toml_tbl(pfields) })
+
+        for model in listed {
+            let mf: Vec<toml.Entry> = [
+                toml.Entry { key: "provider", value: editt_toml_str(name) },
+                toml.Entry { key: "model", value: editt_toml_str(model.id) },
+            ]
+            match model.api {
+                .Some(api) => {
+                    let protocol = impt_pi_protocol(Option.Some(api.clone()))
+                    if protocol != kind { mf.push(toml.Entry { key: "protocol", value: editt_toml_str(protocol) }) }
+                },
+                .None => {},
+            }
+            match model.context {
+                .Some(c) => mf.push(toml.Entry { key: "max_context_size", value: editt_toml_u64(c) }),
+                .None => {},
+            }
+            match model.output {
+                .Some(o) => mf.push(toml.Entry { key: "max_output_size", value: editt_toml_u64(o) }),
+                .None => {},
+            }
+            let caps: Vec<str> = []
+            if model.reasoning { caps.push("thinking") }
+            if model.image { caps.push("image_in") }
+            if caps.len() > 0 { mf.push(toml.Entry { key: "capabilities", value: editt_toml_str_array(caps) }) }
+            m_entries.push(toml.Entry { key: "${name}/${model.id}", value: editt_toml_tbl(mf) })
+        }
+    }
+    if p_entries.len() == 0 {
+        fail killi.core.Error.invalid("${source}'s config has no provider with an API key to import")
+    }
+    let msorted = editt_toml_sorted_entries(m_entries)
+    let default_alias: Option<str> = Option.None
+    match configured {
+        .Some(ca) => {
+            for e in msorted { if e.key == ca { default_alias = Option.Some(ca.clone()) } }
+        },
+        .None => {},
+    }
+    match default_alias {
+        .Some(_) => {},
+        .None => { if msorted.len() > 0 { default_alias = Option.Some(msorted[0].key.clone()) } },
+    }
+
+    let notes: Vec<str> = []
+    let out_entries: Vec<toml.Entry> = []
+    let m_final = msorted
+    match default_alias {
+        .Some(alias) => {
+            out_entries.push(toml.Entry { key: "default_model", value: editt_toml_str(alias) })
+            let same = match configured { .Some(c) => c == alias, .None => false }
+            if !same {
+                let shown = match configured { .Some(c) => c.clone(), .None => "(none)" }
+                notes.push("${source}'s default model ${shown} wasn't imported, so `${alias}` is the default")
+            }
+            match effort {
+                .Some(e) => {
+                    let updated: Vec<toml.Entry> = []
+                    for me in m_final {
+                        if me.key == alias {
+                            updated.push(toml.Entry { key: me.key.clone(), value: impt_set_toml_field(me.value, "default_effort", editt_toml_str(e)) })
+                        } else {
+                            updated.push(toml.Entry { key: me.key.clone(), value: me.value.clone() })
+                        }
+                    }
+                    m_final = updated
+                },
+                .None => {},
+            }
+        },
+        .None => {},
+    }
+    let provider_count = p_entries.len()
+    let model_count = m_final.len()
+    out_entries.push(toml.Entry { key: "providers", value: editt_toml_tbl(p_entries) })
+    out_entries.push(toml.Entry { key: "models", value: editt_toml_tbl(m_final) })
+    if skipped.len() > 0 {
+        notes.push("Skipped providers without an API key (${source} account login): ${std.text.join(skipped, ", ")}")
+    }
+    let cfg_path = std.path.join(dst_dir, "config.toml")
+    ImportReport {
+        config_text: editt_toml_doc(editt_toml_tbl(out_entries)),
+        mcp_text: .None,
+        mcp_is_raw_copy: true,
+        summary: "Imported ${provider_count} providers and ${model_count} models into ${cfg_path}",
+        notes: notes,
+        skipped: skipped,
+        provider_count: provider_count,
+        model_count: model_count,
+    }
+}
+
+pub fn import_pi_build(config: std.json.Value, catalog: std.json.Value, configured: Option<str>, effort: Option<str>, dst_dir: str) -> ImportReport fails { killi.core.Error } {
+    let empty_env: Map<str, str> = Map.new()
+    impt_pi_shape(killi.core.jget(config, "providers"), catalog, configured, effort, "pi", dst_dir, dst_dir, false, empty_env)?
+}
+
+pub fn import_pi_from(dir: str, dst_dir: str, force: bool) -> ImportReport needs { std.sys.Fs } fails { killi.core.Error } {
+    let config = match impt_read_json(std.path.join(dir, "models.json"))? {
+        .Some(c) => c,
+        .None => fail killi.core.Error.invalid("no models.json in ${dir} to import"),
+    }
+    let catalog = match impt_read_json(std.path.join(dir, "models-store.json"))? {
+        .Some(c) => c,
+        .None => std.json.Value.Null,
+    }
+    let settings = match impt_read_json(std.path.join(dir, "settings.json"))? {
+        .Some(s) => s,
+        .None => std.json.Value.Null,
+    }
+    let configured = impt_zip_slash(impt_jstr(settings, "defaultProvider"), impt_jstr(settings, "defaultModel"))
+    let effort: Option<str> = match impt_jstr(settings, "defaultThinkingLevel") {
+        .Some(l) => if l != "auto" { Option.Some(l) } else { Option.None },
+        .None => Option.None,
+    }
+    let rep = impt_pi_shape(killi.core.jget(config, "providers"), catalog, configured, effort, "pi", dir, dst_dir, false, Map.new<str, str>())?
+    import_write_report(rep, dst_dir, force, Option.Some(std.path.join(dir, "mcp.json")))?
+}
+
+pub fn import_pi(force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let home = killi.core.home_dir()
+    import_pi_from(std.path.join(home, ".pi/agent"), killi.core.killi_home(), force)?
+}
+
+fn impt_omp_default(settings: std.json.Value) -> (Option<str>, Option<str>) {
+    let role = impt_jstr(killi.core.jget(settings, "modelRoles"), "default")
+    match role {
+        .Some(r) => {
+            if !r.starts_with("@") && !r.starts_with("*") {
+                let parts = r.split(",")
+                let first = parts[0].clone().trim()
+                match impt_rfind_opt(first, ":") {
+                    .Some(ci) => {
+                        let alias = first[..ci].clone()
+                        let eff = first[ci + 1..].clone()
+                        if !eff.is_empty() && eff != "auto" {
+                            let al: Option<str> = if !alias.is_empty() { Option.Some(alias) } else { Option.None }
+                            return (al, Option.Some(eff))
+                        }
+                    },
+                    .None => {},
+                }
+                let al: Option<str> = if !first.is_empty() { Option.Some(first) } else { Option.None }
+                return (al, Option.None)
+            }
+        },
+        .None => {},
+    }
+    let configured = impt_zip_slash(impt_jstr(settings, "defaultProvider"), impt_jstr(settings, "defaultModel"))
+    let effort: Option<str> = match impt_jstr(settings, "defaultThinkingLevel") {
+        .Some(l) => if l != "auto" { Option.Some(l) } else { Option.None },
+        .None => Option.None,
+    }
+    (configured, effort)
+}
+
+pub fn import_omp_build(config: std.json.Value, catalog: std.json.Value, settings: std.json.Value, env: Map<str, str>, dst_dir: str) -> ImportReport fails { killi.core.Error } {
+    let pair = impt_omp_default(settings)
+    impt_pi_shape(killi.core.jget(config, "providers"), catalog, pair.0, pair.1, "omp", dst_dir, dst_dir, true, env)?
+}
+
+fn impt_omp_collect_env_names(config: std.json.Value) -> Vec<str> {
+    let names: Vec<str> = []
+    for item in impt_json_obj_sorted_entries(killi.core.jget(config, "providers")) {
+        match impt_jstr(item.1, "apiKey") {
+            .Some(k) => names.push(k),
+            .None => {},
+        }
+    }
+    names
+}
+
+pub fn import_omp_from(dir: str, dst_dir: str, force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let yv = import_read_yaml(std.path.join(dir, "models.yml"))?
+    let jv = impt_read_json(std.path.join(dir, "models.json"))?
+    let config = match yv {
+        .Some(v) => v,
+        .None => match jv {
+            .Some(v) => v,
+            .None => fail killi.core.Error.invalid("no models.yml or models.json in ${dir} to import"),
+        },
+    }
+    let catalog = match impt_read_json(std.path.join(dir, "models-store.json"))? {
+        .Some(c) => c,
+        .None => std.json.Value.Null,
+    }
+    let sy = import_read_yaml(std.path.join(dir, "config.yml"))?
+    let sj = impt_read_json(std.path.join(dir, "settings.json"))?
+    let settings = match sy {
+        .Some(s) => s,
+        .None => match sj { .Some(s) => s, .None => std.json.Value.Null },
+    }
+    let pair = impt_omp_default(settings)
+    let env = impt_collect_live_env(impt_omp_collect_env_names(config))
+    let rep = impt_pi_shape(killi.core.jget(config, "providers"), catalog, pair.0, pair.1, "omp", dir, dst_dir, true, env)?
+    import_write_report(rep, dst_dir, force, Option.Some(std.path.join(dir, "mcp.json")))?
+}
+
+pub fn import_omp(force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    import_omp_from(std.path.join(killi.core.home_dir(), ".omp/agent"), killi.core.killi_home(), force)?
+}

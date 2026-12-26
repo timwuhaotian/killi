@@ -1,0 +1,131 @@
+namespace killi.tools
+
+pub const SEARXNG_CONTAINER: str = "killi-searxng"
+const WEBX_SEARXNG_IMAGE: str = "searxng/searxng"
+const WEBX_SEARXNG_PORT: u64 = 8888
+
+pub fn searxng_url() -> str {
+    "http://localhost:${WEBX_SEARXNG_PORT}"
+}
+
+fn webx_searxng_dir() -> str needs { std.sys.Env } {
+    "${killi.core.home_dir()}/.killi/searxng"
+}
+
+pub fn searxng_settings_path() -> str needs { std.sys.Env } {
+    std.path.join(webx_searxng_dir(), "settings.yml")
+}
+
+pub fn searxng_settings_yaml(secret: str) -> str {
+    "use_default_settings: true\nserver:\n  base_url: ${searxng_url()}\n  secret_key: \"${secret}\"\n  limiter: false\nsearch:\n  formats:\n    - html\n    - json\n"
+}
+
+pub fn searxng_run_args(settings_file: str) -> Vec<str> {
+    [
+        "run",
+        "-d",
+        "--name",
+        SEARXNG_CONTAINER,
+        "--restart",
+        "unless-stopped",
+        "-p",
+        "127.0.0.1:${WEBX_SEARXNG_PORT}:8080",
+        "-v",
+        "${settings_file}:/etc/searxng/settings.yml:ro",
+        WEBX_SEARXNG_IMAGE
+    ]
+}
+
+pub fn searxng_docker(args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
+    let cmd = webx_cmd("docker", args, 120000)
+    match (try std.sys.Process.run_status(cmd)) {
+        .Err(e) => {
+            if webx_io_is_notfound(e) {
+                .Err("Docker isn't installed; get it from docker.com, or use an instance you run.")
+            } else {
+                .Err("could not run docker: ${webx_io_desc(e)}")
+            }
+        }
+        .Ok(out) => {
+            let ok = match out.status {
+                .Code { code } => code == 0,
+                _ => false
+            }
+            if ok {
+                return .Ok(out.stdout.trim())
+            }
+            let said = webx_trunc(std.text.join(out.stderr.split_whitespace(), " "), 300)
+            if said.contains("Cannot connect") {
+                .Err("Docker isn't running; start it and pick SearXNG again.")
+            } else {
+                .Err("`docker ${std.text.join(args, " ")}` failed: ${said}")
+            }
+        }
+    }
+}
+
+pub fn searxng_wait_ready(base: str, per_ms: u64, budget_ms: u64) -> Result<(), str> needs { http.Client, std.sys.Clock } {
+    let probe_url = "${webx_trim_end_slash(base)}/search?q=searxng&format=json"
+    let start = std.sys.Clock.now()
+    let budget_ns = budget_ms * 1_000_000
+    let per_ns = per_ms * 1_000_000
+    loop {
+        let got_ok = match (try http.Client.get(probe_url, http.RequestOptions {
+            timeout: .Some(http.ClientTimeout { connect_ms: per_ms, headers_ms: per_ms, total_ms: per_ms, idle_ms: per_ms })
+        })) {
+            .Ok(r) => {
+                if r.status >= 200 && r.status < 300 {
+                    let body = std.text.from_utf8_lossy(r.body)
+                    match (try std.json.Value.parse(body)) {
+                        .Ok(v) => killi.core.jget(v, "results") is .List,
+                        .Err(_) => false
+                    }
+                } else { false }
+            }
+            .Err(_) => false
+        }
+        if got_ok { return .Ok(()) }
+        let now = std.sys.Clock.now()
+        if now + per_ns >= start + budget_ns { return .Err("the instance never answered at ${base}.") }
+        std.time.sleep(std.time.millis(per_ms.to_i64()))
+    }
+}
+
+pub fn start_searxng() -> Result<str, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Random, http.Client } {
+    let base = searxng_url()
+    if searxng_wait_ready(base, 1000, 2000).is_ok() { return .Ok(base) }
+    let ver_args: Vec<str> = ["version", "--format", "{{.Server.Version}}"]
+    match searxng_docker(ver_args) {
+        .Ok(_) => {}
+        .Err(e) => return .Err(e)
+    }
+    let path = searxng_settings_path()
+    let bytes = std.sys.Random.bytes(16) catch { _ => return .Err("the system's random source failed") }
+    let hexchars = "0123456789abcdef"
+    let secret = ""
+    for b in bytes {
+        secret.push_byte(hexchars.byte((b / 16).to_u64()))
+        secret.push_byte(hexchars.byte((b % 16).to_u64()))
+    }
+    std.sys.Fs.make_dir_all(webx_searxng_dir()) catch { e => return .Err("could not write ${path}: ${webx_io_desc(e)}") }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(searxng_settings_yaml(secret))) catch { e => return .Err("could not write ${path}: ${webx_io_desc(e)}") }
+
+
+    let inspect_args: Vec<str> = ["container", "inspect", SEARXNG_CONTAINER]
+    if searxng_docker(inspect_args).is_ok() {
+        let restart_args: Vec<str> = ["restart", SEARXNG_CONTAINER]
+        match searxng_docker(restart_args) {
+            .Ok(_) => {}
+            .Err(e) => return .Err("could not restart the container: ${e}")
+        }
+    } else {
+        match searxng_docker(searxng_run_args(path)) {
+            .Ok(_) => {}
+            .Err(e) => return .Err("could not start the container: ${e}")
+        }
+    }
+    match searxng_wait_ready(base, 1000, 8 * 60 * 1000) {
+        .Ok(_) => .Ok(base)
+        .Err(_) => .Err("SearXNG did not answer within 8 minutes; the first run pulls a large image, so pick it again once that is done.")
+    }
+}

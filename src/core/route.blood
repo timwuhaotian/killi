@@ -1,0 +1,95 @@
+namespace killi.core
+
+pub const TOOL_READ: str = "read"
+pub const TOOL_WRITE: str = "write"
+pub const TOOL_EDIT: str = "edit"
+pub const TOOL_BASH: str = "bash"
+pub const TOOL_TASK_OUTPUT: str = "task_output"
+pub const TOOL_TASK_STOP: str = "task_stop"
+pub const TOOL_AGENT_MESSAGE: str = "agent_message"
+pub const TOOL_GREP: str = "grep"
+pub const TOOL_GLOB: str = "glob"
+pub const TOOL_FETCH_URL: str = "fetch_url"
+pub const TOOL_WEB_SEARCH: str = "web_search"
+pub const TOOL_TODO_WRITE: str = "todo_write"
+pub const TOOL_LATER: str = "later"
+pub const TOOL_MEMORY: str = "memory"
+pub const TOOL_ASK_USER: str = "ask_user_question"
+pub const TOOL_EXIT_PLAN: str = "exit_plan_mode"
+pub const TOOL_AGENT: str = "agent"
+pub const TOOL_AGENT_SWARM: str = "agent_swarm"
+pub const TOOL_SKILL: str = "skill"
+pub const TOOL_MCP: str = "mcp"
+pub const TOOL_ADVISOR: str = "advisor"
+pub const TOOL_SKYDIVE: str = "skydive"
+
+@derive(Copy, Eq)
+pub enum Route {
+    Read,
+    Write,
+    Edit,
+    Bash,
+    TaskOutput,
+    TaskStop,
+    Message,
+    Grep,
+    Glob,
+    FetchUrl,
+    WebSearch,
+    TodoWrite,
+    Later,
+    Memory,
+    AskUserQuestion,
+    ExitPlanMode,
+    Subagent,
+    Swarm,
+    Skill,
+    Mcp,
+    McpNative,
+    Advisor,
+    Skydive,
+    Unknown,
+}
+
+pub fn route_tool(name: str, native: bool) -> Route {
+    if name == TOOL_READ { return .Read }
+    if name == TOOL_WRITE { return .Write }
+    if name == TOOL_EDIT { return .Edit }
+    if name == TOOL_BASH { return .Bash }
+    if name == TOOL_TASK_OUTPUT { return .TaskOutput }
+    if name == TOOL_TASK_STOP { return .TaskStop }
+    if name == TOOL_AGENT_MESSAGE { return .Message }
+    if name == TOOL_GREP { return .Grep }
+    if name == TOOL_GLOB { return .Glob }
+    if name == TOOL_FETCH_URL { return .FetchUrl }
+    if name == TOOL_WEB_SEARCH { return .WebSearch }
+    if name == TOOL_TODO_WRITE { return .TodoWrite }
+    if name == TOOL_LATER { return .Later }
+    if name == TOOL_MEMORY { return .Memory }
+    if name == TOOL_ASK_USER { return .AskUserQuestion }
+    if name == TOOL_EXIT_PLAN { return .ExitPlanMode }
+    if name == TOOL_AGENT { return .Subagent }
+    if name == TOOL_AGENT_SWARM { return .Swarm }
+    if name == TOOL_SKILL { return .Skill }
+    if name == TOOL_MCP { return .Mcp }
+    if name == TOOL_ADVISOR { return .Advisor }
+    if name == TOOL_SKYDIVE { return .Skydive }
+    if native { return .McpNative }
+    .Unknown
+}
+
+pub fn mcp_native_name(server: str, tool: str) -> str {
+    let raw = "mcp__${server}__${tool}"
+    let out = ""
+    loop (i: u64 = 0) {
+        if i >= raw.len() || out.len() >= 64 { break out }
+        let b = raw.byte(i)
+        let ch: str = if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45 {
+            raw[i..i + 1]
+        } else {
+            "_"
+        }
+        out.push(ch)
+        continue(i + 1)
+    }
+}

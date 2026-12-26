@@ -1,0 +1,78 @@
+namespace killi.llm
+
+pub const LLMRT_IMAGE_TOKEN_RESERVE: u64 = 2048
+pub const LLMRT_IMAGE_OMITTED: str = "[image omitted: this model can't see images]"
+pub const LLMRT_OUTPUT_SAFETY_TOKENS: u64 = 256
+
+priv fn llmrt_is_data_url(value: str) -> bool {
+    value.starts_with("data:") && value.contains(";base64,")
+}
+
+priv fn llmrt_estimated_value_bytes(v: std.json.Value) -> u64 {
+    match v {
+        .Null => 4,
+        .Bool { value } => if value { 4 } else { 5 },
+        .Number { value } => value.text.len(),
+        .Str { value } => if llmrt_is_data_url(value) { LLMRT_IMAGE_TOKEN_RESERVE * 4 } else { value.len() + 2 },
+        .List { items } => {
+            let total: u64 = 2
+            for i in 0..items.len() { total += llmrt_estimated_value_bytes(items[i]) + 1 }
+            total
+        }
+        .Object { keys, values } => {
+            let total: u64 = 2
+            let obj_type = killi.core.jstr(v, "type")
+            for i in 0..keys.len() {
+                let key = keys[i]
+                let value_bytes = if key == "data" && obj_type == "base64" {
+                    LLMRT_IMAGE_TOKEN_RESERVE * 4
+                } else {
+                    llmrt_estimated_value_bytes(values[i])
+                }
+                total += key.len() + 4 + value_bytes
+            }
+            total
+        }
+    }
+}
+
+pub fn llmrt_estimated_input_tokens(messages: Vec<std.json.Value>, tools: Vec<std.json.Value>) -> u64 {
+    let bytes: u64 = 0
+    for m in messages { bytes += llmrt_estimated_value_bytes(m) }
+    for t in tools { bytes += llmrt_estimated_value_bytes(t) }
+    (bytes + 3) / 4
+}
+
+pub fn llmrt_cap_output(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<std.json.Value>, max: u64) -> u64 {
+    let window = model.context_window ?? 0
+    if model.context_window is .None {
+        return if max > 1 { max } else { 1 }
+    }
+    let reserved = llmrt_estimated_input_tokens(messages, tools) + LLMRT_OUTPUT_SAFETY_TOKENS
+    let avail = if window > reserved { window - reserved } else { 0 }
+    let capped = if max < avail { max } else { avail }
+    if capped > 1 { capped } else { 1 }
+}
+
+pub fn llmrt_context_chars(v: std.json.Value) -> u64 {
+    match v {
+        .Str { value } => if llmrt_is_data_url(value) { LLMRT_IMAGE_TOKEN_RESERVE * 2 } else { std.text.char_count(value) },
+        .List { items } => {
+            let total: u64 = 2
+            for i in 0..items.len() { total += llmrt_context_chars(items[i]) + 1 }
+            total
+        }
+        .Object { keys, values } => {
+            let total: u64 = 2
+            for i in 0..keys.len() {
+                total += std.text.char_count(keys[i]) + 4 + llmrt_context_chars(values[i])
+            }
+            total
+        }
+        _ => std.text.char_count(std.json.encode(v))
+    }
+}
+
+pub fn llmrt_message_tokens(m: std.json.Value) -> u64 {
+    (llmrt_context_chars(m) + 1) / 2 + 4
+}

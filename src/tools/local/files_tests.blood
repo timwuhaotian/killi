@@ -1,0 +1,239 @@
+namespace killi.tools
+
+test "tloc read numbers lines and points to rest" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        let body = "line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n"
+        std.sys.Fs.write("/w/a.txt", std.bytes.of_str(body))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt","offset":2,"limit":2}"#))
+        assert out.text == "2\tline 2\n3\tline 3\n[Showing lines 2-3 of 5. Use offset=4 to continue.]"
+        assert out.brief == "lines 2-3 of 5"
+        assert !out.is_error
+    }
+}
+
+test "tloc read_span reads back every brief read writes" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.write("/w/a.txt", std.bytes.of_str("a\nb\nc\n"))?
+        std.sys.Fs.write("/w/one.txt", std.bytes.of_str("a\n"))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        assert tloc_read_span(tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt"}"#)).brief) == .Some((1, 3))
+        assert tloc_read_span(tloc_read(ctx, tloc_test_json(r#"{"path":"one.txt"}"#)).brief) == .Some((1, 1))
+        assert tloc_read_span(tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt","offset":2,"limit":1}"#)).brief) == .Some((2, 2))
+        assert tloc_read_span(tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt","offset":2}"#)).brief) == .Some((2, 3))
+        assert tloc_read_span(tloc_read(ctx, tloc_test_json(r#"{"path":"missing.txt"}"#)).brief) is .None
+        let rest = tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt","offset":3}"#))
+        assert rest.text == "3\tc\n" && rest.brief == "lines 3-3 of 3"
+    }
+}
+
+test "tloc read offset and limit as strings and clamping" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.write("/w/a.txt", std.bytes.of_str("a\nb\nc\n"))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        assert tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt","offset":"2","limit":"1"}"#)).text == "2\tb\n[Showing lines 2-2 of 3. Use offset=3 to continue.]"
+        assert tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt","offset":0,"limit":0}"#)).text.starts_with("1\ta\n")
+        assert tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt","offset":4}"#)).text == "Offset 4 is beyond the end of a.txt (3 lines)."
+        assert tloc_read(ctx, tloc_test_json(r#"{"path":"a.txt","offset":4}"#)).is_error
+    }
+}
+
+test "tloc read empty binary directory and missing path" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.write("/w/empty.txt", [])?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        assert tloc_read(ctx, tloc_test_json(r#"{"path":"empty.txt"}"#)).text == "(empty file)"
+        let bin: Vec<u8> = [97, 0, 98]
+        std.sys.Fs.write("/w/b.bin", bin)?
+        let bout = tloc_read(ctx, tloc_test_json(r#"{"path":"b.bin"}"#))
+        assert bout.is_error && bout.text == "b.bin is a binary file (3 bytes); not shown."
+        std.sys.Fs.make_dir_all("/w/d")?
+        let dout = tloc_read(ctx, tloc_test_json(r#"{"path":"d"}"#))
+        assert dout.is_error && dout.text == "d is a directory; use glob to list it."
+        assert tloc_read(ctx, tloc_test_json(r#"{}"#)).text == "read needs `path`."
+        let no = tloc_read(ctx, tloc_test_json(r#"{"path":"nope"}"#))
+        assert no.is_error && no.brief.len() <= 80
+    }
+}
+
+test "tloc read truncates long lines and respects byte budget" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        let long_line = std.text.repeat("x", 2500)
+        std.sys.Fs.write("/w/long.txt", std.bytes.of_str("${long_line}\n"))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_read(ctx, tloc_test_json(r#"{"path":"long.txt"}"#))
+        assert out.text.contains("… [line truncated: 2500 chars]")
+        assert !out.text.contains(std.text.repeat("x", 2001))
+
+        let row = std.text.repeat("r", 1000)
+        let b = std.text.Builder.new()
+        loop (i: u64 = 0) {
+            if i >= 100 { break }
+            b.push_str(row)
+            b.push_str("\n")
+            continue(i + 1)
+        }
+        std.sys.Fs.write("/w/big_rows.txt", std.bytes.of_str(b.to_str()))?
+        let bout = tloc_read(ctx, tloc_test_json(r#"{"path":"big_rows.txt"}"#))
+        assert bout.text.contains("(50KB limit)")
+        assert bout.text.contains("Use offset=")
+        let .Some(span) = tloc_read_span(bout.brief) else { fail std.NotFound {} }
+        assert span.0 == 1 && span.1 < 100
+        let next_off = span.1 + 1
+        let cont = tloc_read(ctx, tloc_test_json("{\"path\":\"big_rows.txt\",\"offset\":${next_off}}"))
+        assert cont.text.starts_with("${next_off}\t")
+    }
+}
+
+test "tloc read large file cap also applies before images" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        let big: Vec<u8> = Vec.filled(LOCAL_MAX_READ + 1, 0)
+        std.sys.Fs.write("/w/big.log", big)?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        assert tloc_read(ctx, tloc_test_json(r#"{"path":"big.log"}"#)).text.contains("too large to read whole")
+        std.sys.Fs.write("/w/big.png", big)?
+        assert tloc_read(ctx, tloc_test_json(r#"{"path":"big.png"}"#)).text.contains("too large to read whole")
+    }
+}
+
+test "tloc write creates overwrites makes parents and counts lines" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_write(ctx, tloc_test_json(r#"{"path":"sub/dir/new.txt","content":"a\nb\n"}"#))
+        assert !out.is_error
+        assert out.text == "Created sub/dir/new.txt (2 lines)."
+        assert out.brief == "created 2 lines"
+        assert std.sys.Fs.read_text("/w/sub/dir/new.txt")? == "a\nb\n"
+        let out2 = tloc_write(ctx, tloc_test_json(r#"{"path":"sub/dir/new.txt","content":"one"}"#))
+        assert out2.text == "Overwrote sub/dir/new.txt (1 line)."
+        assert out2.brief == "overwrote 1 line"
+        assert tloc_write(ctx, tloc_test_json(r#"{"path":"x"}"#)).text == "write needs `path` and `content`."
+    }
+}
+
+test "tloc write and edit follow symlinks and keep link intact" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.write("/w/target.txt", std.bytes.of_str("original"))?
+        std.sys.Fs.symlink("target.txt", "/w/link.txt")?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_write(ctx, tloc_test_json(r#"{"path":"link.txt","content":"new"}"#))
+        assert !out.is_error
+        assert std.sys.Fs.lstat("/w/link.txt")?.kind == std.sys.FileKind.Symlink
+        assert std.sys.Fs.read_text("/w/target.txt")? == "new"
+        let eo = tloc_edit(ctx, tloc_test_json(r#"{"path":"link.txt","old_string":"new","new_string":"edited"}"#))
+        assert !eo.is_error
+        assert std.sys.Fs.lstat("/w/link.txt")?.kind == std.sys.FileKind.Symlink
+        assert std.sys.Fs.read_text("/w/target.txt")? == "edited"
+        std.sys.Fs.symlink("missing.txt", "/w/dangling")?
+        let dout = tloc_write(ctx, tloc_test_json(r#"{"path":"dangling","content":"created"}"#))
+        assert !dout.is_error
+        assert std.sys.Fs.lstat("/w/dangling")?.kind == std.sys.FileKind.Symlink
+        assert std.sys.Fs.read_text("/w/missing.txt")? == "created"
+    }
+}
+
+test "tloc image type and magic checks and data urls" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.make_dir_all("/w")?
+        assert tloc_image_type("a.png") == .Some("image/png")
+        assert tloc_image_type("b.JPG") == .Some("image/jpeg")
+        assert tloc_image_type("c.jpeg") == .Some("image/jpeg")
+        assert tloc_image_type("d.gif") == .Some("image/gif")
+        assert tloc_image_type("e.webp") == .Some("image/webp")
+        assert tloc_image_type("f.txt") is .None
+        assert tloc_image_type("dir.png/file") is .None
+
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill", images: true }
+        let png_bytes: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0]
+        std.sys.Fs.write("/w/a.png", png_bytes)?
+        let out = tloc_read(ctx, tloc_test_json(r#"{"path":"a.png"}"#))
+        assert !out.is_error
+        assert out.image is .Some
+        assert (out.image ?? "").starts_with("data:image/png;base64,")
+        assert out.text.contains("is an image (")
+        assert out.brief.starts_with("image, ")
+
+        let no_img = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill", images: false }
+        assert tloc_read(no_img, tloc_test_json(r#"{"path":"a.png"}"#)).text == "a.png is an image, and this model can't see images."
+
+        let jpeg_head: Vec<u8> = [255, 216, 255, 224, 0]
+        std.sys.Fs.write("/w/b.png", jpeg_head)?
+        let berr = tloc_read(ctx, tloc_test_json(r#"{"path":"b.png"}"#))
+        assert berr.is_error && berr.text.contains("JPEG") && berr.text.contains("image/png")
+
+        std.sys.Fs.write("/w/c.png", std.bytes.of_str("version https://git-lfs/spec/v1\noid sha256:abc\nsize 12\n"))?
+        let cerr = tloc_read(ctx, tloc_test_json(r#"{"path":"c.png"}"#))
+        assert cerr.is_error && cerr.text.contains("Git LFS")
+
+        std.sys.Fs.write("/w/d.png", std.bytes.of_str("just some words"))?
+        let derr = tloc_read(ctx, tloc_test_json(r#"{"path":"d.png"}"#))
+        assert derr.is_error && derr.text.contains("text")
+
+        let raw: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2]
+        std.sys.Fs.write("/w/s.png", raw)?
+        let sres = tloc_image_data_url("s.png", "/w/s.png", "image/png")
+        let .Ok(pair) = sres else { fail std.NotFound {} }
+        assert pair.1 == raw.len()
+        assert pair.0 == "data:image/png;base64,iVBORw0KGgoBAg=="
+    }
+}
+
+test "tloc exec_local routes local tools and skips others" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.write("/w/a.txt", std.bytes.of_str("alpha\nbeta\n"))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let call = killi.core.ToolCall { id: "1", name: "read", arguments: r#"{"path":"a.txt"}"# }
+        let .Some(out) = exec_local(call, mut ctx) else { fail std.NotFound {} }
+        assert out.text == "1\talpha\n2\tbeta\n"
+        let bash_call = killi.core.ToolCall { id: "2", name: "bash", arguments: r#"{"command":"ls"}"# }
+        assert exec_local(bash_call, mut ctx) is .None
+        let web_call = killi.core.ToolCall { id: "3", name: "fetch_url", arguments: r#"{"url":"x"}"# }
+        assert exec_local(web_call, mut ctx) is .None
+        let bad_json = killi.core.ToolCall { id: "4", name: "read", arguments: "{bad" }
+        let .Some(bo) = exec_local(bad_json, mut ctx) else { fail std.NotFound {} }
+        assert bo.is_error
+
+        let ctx_bash = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        provide { std.sys.SystemProcess, http.Client.Stub(http.ClientStubConfig.empty()) } {
+            let exec_out = execute(bash_call, mut ctx_bash)
+            assert exec_out.is_error
+            assert exec_out.text.contains("bash")
+        }
+    }
+}
+
+test "tloc real filesystem read write edit grep glob and symlink mode" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let t = std.r#test.TempDir.new_in("/tmp", "killi-tloc-real")?
+        defer t.close_quiet()
+        let dir = t.path()
+        let target = std.path.join(dir, "target.txt")
+        std.sys.Fs.write(target, std.bytes.of_str("alpha\nbeta\n"))?
+        let before_mode = (std.sys.Fs.stat(target)?).mode & 0o777
+        std.sys.Fs.symlink("target.txt", std.path.join(dir, "link.txt"))?
+        let ctx = killi.core.ToolContext { cwd: dir, spill_dir: std.path.join(dir, "spill") }
+        let w = tloc_write(ctx, tloc_test_json(r#"{"path":"link.txt","content":"alpha\nchanged\n"}"#))
+        assert !w.is_error
+        assert tloc_read(ctx, tloc_test_json(r#"{"path":"link.txt"}"#)).text.starts_with("1\talpha")
+        let e = tloc_edit(ctx, tloc_test_json(r#"{"path":"link.txt","old_string":"changed","new_string":"beta"}"#))
+        assert !e.is_error
+        let g = tloc_grep(ctx, tloc_test_json(r#"{"pattern":"beta","glob":"*.txt"}"#))
+        assert !g.is_error && g.text.contains("target.txt:2: beta") && !g.text.contains("link.txt")
+        let gl = tloc_glob(ctx, tloc_test_json(r#"{"pattern":"**/*.txt"}"#))
+        assert gl.text.contains("target.txt")
+        let st = std.sys.Fs.stat(target)?
+        assert st.mode & 0o777 == before_mode
+    }
+}

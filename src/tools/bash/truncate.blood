@@ -1,0 +1,242 @@
+namespace killi.tools
+
+pub const BSH_MAX_LINES: u64 = 2000
+pub const BSH_MAX_BYTES: u64 = 50 * 1024
+pub const BSH_MAX_LINE_CHARS: u64 = 2000
+pub const BSH_MAX_CAPTURE: u64 = 16 * 1024 * 1024
+pub const BSH_HEAD_CAPTURE: u64 = BSH_MAX_BYTES
+pub const BSH_FINISHED_KEEP: u64 = 1024 * 1024
+pub const BSH_NO_OUTPUT: str = "(no output)"
+pub const BSH_NO_OUTPUT_OK: str = "(no output, exit code 0)"
+
+pub fn bsh_min_u64(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+pub fn bsh_max_u64(a: u64, b: u64) -> u64 {
+    if a > b { a } else { b }
+}
+
+pub fn bsh_min_f64(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+pub fn bsh_trunc(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    let end = text.floor_char_boundary(max)
+    text[0..end].clone()
+}
+
+pub fn bsh_first_line(text: str) -> str {
+    let first = std.text.lines(text).get(0) ?? ""
+    bsh_trunc(first, 80)
+}
+
+pub fn bsh_trim_nl_end(text: str) -> str {
+    let mut_end = text.len()
+    loop (i: u64 = 0) {
+        if mut_end == 0 || text.byte(mut_end - 1) != 10 { break }
+        mut_end -= 1
+        continue(i + 1)
+    }
+    text[0..mut_end].clone()
+}
+
+pub fn bsh_char_count(text: str) -> u64 {
+    std.text.char_count(text)
+}
+
+priv fn bsh_byte_after_chars(text: str, want: u64) -> Option<u64> {
+    let n = text.len()
+    let at = 0u64
+    loop (count: u64 = 0) {
+        if count >= want { return .Some(at) }
+        if at >= n { return .None }
+        at += std.text.scalar_len(text.byte(at))
+        continue(count + 1)
+    }
+}
+
+pub fn bsh_line_over_by(line: str) -> Option<u64> {
+    if line.len() <= BSH_MAX_LINE_CHARS { return .None }
+    bsh_byte_after_chars(line, BSH_MAX_LINE_CHARS)
+}
+
+pub fn bsh_cut_start(line: str) -> (str, bool) {
+    if bsh_line_over_by(line) is .Some(end) {
+        return ("${line[0..end].clone()}… [line truncated: ${bsh_char_count(line)} chars]", true)
+    }
+    (line.clone(), false)
+}
+
+pub fn bsh_cut_end(line: str) -> (str, bool) {
+    if bsh_line_over_by(line) is .None { return (line.clone(), false) }
+    let chars = bsh_char_count(line)
+    let start = bsh_byte_after_chars(line, chars - BSH_MAX_LINE_CHARS) ?? line.len()
+    ("[line truncated: ${chars} chars] …${line[start..].clone()}", true)
+}
+
+pub fn bsh_reverse_strs(items: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    loop (i: u64 = items.len()) {
+        if i == 0 { break }
+        out.push(items[i - 1].clone())
+        continue(i - 1)
+    }
+    out
+}
+
+pub fn bsh_join_lines(items: Vec<str>) -> str {
+    std.text.join(items, "\n")
+}
+
+pub fn bsh_make_private_dir(dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return false }
+    let mode = std.sys.Fs.stat(dir) catch { std.sys.IoError { .. } => return false }
+    if (mode.mode & 0o077) != 0 {
+        let cmd = std.sys.command("/bin/chmod")
+        std.sys.arg(mut cmd, "700")
+        std.sys.arg(mut cmd, dir)
+        bsh_run_quiet(cmd)
+    }
+    true
+}
+
+pub fn bsh_spill(spill_dir: str, stem: str, text: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if spill_dir.is_empty() { return .None }
+    if !bsh_make_private_dir(spill_dir) { return .None }
+    let seed = std.perf.now_ns()
+    loop (n: u64 = 0) {
+        if n >= 8 { break }
+        let name = if n == 0 { "${stem}-${seed}.txt" } else { "${stem}-${seed}-${n}.txt" }
+        let path = std.path.join(spill_dir, name)
+        let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => true }
+        if !exists {
+            let ok = true
+            std.sys.Fs.write_atomic(path, text) catch { std.sys.IoError { .. } => ok = false }
+            if ok { return .Some(path) }
+        }
+        continue(n + 1)
+    }
+    .None
+}
+
+pub fn bsh_tail(spill_dir: str, output: str, dropped: u64) -> str needs { std.sys.Fs, std.sys.Process } {
+    let out = bsh_trim_nl_end(output)
+    if out.is_empty() { return BSH_NO_OUTPUT }
+    let total = std.text.count(out, "\n") + 1
+    let all = std.text.split(out, "\n")
+    let lines: Vec<str> = []
+    let bytes = 0u64
+    let cut = false
+    loop (i: u64 = all.len()) {
+        if i == 0 { break }
+        let line0 = all[i - 1]
+        let kept = bsh_cut_start(line0)
+        let next = kept.0.len() + 1
+        if lines.len() == BSH_MAX_LINES || (bytes + next > BSH_MAX_BYTES && !lines.is_empty()) {
+            break
+        }
+        bytes += next
+        if kept.1 { cut = true }
+        lines.push(kept.0)
+        continue(i - 1)
+    }
+    let start = total - lines.len()
+    if start == 0 && dropped == 0 && !cut { return out }
+    let ordered = bsh_reverse_strs(lines)
+    let label = if dropped > 0 { "Retained output" } else { "Full output" }
+    let saved = match bsh_spill(spill_dir, "bash", out) {
+        .Some(path) => " ${label}: ${path}",
+        .None => ""
+    }
+    let lost = if dropped > 0 { " The first ${dropped} bytes were not kept." } else { "" }
+    "[Showing lines ${start + 1}-${total} of ${total}.${saved}${lost}]\n${bsh_join_lines(ordered)}"
+}
+
+pub fn bsh_failed_tail(spill_dir: str, output: str, missing: u64) -> str needs { std.sys.Fs, std.sys.Process } {
+    let out = bsh_trim_nl_end(output)
+    if out.is_empty() { return BSH_NO_OUTPUT }
+    let total = std.text.count(out, "\n") + 1
+    let all = std.text.split(out, "\n")
+    if total <= BSH_MAX_LINES && out.len() <= BSH_MAX_BYTES && missing == 0 {
+        let any_wide = false
+        for line in all {
+            if bsh_line_over_by(line) is .Some(_) { any_wide = true; break }
+        }
+        if !any_wide { return out }
+    }
+    let label = if missing > 0 { "Retained output" } else { "Full output" }
+    let saved = match bsh_spill(spill_dir, "bash", out) {
+        .Some(path) => " ${label}: ${path}",
+        .None => ""
+    }
+    let lost = if missing > 0 { " ${missing} bytes between the retained head and tail were not kept." } else { "" }
+    let separator = "\n[... output omitted ...]\n"
+    let body_budget = BSH_MAX_BYTES - separator.len()
+    let line_budget = BSH_MAX_LINES - 1
+    let head: Vec<str> = []
+    let head_bytes = 0u64
+    let head_end = 0u64
+    for line in all {
+        let kept = bsh_cut_start(line).0
+        let next = kept.len() + if head.is_empty() { 0u64 } else { 1u64 }
+        if head.len() == line_budget / 2 || (!head.is_empty() && head_bytes + next > body_budget / 2) {
+            break
+        }
+        head_bytes += next
+        head_end += line.len() + 1
+        head.push(kept)
+    }
+    let tail: Vec<str> = []
+    let tail_bytes = 0u64
+    let end = out.len()
+    if head.len() < total {
+        loop (i: u64 = all.len()) {
+            if i == 0 { break }
+            let line = all[i - 1]
+            let kept = bsh_cut_end(line).0
+            let next = kept.len() + if tail.is_empty() { 0u64 } else { 1u64 }
+            if end - line.len() < head_end || tail.len() == line_budget - head.len() || (!tail.is_empty() && tail_bytes + next > body_budget - head_bytes) {
+                break
+            }
+            tail_bytes += next
+            end -= line.len() + 1
+            tail.push(kept)
+            continue(i - 1)
+        }
+    } else if total > 1 {
+        return "[Showing lines 1-${total} of ${total}.${saved}${lost}]\n${bsh_join_lines(head)}"
+    } else {
+        let last_pair = bsh_cut_end(out)
+        tail.push(last_pair.0)
+    }
+    let tail_ordered = bsh_reverse_strs(tail)
+    "[Showing the first ${head.len()} and last ${tail.len()} lines of ${total}.${saved}${lost}]\n${bsh_join_lines(head)}${separator}${bsh_join_lines(tail_ordered)}"
+}
+
+pub struct BshCaptured {
+    pub bytes: Vec<u8> = []
+    pub head: Vec<u8> = []
+    pub dropped: u64 = 0
+}
+
+pub fn BshCaptured.append(mut c: BshCaptured, chunk: [u8]) -> () {
+    let room = if BSH_HEAD_CAPTURE > c.head.len() { BSH_HEAD_CAPTURE - c.head.len() } else { 0u64 }
+    let take = bsh_min_u64(room, chunk.len())
+    c.head.push_bytes(chunk[0..take])
+    c.bytes.push_bytes(chunk)
+    if c.bytes.len() > BSH_MAX_CAPTURE {
+        c.trim(BSH_MAX_CAPTURE / 4 * 3)
+    }
+}
+
+pub fn BshCaptured.trim(mut c: BshCaptured, keep: u64) -> () {
+    let len = c.bytes.len()
+    if len <= keep { return }
+    let excess = len - keep
+    let rest: Vec<u8> = []
+    rest.push_bytes(c.bytes[excess..len])
+    c.bytes = rest
+    c.dropped += excess
+}

@@ -1,0 +1,265 @@
+namespace killi.config
+
+pub fn edit_agent_lines_text(text: str, changes: Vec<(str, Option<str>)>) -> str fails { killi.core.Error } {
+    let spans = editt_table_spans(text)
+    let first: Option<u64> = .None
+    for s in spans {
+        if s.name == "agent" && first.is_none() { first = .Some(s.start) }
+    }
+    let out: Vec<str> = []
+    let header: Option<u64> = .None
+    let lines = text.lines()
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        if first == .Some(n) { header = .Some(out.len()) }
+        let trimmed = lines[n].trim()
+        let tname = editt_table_of(spans, n)
+        let in_agent = match tname { .Some(t) => t == "agent", .None => false }
+        let no_table = tname.is_none()
+        let replaced = false
+        for ch in changes {
+            if replaced { break }
+            let key = ch.0
+            if (in_agent && editt_sets_key(trimmed, key)) || (no_table && editt_sets_key(trimmed, "agent.${key}")) {
+                replaced = true
+            }
+        }
+        if !replaced { out.push(lines[n].clone()) }
+        continue(n + 1)
+    }
+    let added: Vec<str> = []
+    for ch in changes {
+        match ch.1 {
+            .Some(l) => added.push(l.clone()),
+            .None => {},
+        }
+    }
+    if added.len() > 0 {
+        let at = match header {
+            .Some(h) => h + 1,
+            .None => {
+                out.push("")
+                out.push("[agent]")
+                out.len()
+            },
+        }
+        out = editt_vec_insert_str(out, at, added)
+    }
+    let new = "${std.text.join(out, "\n")}\n"
+    editt_validate_config_text(new, "setting [agent] would break the config")?
+    new
+}
+
+pub fn editt_agent_field_str(text: str, key: str) -> Option<str> {
+    let parsed = toml.parse(text) catch { toml.Error { .. } => return .None }
+    match parsed.get("agent") {
+        .Some(a) => a.get_str(key),
+        .None => .None,
+    }
+}
+
+fn editt_is_legacy_mode(m: str) -> bool {
+    m == "normal" || m == "ultra-concise"
+}
+
+pub fn edit_swarm_text(text: str, on: bool) -> str fails { killi.core.Error } {
+    let val = if on { "true" } else { "false" }
+    edit_agent_lines_text(text, [("swarm", .Some("swarm = ${val}"))])?
+}
+
+pub fn edit_swarm_parallel_text(text: str, parallel: u64) -> str fails { killi.core.Error } {
+    let p = if parallel < 1 { 1 } else { parallel }
+    edit_agent_lines_text(text, [("swarm_parallel", .Some("swarm_parallel = ${p}"))])?
+}
+
+pub fn edit_verbosity_text(text: str, verbosity: killi.core.Verbosity) -> str fails { killi.core.Error } {
+    let legacy = match editt_agent_field_str(text, "mode") {
+        .Some(m) => editt_is_legacy_mode(m),
+        .None => false,
+    }
+    let line = "verbosity = \"${killi.core.Verbosity.name(verbosity)}\""
+    let changes: Vec<(str, Option<str>)> = if legacy {
+        [("verbosity", .Some(line)), ("mode", .None)]
+    } else {
+        [("verbosity", .Some(line))]
+    }
+    edit_agent_lines_text(text, changes)?
+}
+
+pub fn edit_mode_text(text: str, mode: killi.core.Mode) -> str fails { killi.core.Error } {
+    let line: Option<str> = match mode {
+        .Focus => .None,
+        .Orchestrate => .Some("mode = \"${killi.core.Mode.name(mode)}\""),
+    }
+    let has_verbosity = editt_agent_field_str(text, "verbosity").is_some()
+    let legacy_v: Option<str> = match editt_agent_field_str(text, "mode") {
+        .Some(m) => if !has_verbosity && editt_is_legacy_mode(m) { .Some("verbosity = \"${m}\"") } else { .None },
+        .None => .None,
+    }
+    let changes: Vec<(str, Option<str>)> = match legacy_v {
+        .Some(vl) => [("verbosity", .Some(vl)), ("mode", line)],
+        .None => [("mode", line)],
+    }
+    edit_agent_lines_text(text, changes)?
+}
+
+pub fn edit_agent_value_text(text: str, key: str, value: toml.Value) -> str fails { killi.core.Error } {
+    let line = "${key} = ${editt_toml_inline(value)}"
+    edit_agent_lines_text(text, [(key.clone(), .Some(line))])?
+}
+
+pub fn edit_compact_at_text(text: str, value: toml.Value) -> str fails { killi.core.Error } {
+    edit_agent_value_text(text, "compact_at", value)?
+}
+
+pub fn edit_set_swarm(path: str, on: bool) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_swarm_text(text, on)?)?
+}
+
+pub fn edit_set_swarm_parallel(path: str, parallel: u64) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_swarm_parallel_text(text, parallel)?)?
+}
+
+pub fn edit_set_verbosity(path: str, verbosity: killi.core.Verbosity) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_verbosity_text(text, verbosity)?)?
+}
+
+pub fn edit_set_mode(path: str, mode: killi.core.Mode) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_mode_text(text, mode)?)?
+}
+
+pub fn edit_set_agent_value(path: str, key: str, value: toml.Value) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_agent_value_text(text, key, value)?)?
+}
+
+pub fn edit_set_compact_at(path: str, value: toml.Value) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_compact_at_text(text, value)?)?
+}
+
+fn editt_starts_any(line: str, keys: [str]) -> bool {
+    for k in keys { if line.starts_with(k) { return true } }
+    false
+}
+
+pub fn edit_ui_theme_text(text: str, theme: str) -> str fails { killi.core.Error } {
+    let line = "theme = ${editt_toml_string(theme)}"
+    let spans = editt_table_spans(text)
+    let first: Option<u64> = .None
+    for s in spans {
+        if s.name == "ui" && first.is_none() { first = .Some(s.start) }
+    }
+    let out: Vec<str> = []
+    let header: Option<u64> = .None
+    let lines = text.lines()
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        if first == .Some(n) { header = .Some(out.len()) }
+        let tname = editt_table_of(spans, n)
+        let in_ui = match tname { .Some(t) => t == "ui", .None => false }
+        let dotted = tname.is_none()
+        let trimmed = lines[n].trim()
+        if (in_ui && trimmed.starts_with("theme")) || (dotted && trimmed.starts_with("ui.theme")) {
+            continue(n + 1)
+        }
+        out.push(lines[n].clone())
+        continue(n + 1)
+    }
+    let at = match header {
+        .Some(h) => h + 1,
+        .None => {
+            out.push("")
+            out.push("[ui]")
+            out.len()
+        },
+    }
+    out = editt_vec_insert_one(out, at, line)
+    let new = "${std.text.join(out, "\n")}\n"
+    editt_validate_config_text(new, "setting [ui] theme would break the config")?
+    new
+}
+
+fn editt_replace_section_fields(text: str, section: str, drop_keys: [str], fresh: Vec<str>, context: str) -> str fails { killi.core.Error } {
+    let spans = editt_table_spans(text)
+    let first: Option<u64> = .None
+    for s in spans {
+        if s.name == section && first.is_none() { first = .Some(s.start) }
+    }
+    let out: Vec<str> = []
+    let header: Option<u64> = .None
+    let lines = text.lines()
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        if first == .Some(n) { header = .Some(out.len()) }
+        let in_sec = match editt_table_of(spans, n) {
+            .Some(t) => t == section,
+            .None => false,
+        }
+        if in_sec && editt_starts_any(lines[n].trim(), drop_keys) {
+            continue(n + 1)
+        }
+        out.push(lines[n].clone())
+        continue(n + 1)
+    }
+    let at = match header {
+        .Some(h) => h + 1,
+        .None => {
+            out.push("")
+            out.push("[${section}]")
+            out.len()
+        },
+    }
+    out = editt_vec_insert_str(out, at, fresh)
+    let new = "${std.text.join(out, "\n")}\n"
+    editt_validate_config_text(new, context)?
+    new
+}
+
+pub fn edit_image_text(text: str, base_url: str, model: str, key: Option<str>, size: Option<str>) -> str fails { killi.core.Error } {
+    let fresh: Vec<str> = [
+        "base_url = ${editt_toml_string(base_url)}",
+        "model = ${editt_toml_string(model)}",
+    ]
+    match key {
+        .Some(k) => { if !k.is_empty() { fresh.push("api_key = ${editt_toml_string(k)}") } },
+        .None => {},
+    }
+    match size {
+        .Some(s) => { if !s.is_empty() { fresh.push("size = ${editt_toml_string(s)}") } },
+        .None => {},
+    }
+    editt_replace_section_fields(text, "image", ["base_url", "model", "api_key", "api_key_env", "size"], fresh, "setting [image] would break the config")?
+}
+
+pub fn edit_search_text(text: str, provider: str, url: Option<str>, key: Option<str>) -> str fails { killi.core.Error } {
+    let fresh: Vec<str> = ["provider = ${editt_toml_string(provider)}"]
+    match url {
+        .Some(u) => { if !u.is_empty() { fresh.push("url = ${editt_toml_string(u)}") } },
+        .None => {},
+    }
+    match key {
+        .Some(k) => { if !k.is_empty() { fresh.push("api_key = ${editt_toml_string(k)}") } },
+        .None => {},
+    }
+    editt_replace_section_fields(text, "search", ["provider", "url", "api_key", "api_key_env"], fresh, "setting [search] would break the config")?
+}
+
+pub fn edit_set_ui_theme(path: str, theme: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_ui_theme_text(text, theme)?)?
+}
+
+pub fn edit_set_image(path: str, base_url: str, model: str, key: Option<str>, size: Option<str>) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_image_text(text, base_url, model, key, size)?)?
+}
+
+pub fn edit_set_search(path: str, provider: str, url: Option<str>, key: Option<str>) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_search_text(text, provider, url, key)?)?
+}

@@ -1,0 +1,211 @@
+namespace killi.tools
+
+pub const BSH_SIGPIPE: i32 = 141
+
+pub fn bsh_answers_with_one() -> Vec<str> {
+    ["grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "diff", "cmp", "which", "pgrep"]
+}
+
+pub fn bsh_answered(program: str, code: i32) -> bool {
+    if code != 1 { return false }
+    for name in bsh_answers_with_one() {
+        if name == program { return true }
+    }
+    false
+}
+
+pub fn bsh_answer(program: str) -> str {
+    if program == "diff" || program == "cmp" { return "`${program}` found a difference" }
+    if program == "which" || program == "pgrep" { return "`${program}` found none" }
+    "`${program}` matched nothing"
+}
+
+priv fn bsh_ended_well(stage: Option<str>, code: i32) -> bool {
+    if code == 0 || code == BSH_SIGPIPE { return true }
+    if stage is .Some(s) {
+        return bsh_answered(bsh_program(s), code)
+    }
+    false
+}
+
+pub fn bsh_hidden_failure(stages: Option<Vec<str>>, codes: Vec<i32>) -> Option<i32> {
+    let n = codes.len()
+    if n == 0 { return .None }
+    if codes[n - 1] != 0 { return .None }
+    loop (i: u64 = 0) {
+        if i >= n - 1 { break }
+        let st: Option<str> = .None
+        if stages is .Some(list) {
+            if i < list.len() { st = .Some(list[i].clone()) }
+        }
+        if !bsh_ended_well(st, codes[i]) {
+            return .Some(codes[i])
+        }
+        continue(i + 1)
+    }
+    .None
+}
+
+pub fn bsh_last_answer(stages: Vec<str>, codes: Vec<i32>) -> Option<str> {
+    let n = codes.len()
+    if n == 0 || stages.is_empty() { return .None }
+    let last = codes[n - 1]
+    let stage = stages[stages.len() - 1]
+    let pname = bsh_program(stage)
+    for name in bsh_answers_with_one() {
+        if name == pname && bsh_answered(name, last) && !bsh_negated(stage) {
+            let all_well = true
+            loop (i: u64 = 0) {
+                if i >= n - 1 { break }
+                let st: Option<str> = if i < stages.len() { .Some(stages[i].clone()) } else { .None }
+                if !bsh_ended_well(st, codes[i]) { all_well = false; break }
+                continue(i + 1)
+            }
+            if all_well { return .Some(name.clone()) }
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn bsh_is_ws_byte(b: u8) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+pub fn bsh_last_stages(command: str) -> Vec<str> {
+    let ps = bsh_pipelines(command)
+    loop (i: u64 = ps.len()) {
+        if i == 0 { break }
+        let p = ps[i - 1]
+        for st in p {
+            if !std.text.trim(st).is_empty() { return p.clone() }
+        }
+        continue(i - 1)
+    }
+    []
+}
+
+pub fn bsh_one_pipeline(command: str) -> bool {
+    let ps = bsh_pipelines(command)
+    let count = 0u64
+    for p in ps {
+        for st in p {
+            if !std.text.trim(st).is_empty() {
+                count += 1
+                break
+            }
+        }
+    }
+    count == 1
+}
+
+priv fn bsh_pipelines(command: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let cur: Vec<str> = []
+    let stage = ""
+    let single = false
+    let double = false
+    let depth = 0u64
+    let prev: u8 = 32
+    let prev_ws = true
+    let n = command.len()
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        let b = command.byte(i)
+        let next_i = i + std.text.scalar_len(b)
+        let push_char = true
+        if single {
+            single = b != 39
+        } else if b == 92 {
+            stage.push(command[i..next_i])
+            if next_i < n {
+                let step2 = std.text.scalar_len(command.byte(next_i))
+                stage.push(command[next_i..next_i + step2])
+                next_i += step2
+            }
+            prev = 97
+            prev_ws = false
+            push_char = false
+        } else if double {
+            double = b != 34
+        } else if b == 35 && prev_ws && depth == 0 {
+            let j = next_i
+            loop (k: u64 = 0) {
+                if j >= n || command.byte(j) == 10 { break }
+                next_i = j + 1
+                j = next_i
+                continue(k + 1)
+            }
+            push_char = false
+        } else {
+            if b == 39 {
+                single = true
+            } else if b == 34 {
+                double = true
+            } else if b == 40 {
+                depth += 1
+            } else if b == 41 {
+                if depth > 0 { depth -= 1 }
+            } else if depth == 0 && b == 124 && next_i < n && command.byte(next_i) == 124 {
+                cur.push(stage.clone())
+                out.push(cur)
+                cur = []
+                stage = ""
+                prev = 32
+                prev_ws = true
+                push_char = false
+                next_i += 1
+            } else if depth == 0 && b == 124 {
+                cur.push(stage.clone())
+                stage = ""
+                prev = 32
+                prev_ws = true
+                push_char = false
+                if next_i < n && command.byte(next_i) == 38 { next_i += 1 }
+            } else if depth == 0 && b == 38 && !(prev == 62 || prev == 60 || (next_i < n && command.byte(next_i) == 62)) {
+                cur.push(stage.clone())
+                out.push(cur)
+                cur = []
+                stage = ""
+                prev = 32
+                prev_ws = true
+                push_char = false
+                if next_i < n && command.byte(next_i) == 38 { next_i += 1 }
+            } else if depth == 0 && (b == 59 || b == 10) {
+                cur.push(stage.clone())
+                out.push(cur)
+                cur = []
+                stage = ""
+                prev = 32
+                prev_ws = true
+                push_char = false
+                if next_i < n && command.byte(next_i) == 38 { next_i += 1 }
+            }
+        }
+        if push_char {
+            stage.push(command[i..next_i])
+            prev = b
+            prev_ws = bsh_is_ws_byte(b)
+        }
+        continue(next_i)
+    }
+    cur.push(stage.clone())
+    out.push(cur)
+    out
+}
+
+pub fn bsh_program(stage: str) -> str {
+    let words = std.text.split_whitespace(stage)
+    for w in words {
+        if std.text.contains(w, "=") { continue }
+        if w == "command" || w == "env" || w == "exec" || w == "time" || w == "!" { continue }
+        let parts = std.text.split(w, "/")
+        return parts[parts.len() - 1].clone()
+    }
+    ""
+}
+
+priv fn bsh_negated(stage: str) -> bool {
+    let words = std.text.split_whitespace(stage)
+    !words.is_empty() && words[0] == "!"
+}

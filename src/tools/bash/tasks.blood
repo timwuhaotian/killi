@@ -1,0 +1,430 @@
+namespace killi.tools
+
+pub struct BshTaskRec {
+    pub id: u64 = 0
+    pub pgid: u64 = 0
+    pub dir: str = ""
+    pub command: str = ""
+    pub started_mono: u64 = 0
+    pub dropped: u64 = 0
+    pub read_to: u64 = 0
+    pub reported: bool = false
+    pub reminded: bool = false
+}
+
+pub fn bsh_state_dir(spill_dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let dir = if !spill_dir.is_empty() {
+        std.path.join(spill_dir, ".bash-tasks")
+    } else {
+        std.path.join(std.sys.temp_dir(), "killi-bash-tasks-${std.sys.Process.pid()}")
+    }
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => {} }
+    dir
+}
+
+pub fn bsh_task_file(state_dir: str, id: u64) -> str {
+    std.path.join(state_dir, "task-${id}.json")
+}
+
+pub fn bsh_log_file(dir: str) -> str { std.path.join(dir, "log") }
+pub fn bsh_head_file(dir: str) -> str { std.path.join(dir, "head") }
+pub fn bsh_pgid_file(dir: str) -> str { std.path.join(dir, "pgid") }
+pub fn bsh_rc_file(dir: str) -> str { std.path.join(dir, "rc") }
+pub fn bsh_ps_file(dir: str) -> str { std.path.join(dir, "ps") }
+pub fn bsh_running_file(state_dir: str, id: u64) -> str { std.path.join(state_dir, "run-${id}.json") }
+
+pub fn bsh_read_vec(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+}
+
+pub fn bsh_read_text_lossy(path: str) -> str needs { std.sys.Fs } {
+    std.text.from_utf8_lossy(bsh_read_vec(path))
+}
+
+pub fn bsh_exists_quiet(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+pub fn bsh_write_in_place(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Truncate) catch { std.sys.IoError { .. } => return false }
+    let ok = true
+    std.sys.Fs.write_all(fd, data) catch { std.sys.IoError { .. } => ok = false }
+    std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => ok = false }
+    ok
+}
+
+pub fn bsh_save_task(state_dir: str, rec: BshTaskRec) -> () needs { std.sys.Fs } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("id", rec.id)
+    w.field_u64("pgid", rec.pgid)
+    w.field_str("dir", rec.dir)
+    w.field_str("command", rec.command)
+    w.field_u64("started_mono", rec.started_mono)
+    w.field_u64("dropped", rec.dropped)
+    w.field_u64("read_to", rec.read_to)
+    w.field_bool("reported", rec.reported)
+    w.field_bool("reminded", rec.reminded)
+    w.end_object()
+    let ok = true
+    std.sys.Fs.write_atomic(bsh_task_file(state_dir, rec.id), w.finish()) catch { std.sys.IoError { .. } => ok = false }
+}
+
+pub fn bsh_load_task(state_dir: str, id: u64) -> Option<BshTaskRec> needs { std.sys.Fs } {
+    let path = bsh_task_file(state_dir, id)
+    if !bsh_exists_quiet(path) { return .None }
+    let text = bsh_read_text_lossy(path)
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+    let dir = killi.core.jstr(v, "dir")
+    if dir.is_empty() { return .None }
+    let rid = killi.core.ju64(v, "id", id)
+    .Some(BshTaskRec {
+        id: if rid == 0 { id } else { rid },
+        pgid: killi.core.ju64(v, "pgid", 0),
+        dir: dir,
+        command: killi.core.jstr(v, "command"),
+        started_mono: killi.core.ju64(v, "started_mono", std.perf.now_ns()),
+        dropped: killi.core.ju64(v, "dropped", 0),
+        read_to: killi.core.ju64(v, "read_to", 0),
+        reported: killi.core.jbool(v, "reported", false),
+        reminded: killi.core.jbool(v, "reminded", false),
+    })
+}
+
+priv fn bsh_id_from_name(name: str, prefix: str, suffix: str) -> Option<u64> {
+    if !std.text.starts_with(name, prefix) { return .None }
+    if !std.text.ends_with(name, suffix) { return .None }
+    let body = name[prefix.len()..name.len() - suffix.len()].clone()
+    bsh_parse_u64_opt(body)
+}
+
+pub fn bsh_max_claim_or_task(state_dir: str) -> u64 needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(state_dir) catch { std.sys.IoError { .. } => return 0 }
+    let best = 0u64
+    for e in entries {
+        let n: Option<u64> = if std.text.starts_with(e.name, "task-") {
+            bsh_id_from_name(e.name, "task-", ".json")
+        } else if std.text.starts_with(e.name, "id-") {
+            bsh_id_from_name(e.name, "id-", ".claim")
+        } else { .None }
+        if n is .Some(v) {
+            if v > best { best = v }
+        }
+    }
+    best
+}
+
+priv fn bsh_try_claim(path: str) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.CreateNew) catch { std.sys.IoError { .. } => return false }
+    std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => {} }
+    true
+}
+
+pub fn bsh_alloc_task_id(state_dir: str) -> u64 needs { std.sys.Fs } {
+    let start = bsh_max_claim_or_task(state_dir) + 1
+    loop (n: u64 = start) {
+        let claim = std.path.join(state_dir, "id-${n}.claim")
+        if bsh_try_claim(claim) { return n }
+        if n > start + 100000 { return start }
+        continue(n + 1)
+    }
+    start
+}
+
+pub fn bash_tasks_reserve_id(spill_dir: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let dir = bsh_state_dir(spill_dir)
+    bsh_alloc_task_id(dir)
+}
+
+pub fn bash_tasks_reserve_through(spill_dir: str, id: u64) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let dir = bsh_state_dir(spill_dir)
+    loop (n: u64 = 1) {
+        if n > id || n > 1000000 { break }
+        let claim = std.path.join(dir, "id-${n}.claim")
+        let _ok = bsh_try_claim(claim)
+        continue(n + 1)
+    }
+}
+
+priv fn bsh_vec_has_u64(items: Vec<u64>, want: u64) -> bool {
+    for x in items {
+        if x == want { return true }
+    }
+    false
+}
+
+pub fn bsh_sorted_task_ids(state_dir: str) -> Vec<u64> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(state_dir) catch { std.sys.IoError { .. } => return [] }
+    let ids: Vec<u64> = []
+    for e in entries {
+        let v = bsh_id_from_name(e.name, "task-", ".json")
+        if v is .Some(id) {
+            if !bsh_vec_has_u64(ids, id) { ids.push(id) }
+        }
+    }
+    loop (i: u64 = 0) {
+        if i >= ids.len() { break }
+        loop (j: u64 = i + 1) {
+            if j >= ids.len() { break }
+            if ids[j] < ids[i] { ids.swap(i, j) }
+            continue(j + 1)
+        }
+        continue(i + 1)
+    }
+    ids
+}
+
+pub fn bsh_sync_capture(mut rec: BshTaskRec) -> () needs { std.sys.Fs } {
+    let log_p = bsh_log_file(rec.dir)
+    let head_p = bsh_head_file(rec.dir)
+    let v = bsh_read_vec(log_p)
+    let st = std.sys.Fs.stat(head_p) catch { std.sys.IoError { .. } => return }
+    let head_len = st.len
+    if rec.dropped == 0 && head_len < BSH_HEAD_CAPTURE && v.len() > head_len {
+        let take = bsh_min_u64(BSH_HEAD_CAPTURE, v.len())
+        let _w = bsh_write_in_place(head_p, v[0..take])
+    }
+    if v.len() > BSH_MAX_CAPTURE {
+        let keep = BSH_MAX_CAPTURE / 4 * 3
+        let excess = v.len() - keep
+        if bsh_write_in_place(log_p, v[excess..v.len()]) {
+            rec.dropped += excess
+        }
+    }
+}
+
+pub fn bsh_trim_log_to(mut rec: BshTaskRec, keep: u64) -> () needs { std.sys.Fs } {
+    let log_p = bsh_log_file(rec.dir)
+    let v = bsh_read_vec(log_p)
+    if v.len() <= keep { return }
+    let excess = v.len() - keep
+    if bsh_write_in_place(log_p, v[excess..v.len()]) {
+        rec.dropped += excess
+    }
+}
+
+pub fn bsh_take_output(spill_dir: str, rec: BshTaskRec, from: u64, failed: bool) -> (str, u64) needs { std.sys.Fs, std.sys.Process } {
+    let bytes = bsh_read_vec(bsh_log_file(rec.dir))
+    let head = bsh_read_vec(bsh_head_file(rec.dir))
+    let start_raw = if from > rec.dropped { from - rec.dropped } else { 0u64 }
+    let start = bsh_min_u64(start_raw, bytes.len())
+    let lost = if rec.dropped > from { rec.dropped - from } else { 0u64 }
+    let read_to = rec.dropped + bytes.len()
+    if failed && from == 0 {
+        let missing = if lost > head.len() { lost - head.len() } else { 0u64 }
+        let overlap = if head.len() > rec.dropped { bsh_min_u64(head.len() - rec.dropped, bytes.len()) } else { 0u64 }
+        let combined: Vec<u8> = []
+        combined.push_bytes(head)
+        combined.push_bytes(bytes[overlap..bytes.len()])
+        let text = std.text.from_utf8_lossy(combined)
+        return (bsh_failed_tail(spill_dir, text, missing), read_to)
+    }
+    let text = std.text.from_utf8_lossy(bytes[start..bytes.len()])
+    (bsh_tail(spill_dir, text, lost), read_to)
+}
+
+pub fn bsh_task_release(mut rec: BshTaskRec, exit_opt: Option<BshExit>, grp_running: bool) -> () needs { std.sys.Fs } {
+    if exit_opt is .Some(e) && !grp_running {
+        let bytes_len = (std.sys.Fs.stat(bsh_log_file(rec.dir)) catch { std.sys.IoError { .. } => return }).len
+        let is_read = rec.read_to >= rec.dropped + bytes_len
+        let keep = if is_read { 0u64 } else { BSH_FINISHED_KEEP }
+        bsh_trim_log_to(mut rec, keep)
+        if is_read || !bsh_exit_failed(e) {
+            std.sys.Fs.write(bsh_head_file(rec.dir), []) catch { std.sys.IoError { .. } => {} }
+        }
+    }
+}
+
+pub fn bsh_read_exit(rec: BshTaskRec) -> Option<BshExit> needs { std.sys.Fs } {
+    if !bsh_exists_quiet(bsh_rc_file(rec.dir)) { return .None }
+    let rc_val = bsh_parse_i32_opt(bsh_read_text_lossy(bsh_rc_file(rec.dir)))
+    let ps_opt: Option<str> = .None
+    if bsh_exists_quiet(bsh_ps_file(rec.dir)) {
+        ps_opt = .Some(bsh_read_text_lossy(bsh_ps_file(rec.dir)))
+    }
+    let code: Option<i32> = rc_val
+    if rc_val is .Some(r) && ps_opt is .None {
+        if r >= 129 && r <= 192 { code = .None }
+    }
+    .Some(bsh_shell_exit(code, ps_opt, rec.command))
+}
+
+pub fn bsh_wait_task_done(rec: BshTaskRec, wait_secs: u64) -> () needs { std.sys.Fs, std.sys.Process } {
+    if wait_secs == 0 { return }
+    let deadline = std.perf.now_ns() + wait_secs * 1000000000
+    loop (i: u64 = 0) {
+        let now = std.perf.now_ns()
+        if now >= deadline { break }
+        let grp = bsh_group_running(rec.pgid)
+        if bsh_exists_quiet(bsh_rc_file(rec.dir)) && !grp { break }
+        let remaining_ms = (deadline - now) / 1000000
+        let slice = if remaining_ms == 0 { 1u64 } else { bsh_min_u64(remaining_ms, 100) }
+        bsh_sleep_ms(slice)
+        continue(i + 1)
+    }
+}
+
+priv fn bsh_task_elapsed_s(rec: BshTaskRec, now: u64) -> u64 {
+    if now <= rec.started_mono { return 0 }
+    (now - rec.started_mono) / 1000000000
+}
+
+priv fn bsh_task_named(rec: BshTaskRec, now: u64) -> str {
+    "task ${rec.id} `${bsh_first_line(rec.command)}` (${bsh_task_elapsed_s(rec, now)}s)"
+}
+
+pub fn bash_tasks_newly_finished(spill_dir: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let state_dir = bsh_state_dir(spill_dir)
+    let ids = bsh_sorted_task_ids(state_dir)
+    let lines: Vec<str> = []
+    for id in ids {
+        if bsh_load_task(state_dir, id) is .Some(rec_in) {
+            let rec = rec_in
+            bsh_sync_capture(mut rec)
+            let exit_opt = bsh_read_exit(rec)
+            let grp = bsh_group_running(rec.pgid)
+            bsh_task_release(mut rec, exit_opt, grp)
+            if exit_opt is .Some(e) && !rec.reported {
+                rec.reported = true
+                lines.push("Background task ${id} (`${bsh_first_line(rec.command)}`) ${bsh_exit_describe(e)}.")
+            }
+            bsh_save_task(state_dir, rec)
+        }
+    }
+    lines
+}
+
+pub fn bash_tasks_left_running(spill_dir: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let state_dir = bsh_state_dir(spill_dir)
+    let ids = bsh_sorted_task_ids(state_dir)
+    let out: Vec<str> = []
+    let now = std.perf.now_ns()
+    for id in ids {
+        if bsh_load_task(state_dir, id) is .Some(rec_in) {
+            let rec = rec_in
+            if !rec.reminded && bsh_group_running(rec.pgid) {
+                rec.reminded = true
+                out.push(bsh_task_named(rec, now))
+                bsh_save_task(state_dir, rec)
+            }
+        }
+    }
+    out
+}
+
+pub fn bash_tasks_running(spill_dir: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let state_dir = bsh_state_dir(spill_dir)
+    let ids = bsh_sorted_task_ids(state_dir)
+    let out: Vec<str> = []
+    let now = std.perf.now_ns()
+    for id in ids {
+        if bsh_load_task(state_dir, id) is .Some(rec) {
+            if bsh_group_running(rec.pgid) { out.push(bsh_task_named(rec, now)) }
+        }
+    }
+    out
+}
+
+pub fn bash_tasks_stop_all(spill_dir: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let state_dir = bsh_state_dir(spill_dir)
+    let ids = bsh_sorted_task_ids(state_dir)
+    let out: Vec<str> = []
+    for id in ids {
+        if bsh_load_task(state_dir, id) is .Some(rec) {
+            if bsh_group_running(rec.pgid) {
+                bsh_kill_group(rec.pgid)
+                out.push(bsh_first_line(rec.command))
+            }
+        }
+    }
+    out
+}
+
+pub fn bash_tasks_adopt(parent_spill: str, child_spill: str) -> Vec<(u64, str)> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let parent_dir = bsh_state_dir(parent_spill)
+    let child_dir = bsh_state_dir(child_spill)
+    let ids = bsh_sorted_task_ids(child_dir)
+    let adopted: Vec<(u64, str)> = []
+    for id in ids {
+        if bsh_load_task(child_dir, id) is .Some(rec_in) {
+            let rec = rec_in
+            let fname = bsh_task_file(child_dir, id)
+            if !bsh_group_running(rec.pgid) { continue }
+            let new_id = bsh_alloc_task_id(parent_dir)
+            rec.id = new_id
+            bsh_save_task(parent_dir, rec)
+            std.sys.Fs.remove(fname) catch { std.sys.IoError { .. } => {} }
+            let pair: (u64, str) = (new_id, bsh_first_line(rec.command))
+            adopted.push(pair)
+        }
+    }
+    adopted
+}
+
+pub fn bsh_write_running_json(state_dir: str, id: u64, what: str, started_mono: u64, last_mono: u64, log_path: str, dir: str) -> () needs { std.sys.Fs } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("what", what)
+    w.field_u64("started_mono", started_mono)
+    w.field_u64("last_mono", last_mono)
+    w.field_str("log", log_path)
+    w.field_str("dir", dir)
+    w.end_object()
+    let ok = true
+    std.sys.Fs.write_atomic(bsh_running_file(state_dir, id), w.finish()) catch { std.sys.IoError { .. } => ok = false }
+}
+
+pub fn bsh_remove_running_json(state_dir: str, id: u64) -> () needs { std.sys.Fs } {
+    std.sys.Fs.remove(bsh_running_file(state_dir, id)) catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn bsh_span_str(ns: u64) -> str {
+    let secs = ns / 1000000000
+    if secs < 60 { return "${secs}s" }
+    let m = secs / 60
+    let s = secs % 60
+    let ss = if s < 10 { "0${s}" } else { "${s}" }
+    "${m}m${ss}s"
+}
+
+pub fn bash_running_describe(spill_dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let state_dir = bsh_state_dir(spill_dir)
+    let entries = std.sys.Fs.list(state_dir) catch { std.sys.IoError { .. } => return Option.None }
+    let run_ids: Vec<u64> = []
+    for e in entries {
+        let rid = bsh_id_from_name(e.name, "run-", ".json")
+        if rid is .Some(v) { run_ids.push(v) }
+    }
+    let out: Vec<str> = []
+    let now = std.perf.now_ns()
+    for rid in run_ids {
+        let path = bsh_running_file(state_dir, rid)
+        let v = std.json.Value.parse(bsh_read_text_lossy(path)) catch { std.json.Bad { .. } => std.json.Value.Null }
+        let dir = killi.core.jstr(v, "dir")
+        if dir.is_empty() { continue }
+        if bsh_exists_quiet(bsh_rc_file(dir)) {
+            std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} }
+            continue
+        }
+        let what = killi.core.jstr(v, "what")
+        let started = killi.core.ju64(v, "started_mono", now)
+        let last_mono = killi.core.ju64(v, "last_mono", 0)
+        let log_path = killi.core.jstr(v, "log")
+        let bytes = bsh_read_vec(log_path)
+        let from = if bytes.len() > 2048 { bytes.len() - 2048 } else { 0u64 }
+        let recent = std.text.trim_end(std.text.from_utf8_lossy(bytes[from..bytes.len()]))
+        let all_lines = std.text.lines(recent)
+        let recent_out = ""
+        let start_idx = if all_lines.len() > 5 { all_lines.len() - 5 } else { 0u64 }
+        loop (i: u64 = start_idx) {
+            if i >= all_lines.len() { break }
+            recent_out.push("\n  ${bsh_trunc(all_lines[i], 160)}")
+            continue(i + 1)
+        }
+        let quiet_dur = bsh_span_str(if now > last_mono { now - last_mono } else { 0u64 })
+        let quiet = if last_mono == 0 { "no output yet" } else { "last output ${quiet_dur} ago" }
+        out.push("${what} has run ${bsh_span_str(if now > started { now - started } else { 0u64 })}, ${quiet}.${recent_out}")
+    }
+    if out.is_empty() { return Option.None }
+    .Some(std.text.join(out, "\n"))
+}

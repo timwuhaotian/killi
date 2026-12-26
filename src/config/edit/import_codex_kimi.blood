@@ -1,0 +1,401 @@
+namespace killi.config
+
+pub fn impt_tstr_ne(v: toml.Value, key: str) -> Option<str> {
+    match v.get_str(key) {
+        .Some(s) => if s.is_empty() { .None } else { .Some(s) },
+        .None => .None,
+    }
+}
+
+fn impt_entries_has(entries: Vec<toml.Entry>, key: str) -> bool {
+    for e in entries { if e.key == key { return true } }
+    false
+}
+
+fn impt_sorted_table_entries(v: toml.Value) -> Vec<toml.Entry> {
+    match v {
+        .Table { entries } => editt_toml_sorted_entries(entries),
+        _ => [],
+    }
+}
+
+fn impt_str_map_from_toml(v: toml.Value) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    match v {
+        .Table { entries } => {
+            for e in entries {
+                match e.value {
+                    .Str { v: s } => m.insert(e.key.clone(), s.clone()),
+                    _ => {},
+                }
+            }
+        },
+        _ => {},
+    }
+    m
+}
+
+fn impt_toml_table_nonempty(v: toml.Value) -> bool {
+    match v {
+        .Table { entries } => entries.len() > 0,
+        _ => false,
+    }
+}
+
+fn impt_codex_collect_env_names(config: toml.Value) -> Vec<str> {
+    let names: Vec<str> = []
+    match config.get("mcp_servers") {
+        .Some(all) => {
+            for s in impt_sorted_table_entries(all) {
+                match s.value.get("env_http_headers") {
+                    .Some(named) => {
+                        for kv in impt_sorted_table_entries(named) {
+                            match kv.value {
+                                .Str { v: n } => names.push(n.clone()),
+                                _ => {},
+                            }
+                        }
+                    },
+                    .None => {},
+                }
+            }
+        },
+        .None => {},
+    }
+    names
+}
+
+pub fn import_codex_build(config: toml.Value, env: Map<str, str>, dst_dir: str) -> ImportReport fails { killi.core.Error } {
+    let prov_entries: Vec<toml.Entry> = []
+    let skipped: Vec<str> = []
+    let dropped_params = false
+    match config.get("model_providers") {
+        .Some(all) => {
+            for item in impt_sorted_table_entries(all) {
+                let name: str = item.key.clone()
+                let p = item.value
+                let base_url = impt_tstr_ne(p, "base_url")
+                let env_key = impt_tstr_ne(p, "env_key")
+                if base_url.is_none() || env_key.is_none() {
+                    skipped.push(name)
+                    continue
+                }
+                let url = match base_url { .Some(u) => u, .None => "" }
+                let ekey = match env_key { .Some(k) => k, .None => "" }
+                let wire = p.get_str("wire_api") ?? ""
+                let kind = if wire == "responses" { "openai_responses" } else { "openai" }
+                let fields: Vec<toml.Entry> = [
+                    toml.Entry { key: "type", value: editt_toml_str(kind) },
+                    toml.Entry { key: "base_url", value: editt_toml_str(url) },
+                    toml.Entry { key: "api_key_env", value: editt_toml_str(ekey) },
+                ]
+                match p.get("http_headers") {
+                    .Some(hv) => {
+                        let custom = impt_str_map_from_toml(hv)
+                        let custom_entries: Vec<toml.Entry> = []
+                        for k in custom.keys() {
+                            match custom.lookup(k) {
+                                .Some(val) => custom_entries.push(toml.Entry { key: k.clone(), value: editt_toml_str(val) }),
+                                .None => {},
+                            }
+                        }
+                        if custom_entries.len() > 0 {
+                            fields.push(toml.Entry { key: "custom_headers", value: editt_toml_tbl(custom_entries) })
+                        }
+                    },
+                    .None => {},
+                }
+                match p.get("query_params") {
+                    .Some(q) => { if impt_toml_table_nonempty(q) { dropped_params = true } },
+                    .None => {},
+                }
+                prov_entries.push(toml.Entry { key: name, value: editt_toml_tbl(fields) })
+            }
+        },
+        .None => {},
+    }
+    if prov_entries.len() == 0 {
+        fail killi.core.Error.invalid("codex's config has no custom provider with an endpoint and key to import (its own account login isn't importable)")
+    }
+
+    let m_entries: Vec<toml.Entry> = []
+    let out_entries: Vec<toml.Entry> = []
+    let notes: Vec<str> = []
+    let picked = impt_tstr_ne(config, "model")
+    let model_count: u64 = 0
+    match picked {
+        .Some(id) => {
+            let selected = impt_tstr_ne(config, "model_provider")
+            let name = match selected {
+                .Some(sel) => {
+                    if impt_entries_has(prov_entries, sel) {
+                        sel
+                    } else {
+                        let fallback = prov_entries[0].key.clone()
+                        notes.push("codex's model provider `${sel}` wasn't imported (its own account login isn't), so `${fallback}` is used")
+                        fallback
+                    }
+                },
+                .None => prov_entries[0].key.clone(),
+            }
+            let mfields: Vec<toml.Entry> = [
+                toml.Entry { key: "provider", value: editt_toml_str(name) },
+                toml.Entry { key: "model", value: editt_toml_str(id) },
+            ]
+            match config.get_int("model_context_window") {
+                .Some(n) => { if n >= 0 { mfields.push(toml.Entry { key: "max_context_size", value: toml.Value.Int { v: n } }) } },
+                .None => {},
+            }
+            match impt_tstr_ne(config, "model_reasoning_effort") {
+                .Some(e) => mfields.push(toml.Entry { key: "default_effort", value: editt_toml_str(e) }),
+                .None => {},
+            }
+            let alias = "${name}/${id}"
+            m_entries.push(toml.Entry { key: alias.clone(), value: editt_toml_tbl(mfields) })
+            out_entries.push(toml.Entry { key: "default_model", value: editt_toml_str(alias) })
+            model_count = 1
+        },
+        .None => notes.push("codex's config names no model, so none is the default"),
+    }
+    if dropped_params {
+        notes.push("codex's query_params have nowhere to go in killi's config and were dropped")
+    }
+    out_entries.push(toml.Entry { key: "providers", value: editt_toml_tbl(prov_entries) })
+    out_entries.push(toml.Entry { key: "models", value: editt_toml_tbl(m_entries) })
+
+    let mcp_pair = impt_codex_mcp_servers(config, env)
+    let servers = mcp_pair.0
+    let unset = mcp_pair.1
+    if unset.len() > 0 {
+        notes.push("Left out headers whose variable isn't set: ${std.text.join(unset, ", ")}")
+    }
+    if skipped.len() > 0 {
+        notes.push("Skipped providers without an endpoint or key variable: ${std.text.join(skipped, ", ")}")
+    }
+    let cfg_path = std.path.join(dst_dir, "config.toml")
+    ImportReport {
+        config_text: editt_toml_doc(editt_toml_tbl(out_entries)),
+        mcp_text: impt_mcp_json_string(servers),
+        mcp_is_raw_copy: false,
+        summary: "Imported ${prov_entries.len()} providers and ${model_count} models into ${cfg_path}",
+        notes: notes,
+        skipped: skipped,
+        provider_count: prov_entries.len(),
+        model_count: model_count,
+    }
+}
+
+fn impt_codex_mcp_servers(config: toml.Value, env: Map<str, str>) -> (Map<str, std.json.Value>, Vec<str>) {
+    let servers: Map<str, std.json.Value> = Map.new()
+    let unset: Vec<str> = []
+    let all = match config.get("mcp_servers") {
+        .Some(a) => a,
+        .None => return (servers, unset),
+    }
+    for item in impt_sorted_table_entries(all) {
+        let name: str = item.key.clone()
+        let server = item.value
+        if server.get_bool("enabled") == .Some(false) { continue }
+        let em: Map<str, std.json.Value> = Map.new()
+        match server.get_str("command") {
+            .Some(command) => {
+                em.insert("command", std.json.Value.Str { value: command })
+                let args: Vec<std.json.Value> = []
+                match server.get_array("args") {
+                    .Some(arr) => {
+                        for a in arr {
+                            match a { .Str { v: s } => args.push(std.json.Value.Str { value: s.clone() }), _ => {} }
+                        }
+                    },
+                    .None => {},
+                }
+                if args.len() > 0 { em.insert("args", editt_json_array(args)) }
+                let envmap: Map<str, std.json.Value> = Map.new()
+                for field in ["env", "env_vars"] {
+                    match server.get(field) {
+                        .Some(fv) => {
+                            for kv in impt_sorted_table_entries(fv) {
+                                match kv.value {
+                                    .Str { v: s } => envmap.insert(kv.key.clone(), std.json.Value.Str { value: s.clone() }),
+                                    _ => {},
+                                }
+                            }
+                        },
+                        .None => {},
+                    }
+                }
+                if envmap.len() > 0 { em.insert("env", editt_jmap_to_obj(envmap)) }
+            },
+            .None => match server.get_str("url") {
+                .Some(url) => {
+                    em.insert("url", std.json.Value.Str { value: url })
+                    let headers: Map<str, std.json.Value> = Map.new()
+                    match server.get("http_headers") {
+                        .Some(fixed) => {
+                            for kv in impt_sorted_table_entries(fixed) {
+                                match kv.value {
+                                    .Str { v: s } => headers.insert(kv.key.clone(), std.json.Value.Str { value: s.clone() }),
+                                    _ => {},
+                                }
+                            }
+                        },
+                        .None => {},
+                    }
+                    match server.get("env_http_headers") {
+                        .Some(named) => {
+                            for kv in impt_sorted_table_entries(named) {
+                                let resolved: Option<str> = .None
+                                match kv.value {
+                                    .Str { v: var_name } => resolved = impt_env_get(env, var_name),
+                                    _ => {},
+                                }
+                                match resolved {
+                                    .Some(val) => headers.insert(kv.key.clone(), std.json.Value.Str { value: val }),
+                                    .None => unset.push("${name}/${kv.key}"),
+                                }
+                            }
+                        },
+                        .None => {},
+                    }
+                    if headers.len() > 0 { em.insert("headers", editt_jmap_to_obj(headers)) }
+                    match server.get_str("bearer_token_env_var") {
+                        .Some(v) => em.insert("bearerTokenEnvVar", std.json.Value.Str { value: v }),
+                        .None => {},
+                    }
+                },
+                .None => {},
+            },
+        }
+        if em.len() > 0 { servers.insert(name, editt_jmap_to_obj(em)) }
+    }
+    (servers, unset)
+}
+
+pub fn import_codex_from(config_path: str, dst_dir: str, force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let config = match impt_read_toml(config_path)? {
+        .Some(c) => c,
+        .None => fail killi.core.Error.invalid("no codex config at ${config_path} to import"),
+    }
+    let env = impt_collect_live_env(impt_codex_collect_env_names(config))
+    let rep = import_codex_build(config, env, dst_dir)?
+    import_write_report(rep, dst_dir, force, .None)?
+}
+
+pub fn import_codex(force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    import_codex_from(std.path.join(killi.core.home_dir(), ".codex/config.toml"), killi.core.killi_home(), force)?
+}
+
+pub fn import_kimi_build(kimi: toml.Value, dst_dir: str) -> ImportReport {
+    let prov_entries: Vec<toml.Entry> = []
+    let skipped: Vec<str> = []
+    match kimi.get("providers") {
+        .Some(all) => {
+            for item in impt_sorted_table_entries(all) {
+                let name: str = item.key.clone()
+                let p = item.value
+                let kind = p.get_str("type") ?? ""
+                let has_key = p.get("api_key").is_some() || p.get("api_key_env").is_some()
+                if kind == "kimi" || !has_key {
+                    skipped.push(name)
+                    continue
+                }
+                let clean: Vec<toml.Entry> = []
+                for pe in impt_sorted_table_entries(p) {
+                    if pe.key != "oauth" { clean.push(toml.Entry { key: pe.key.clone(), value: pe.value.clone() }) }
+                }
+                prov_entries.push(toml.Entry { key: name, value: editt_toml_tbl(clean) })
+            }
+        },
+        .None => {},
+    }
+
+    let m_entries: Vec<toml.Entry> = []
+    match kimi.get("models") {
+        .Some(all) => {
+            for item in impt_sorted_table_entries(all) {
+                let mp = item.value.get_str("provider") ?? ""
+                if impt_entries_has(prov_entries, mp) { m_entries.push(toml.Entry { key: item.key.clone(), value: item.value.clone() }) }
+            }
+        },
+        .None => {},
+    }
+
+    let out_entries: Vec<toml.Entry> = []
+    let notes: Vec<str> = []
+    let default_alias: Option<str> = .None
+    match kimi.get_str("default_model") {
+        .Some(configured) => {
+            if impt_entries_has(m_entries, configured) {
+                out_entries.push(toml.Entry { key: "default_model", value: editt_toml_str(configured) })
+                default_alias = .Some(configured)
+            } else {
+                notes.push("default_model `${configured}` was not imported, so none is set")
+            }
+        },
+        .None => {},
+    }
+    match kimi.get("thinking") {
+        .Some(thinking) => {
+            let ours: Vec<toml.Entry> = []
+            match thinking.get("enabled") {
+                .Some(en) => ours.push(toml.Entry { key: "enabled", value: en.clone() }),
+                .None => {},
+            }
+            let effort = thinking.get_str("effort")
+            match effort {
+                .Some(e) => match default_alias {
+                    .Some(alias) => {
+                        let updated: Vec<toml.Entry> = []
+                        for me in m_entries {
+                            if me.key == alias {
+                                updated.push(toml.Entry { key: me.key.clone(), value: impt_set_toml_field(me.value, "default_effort", editt_toml_str(e)) })
+                            } else {
+                                updated.push(toml.Entry { key: me.key.clone(), value: me.value.clone() })
+                            }
+                        }
+                        m_entries = updated
+                    },
+                    .None => {},
+                },
+                .None => {},
+            }
+            if ours.len() > 0 { out_entries.push(toml.Entry { key: "thinking", value: editt_toml_tbl(ours) }) }
+        },
+        .None => {},
+    }
+    let provider_count = prov_entries.len()
+    let model_count = m_entries.len()
+    out_entries.push(toml.Entry { key: "providers", value: editt_toml_tbl(prov_entries) })
+    out_entries.push(toml.Entry { key: "models", value: editt_toml_tbl(m_entries) })
+    if skipped.len() > 0 {
+        notes.push("Skipped providers without an API key (Kimi account login): ${std.text.join(skipped, ", ")}")
+    }
+    let cfg_path = std.path.join(dst_dir, "config.toml")
+    ImportReport {
+        config_text: editt_toml_doc(editt_toml_tbl(out_entries)),
+        mcp_text: .None,
+        mcp_is_raw_copy: true,
+        summary: "Imported ${provider_count} providers and ${model_count} models into ${cfg_path}",
+        notes: notes,
+        skipped: skipped,
+        provider_count: provider_count,
+        model_count: model_count,
+    }
+}
+
+pub fn import_kimi_from(src_path: str, mcp_src_path: str, dst_dir: str, force: bool) -> ImportReport needs { std.sys.Fs } fails { killi.core.Error } {
+    let dst = std.path.join(dst_dir, "config.toml")
+    if editt_exists(dst) && !force {
+        fail killi.core.Error.invalid("${dst} already exists; pass --force to overwrite it")
+    }
+    let text = editt_read_file(src_path)?
+    let kimi = editt_parse_toml(text, "invalid TOML in ${src_path}")?
+    let rep = import_kimi_build(kimi, dst_dir)
+    import_write_report(rep, dst_dir, force, Option.Some(mcp_src_path.clone()))?
+}
+
+pub fn import_kimi(force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let home = killi.core.home_dir()
+    let kimi_dir = std.path.join(home, ".kimi-code")
+    import_kimi_from(std.path.join(kimi_dir, "config.toml"), std.path.join(kimi_dir, "mcp.json"), killi.core.killi_home(), force)?
+}

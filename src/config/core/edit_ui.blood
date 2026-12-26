@@ -1,0 +1,41 @@
+namespace killi.config
+
+pub fn set_search(path: str, provider: str, url: Option<str>, key: Option<str>) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let fresh: Vec<str> = ["provider = ${toml.format_toml_string(provider)}"]
+    if url is .Some(u) {
+        if !u.is_empty() { fresh.push("url = ${toml.format_toml_string(u)}") }
+    }
+    if key is .Some(k) {
+        if !k.is_empty() { fresh.push("api_key = ${toml.format_toml_string(k)}") }
+    }
+    let spans = cfgc_table_spans(text)
+    let first: Option<u64> = .None
+    for s in spans { if s.name == "search" { first = .Some(s.start); break } }
+    let src: Vec<str> = text.lines()
+    let out: Vec<str> = []
+    let header: Option<u64> = .None
+    loop (n: u64 = 0) {
+        if n >= src.len() { break }
+        let text_line = src[n]
+        if first is .Some(fs) { if n == fs { header = .Some(out.len()) } }
+        let trimmed = text_line.trim()
+        let drop_line = cfgc_table_name_at(spans, n) == "search" && (
+            trimmed.starts_with("provider") || trimmed.starts_with("url") || trimmed.starts_with("api_key")
+        )
+        if !drop_line { out.push(text_line.clone()) }
+        continue(n + 1)
+    }
+    let at = match header {
+        .Some(h) => h + 1,
+        .None => { out.push(""); out.push("[search]"); out.len() },
+    }
+    for offset in 0..fresh.len() {
+        out.insert(at + offset, fresh[offset].clone()) catch { std.NotFound { .. } => fail killi.core.Error.invalid("insert position out of range") }
+    }
+    let new_text = "${std.text.join(out, "\n")}\n"
+    parse_toml_config(new_text) catch {
+        e => fail killi.core.Error.invalid("setting [search] would break the config: ${e.message()}")
+    }
+    cfgc_write_file(path, new_text)?
+}

@@ -1,0 +1,240 @@
+namespace killi.llm
+
+priv fn wire_resp_calls_state_load(reply: killi.core.LlmReply) -> std.json.Value {
+    if reply.reasoning_key.is_empty() { return wire_empty_obj() }
+    match wire_parse(reply.reasoning_key) {
+        .Some(v) => if v.is_object() { v } else { wire_empty_obj() },
+        .None => wire_empty_obj(),
+    }
+}
+
+priv fn wire_resp_find_call(state: std.json.Value, index: u64) -> Option<u64> {
+    let calls = killi.core.jget(state, "calls")
+    let v = calls.get(std.text.show(index)) catch { std.NotFound { .. } => return .None }
+    v.as_u64()
+}
+
+priv fn wire_resp_put_call(state: std.json.Value, index: u64, slot: u64) -> std.json.Value {
+    let calls = wire_set(killi.core.jget(state, "calls"), std.text.show(index), std.json.Value.from_u64(slot))
+    wire_set(state, "calls", calls)
+}
+
+priv fn wire_resp_usage(usage: std.json.Value) -> killi.core.Usage {
+    let cached = killi.core.jget(killi.core.jget(usage, "input_tokens_details"), "cached_tokens").as_u64()
+    killi.core.Usage {
+        prompt: killi.core.ju64(usage, "input_tokens", 0),
+        cached: cached ?? 0,
+        cache_reported: cached.is_some(),
+        completion: killi.core.ju64(usage, "output_tokens", 0),
+        reasoning: killi.core.ju64(killi.core.jget(usage, "output_tokens_details"), "reasoning_tokens", 0),
+    }
+}
+
+priv fn wire_responses_sse(event: std.json.Value, mut reply: killi.core.LlmReply, on_delta: (killi.core.Delta) -> ()) -> bool fails { killi.core.Error } {
+    let ty = killi.core.jstr(event, "type")
+    let index = killi.core.ju64(event, "output_index", 0)
+    let state = wire_resp_calls_state_load(reply)
+    if ty == "response.refusal.delta" {
+        if killi.core.jstr_opt(event, "delta") is .Some(t) {
+            if !t.is_empty() { fail killi.core.Error.Refused { msg: "provider refused the request" } }
+        }
+    } else if ty == "response.output_text.delta" {
+        let text = killi.core.jstr(event, "delta")
+        reply.text.push(text)
+        on_delta(killi.core.Delta.Text { text: text })
+    } else if ty == "response.reasoning_summary_text.delta" {
+        let text = killi.core.jstr(event, "delta")
+        reply.reasoning.push(text)
+        on_delta(killi.core.Delta.Reasoning { text: text })
+    } else if ty == "response.output_item.added" && killi.core.jstr(killi.core.jget(event, "item"), "type") == "function_call" {
+        let item = killi.core.jget(event, "item")
+        reply.tool_calls.push(killi.core.ToolCall {
+            id: killi.core.jstr(item, "call_id"),
+            name: killi.core.jstr(item, "name"),
+            arguments: "",
+            extra_content: .None,
+        })
+        state = wire_resp_put_call(state, index, reply.tool_calls.len() - 1)
+    } else if ty == "response.function_call_arguments.delta" {
+        if wire_resp_find_call(state, index) is .Some(slot) {
+            if slot < reply.tool_calls.len() {
+                let text = killi.core.jstr(event, "delta")
+                let tc = reply.tool_calls[slot].clone()
+                tc.arguments.push(text)
+                reply.tool_calls[slot] = tc
+                on_delta(killi.core.Delta.Tool { name: text })
+            }
+        }
+    } else if ty == "response.output_item.done" {
+        let item = killi.core.jget(event, "item")
+        let ity = killi.core.jstr(item, "type")
+        if ity == "reasoning" {
+            reply.reasoning_items.push(wire_set(item, "killi_origin", .Str { value: "" }))
+        } else if ity == "function_call" {
+            if wire_resp_find_call(state, index) is .Some(slot) {
+                if killi.core.jstr_opt(item, "arguments") is .Some(args) {
+                    if slot < reply.tool_calls.len() {
+                        let tc = reply.tool_calls[slot].clone()
+                        tc.arguments = args
+                        reply.tool_calls[slot] = tc
+                    }
+                }
+            }
+        }
+    } else if ty == "response.completed" || ty == "response.incomplete" {
+        let response = killi.core.jget(event, "response")
+        reply.usage = wire_resp_usage(killi.core.jget(response, "usage"))
+        let incomplete = ty == "response.incomplete"
+        let reason = killi.core.jstr_opt(killi.core.jget(response, "incomplete_details"), "reason")
+        if incomplete {
+            let r = reason ?? "unknown reason"
+            if r != "max_output_tokens" {
+                if r == "content_filter" { fail killi.core.Error.Refused { msg: "response incomplete: ${r}" } }
+                fail wire_stream_error(r, "response incomplete: ${r}", .None)
+            }
+        }
+        reply.finish_reason = .Some(if incomplete { "length" } else if reply.tool_calls.len() == 0 { "stop" } else { "tool_calls" })
+        reply.tool_calls = wire_repair_call_list(reply.tool_calls)
+        reply.reasoning_key = ""
+        return true
+    } else if ty == "response.failed" || ty == "error" {
+        let e1 = killi.core.jget(event, "error")
+        let e2 = killi.core.jget(killi.core.jget(event, "response"), "error")
+        let error = if e1.is_object() { e1 } else if e2.is_object() { e2 } else { event.clone() }
+        let msg = "provider error mid-stream: ${wire_truncate_json(error)}"
+        let code = wire_stream_code_str(error)
+        let code2 = wire_stream_code_str(event)
+        let use_code = if !code.is_empty() { code } else { code2 }
+        fail wire_stream_error(use_code, msg, killi.core.jget(error, "code").as_u64())
+    }
+    reply.reasoning_key = std.json.encode(state)
+    false
+}
+
+priv fn wire_cc_map_finish(reason: str) -> str {
+    if reason.contains("tool") { return "tool_calls" }
+    if reason.contains("length") || reason.contains("max") { return "length" }
+    if reason.contains("stop") || reason.contains("end") { return "stop" }
+    reason.clone()
+}
+
+priv fn wire_cc_usage(usage: std.json.Value) -> killi.core.Usage {
+    let c1 = killi.core.jget(killi.core.jget(usage, "inputTokenDetails"), "cacheReadTokens").as_u64()
+    let c2 = killi.core.jget(usage, "cachedInputTokens").as_u64()
+    let cached: Option<u64> = .None
+    for cand in [c1, c2] {
+        if cand is .Some(n) {
+            cached = match cached {
+                .Some(old) => .Some(if n > old { n } else { old }),
+                .None => .Some(n),
+            }
+        }
+    }
+    let r1 = killi.core.ju64(killi.core.jget(usage, "outputTokenDetails"), "reasoningTokens", 0)
+    let r2 = killi.core.ju64(usage, "reasoningTokens", 0)
+    killi.core.Usage {
+        prompt: killi.core.ju64(usage, "inputTokens", 0),
+        cached: cached ?? 0,
+        cache_reported: cached.is_some(),
+        completion: killi.core.ju64(usage, "outputTokens", 0),
+        reasoning: if r1 > r2 { r1 } else { r2 },
+    }
+}
+
+priv fn wire_cc_find_slot(calls: Vec<killi.core.ToolCall>, id: str) -> Option<u64> {
+    loop (i: u64 = 0) {
+        if i >= calls.len() { break }
+        if calls[i].id == id { return .Some(i) }
+        continue(i + 1)
+    }
+    .None
+}
+
+priv fn wire_cc_slot(mut reply: killi.core.LlmReply, id: str, wire_name_v: str) -> Option<u64> {
+    if wire_cc_find_slot(reply.tool_calls, id) is .Some(s) { return .Some(s) }
+    if id.is_empty() || reply.tool_calls.len() >= MAX_STREAMED_CALLS { return .None }
+    let slot = reply.tool_calls.len()
+    reply.tool_calls.push(killi.core.ToolCall { id: id.clone(), name: wire_name_v.clone(), arguments: "", extra_content: .None })
+    .Some(slot)
+}
+
+priv fn wire_cc_sse(event: std.json.Value, mut reply: killi.core.LlmReply, on_delta: (killi.core.Delta) -> ()) -> bool fails { killi.core.Error } {
+    let ty = killi.core.jstr(event, "type")
+    if ty == "text-delta" {
+        let text = killi.core.jstr(event, "text")
+        reply.text.push(text)
+        on_delta(killi.core.Delta.Text { text: text })
+    } else if ty == "reasoning-start" {
+        if reply.reasoning_key.is_empty() { reply.reasoning_key = "reasoning_content" }
+    } else if ty == "reasoning-delta" {
+        let text = killi.core.jstr(event, "text")
+        reply.reasoning.push(text)
+        if reply.reasoning_key.is_empty() { reply.reasoning_key = "reasoning_content" }
+        on_delta(killi.core.Delta.Reasoning { text: text })
+    } else if ty == "tool-input-start" {
+        let _ = wire_cc_slot(mut reply, killi.core.jstr(event, "id"), killi.core.jstr(event, "toolName"))
+    } else if ty == "tool-input-delta" {
+        let id = killi.core.jstr(event, "id")
+        let delta = killi.core.jstr(event, "delta")
+        if wire_cc_find_slot(reply.tool_calls, id) is .Some(slot) {
+            let tc = reply.tool_calls[slot].clone()
+            tc.arguments.push(delta)
+            reply.tool_calls[slot] = tc
+            on_delta(killi.core.Delta.Tool { name: delta })
+        }
+    } else if ty == "tool-call" {
+        let id = killi.core.jstr(event, "toolCallId")
+        let wn = killi.core.jstr(event, "toolName")
+        if wire_cc_slot(mut reply, id, wn) is .Some(slot) {
+            let has_input = wire_has(event, "input")
+            let full = if has_input { std.json.encode(killi.core.jget(event, "input")) } else { "" }
+            let tc = reply.tool_calls[slot].clone()
+            if tc.arguments.is_empty() {
+                if !full.is_empty() {
+                    reply.tool_calls[slot] = tc.clone()
+                    on_delta(killi.core.Delta.Tool { name: full.clone() })
+                    tc.arguments = full
+                    reply.tool_calls[slot] = tc
+                }
+            } else if full.starts_with(tc.arguments) {
+                let rest = full[tc.arguments.len()..].clone()
+                if !rest.is_empty() {
+                    tc.arguments.push(rest)
+                    reply.tool_calls[slot] = tc
+                    on_delta(killi.core.Delta.Tool { name: rest })
+                }
+            }
+        }
+    } else if ty == "finish-step" || ty == "finish" {
+        let reason_final = match killi.core.jstr_opt(event, "finishReason") {
+            .Some(r) => r,
+            .None => match killi.core.jstr_opt(event, "rawFinishReason") {
+                .Some(r2) => r2,
+                .None => "stop",
+            },
+        }
+        reply.finish_reason = .Some(wire_cc_map_finish(reason_final))
+        let usage = if ty == "finish" { killi.core.jget(event, "totalUsage") } else { killi.core.jget(event, "usage") }
+        reply.usage = wire_cc_usage(usage)
+        if ty == "finish" {
+            reply.tool_calls = wire_repair_call_list(reply.tool_calls)
+            return true
+        }
+    } else if ty == "error" {
+        let e1 = killi.core.jstr_opt(event, "message")
+        let e2 = killi.core.jstr_opt(killi.core.jget(event, "error"), "message")
+        let e3 = killi.core.jstr_opt(event, "error")
+        let msg = if e1 is .Some(s) { s } else if e2 is .Some(s) { s } else if e3 is .Some(s) { s } else { "unknown error" }
+        let dump = std.json.encode(event)
+        let status = killi.core.jget(event, "statusCode").as_u64()
+        let code = killi.core.jstr(event, "code")
+        if dump.contains("premium_credits_exhausted") || dump.contains("model_not_in_plan") || dump.contains("insufficient credits") {
+            fail killi.core.Error.http(status ?? 402, "Command Code usage limit: ${msg}")
+        }
+        let label = if status == .Some(429) || code.contains("rate_limit") { "rate limit" } else { "error" }
+        fail wire_stream_error(code, "Command Code ${label}: ${msg}", status)
+    } else if ty == "abort" {
+        fail wire_fail_invalid("Command Code aborted the request")
+    }
+    false
+}

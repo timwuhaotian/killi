@@ -1,0 +1,31 @@
+namespace killi.core
+
+test "mode names round trip" {
+    assert Mode.parse("focus") == .Some(.Focus)
+    assert Mode.parse("orchestrate") == .Some(.Orchestrate)
+    assert Mode.parse("normal") is .None
+}
+
+test "tool output brief truncates" {
+    let long = "a".repeat(100)
+    let out = ToolOutput.fail(long)
+    assert out.is_error
+    assert out.brief.len() <= 80
+    let msg = msg_assistant("", "", [ToolCall { id: "1", name: "read", arguments: "" }])
+    assert jstr(msg, "role") == "assistant"
+}
+
+test "json and toml helpers" {
+    let u = msg_user("hi")
+    assert msg_content_text(u) == "hi"
+    let parsed = toml.parse("a = 1\nb = \"x\"")?
+    let t = toml_to_json(parsed)
+    assert ju64(t, "a", 0) == 1
+    assert jstr(t, "b") == "x"
+}
+
+test "route helpers" {
+    assert route_tool("read", false) == .Read
+    assert route_tool("mcp__s__t", true) == .McpNative
+    assert mcp_native_name("s r", "t/x") == "mcp__s_r__t_x"
+}

@@ -1,0 +1,370 @@
+namespace killi.llm
+
+fn rechecked_once(f: LlmRtFailure) -> bool {
+    f.kind == .Quota && f.retryable && f.max_attempts == .Some(2) && f.retry_after_ms == .Some(LLMRT_QUOTA_RECHECK_MS)
+}
+
+test "a spent quota is tried once more" {
+    let bodies = [
+        r#"{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-10-22 16:06:02"}}"#,
+        r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"Try again later"}}"#,
+        r#"{"error":{"type":"budget_exceeded","message":"Budget has been exceeded"}}"#,
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)"}}"#,
+        r#"{"error":{"message":"已达到使用上限，请稍后再试"}}"#,
+        r#"{"error":{"message":"Allocated quota exceeded, please increase your quota limit. For details, see: https://www.alibabacloud.com/help/en/model-studio/error-code#token-limit","type":"insufficient_quota","code":"insufficient_quota"}}"#
+    ]
+    for b in bodies {
+        let f = llmrt_classify(429, .None, b)
+        assert rechecked_once(f)
+        assert f.pre_stream
+    }
+    let first = llmrt_classify(429, .None, bodies[0])
+    assert first.message.contains("reset at 2026-10-22 16:06:02")
+    let named = llmrt_classify(429, .Some(5000), bodies[5])
+    assert named.retry_after_ms == .Some(5000)
+    assert !llmrt_classify(429, .Some(3600000), bodies[5]).retryable
+}
+
+test "rate limits server errors and retry after bounds" {
+    assert llmrt_classify(429, .Some(5000), "slow down").retryable
+    assert llmrt_classify(502, .None, "bad gateway").retryable
+    assert !llmrt_classify(400, .None, "bad request").retryable
+    assert !llmrt_classify(503, .Some(3600000), "down").retryable
+    assert llmrt_classify(503, .Some(60000), "down").retryable
+    assert llmrt_retryable_status(408)
+    assert llmrt_retryable_status(409)
+    assert llmrt_retryable_status(425)
+    assert !llmrt_retryable_status(404)
+    let throttle = llmrt_classify(429, .None, "Too many tokens, please wait and try again")
+    assert throttle.kind == .RateLimited
+    assert throttle.retryable
+}
+
+test "statuses classify into kinds" {
+    assert llmrt_classify(401, .None, "bad key").kind == .Auth
+    assert llmrt_classify(403, .None, "no").kind == .Auth
+    assert llmrt_classify(402, .None, "pay").kind == .Quota
+    assert llmrt_classify(429, .None, "usage limit reached").kind == .Quota
+    assert llmrt_classify(400, .None, "This model's maximum context length is 128000 tokens").kind == .Overflow
+    assert llmrt_classify(400, .None, "the image is too large").kind == .Media
+    assert llmrt_classify(400, .None, "Invalid image_url: unsupported media type").kind == .Media
+    assert llmrt_classify(400, .None, "messages.0.content.1.image.source: images exceed 5 MB").kind == .Media
+    assert llmrt_classify(400, .None, "`tool_use` ids were found without `tool_result` blocks immediately after: toolu_1").kind == .Invalid
+    assert llmrt_classify(400, .None, "an intermediate step failed").kind == .Invalid
+    assert llmrt_classify(500, .None, "prompt is too long").kind == .Other
+    assert llmrt_classify_stream_error(.Some(std.json.Value.parse("429")?), "mid-stream").kind == .RateLimited
+}
+
+test "media words need boundaries but allow plural s" {
+    assert llmrt_has_word("the image is too large", "image")
+    assert llmrt_has_word("images exceed 5 mb", "image")
+    assert !llmrt_has_word("imagemagick failed", "image")
+    assert !llmrt_has_word("remediation failed", "media")
+    assert llmrt_has_word("media type unsupported", "media")
+}
+
+test "a rejected request is invalid unless it names an unknown model" {
+    let bad = llmrt_classify(400, .None, "messages: roles must alternate")
+    assert bad.kind == .Invalid
+    assert !bad.retryable
+    assert llmrt_classify(422, .None, "bad schema").kind == .Invalid
+    let unknowns = [
+        r#"{"error":{"message":"The model `gpt-9` does not exist","code":"model_not_found"}}"#,
+        r#"{"error":{"message":"Model Not Exist"}}"#,
+        "models/gemini-9 is not found for API version v1beta"
+    ]
+    for b in unknowns {
+        assert llmrt_classify(400, .None, b).kind == .Other
+    }
+    assert llmrt_classify(404, .None, "nope").kind == .Other
+}
+
+test "a rejection for spent credit is a spent quota" {
+    let cases: Vec<(u64, str)> = [
+        (400, r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#),
+        (400, "insufficient credits to make this request"),
+        (403, "Insufficient balance"),
+        (403, "余额不足或无可用资源包,请充值。"),
+        (402, "Payment Required")
+    ]
+    for c in cases {
+        let f = llmrt_classify(c.0, .None, c.1)
+        assert f.kind == .Quota
+        assert !f.retryable
+    }
+    assert llmrt_classify(403, .None, "key revoked").kind == .Auth
+}
+
+test "an explicit quota code overrides a rejection without a recheck" {
+    let statuses: Vec<u64> = [403, 400]
+    let bodies = [
+        r#"{"error":{"code":"insufficient_quota","type":"permission_error"}}"#,
+        r#"{"error":{"type":"insufficient_quota"}}"#,
+        r#"{"code":"insufficient_quota"}"#
+    ]
+    for s in statuses {
+        for b in bodies {
+            let f = llmrt_classify(s, .None, b)
+            assert f.kind == .Quota
+            assert !f.retryable
+            assert f.retry_after_ms is .None
+            assert f.max_attempts is .None
+        }
+    }
+}
+
+test "a mention of quota does not override a rejection" {
+    let bodies = [
+        "insufficient_quota",
+        r#"{"error":{"message":"insufficient_quota","code":"permission_denied"}}"#,
+        r#"{"error":{"code":"not_insufficient_quota"}}"#,
+        r#"{"error":{"code":"insufficient_quota"}"#
+    ]
+    for b in bodies {
+        assert llmrt_classify(403, .None, b).kind == .Auth
+        assert llmrt_classify(400, .None, b).kind == .Invalid
+    }
+}
+
+test "more overflow wordings are overflow only on a rejection" {
+    let bodies = [
+        "input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000",
+        "Invalid request: exceeded model token limit: 262144",
+        "The input token count exceeds the maximum number of tokens allowed",
+        "This request exceeds the context of the model",
+        r#"{"type":"error","error":{"type":"request_too_large"}}"#
+    ]
+    for b in bodies {
+        assert llmrt_classify(400, .None, b).kind == .Overflow
+    }
+    assert llmrt_classify(413, .None, "request_too_large").kind == .Overflow
+    assert llmrt_classify(429, .None, "token limit per minute").kind == .RateLimited
+}
+
+test "stream errors classify by code then text" {
+    let rows: Vec<(str, str, LlmRtErrorKind, bool)> = [
+        (r#""rate_limit_exceeded""#, "slow down", .RateLimited, true),
+        (r#""rate_limit_error""#, "slow down", .RateLimited, true),
+        (r#""insufficient_quota""#, "You exceeded your current quota", .Quota, false),
+        (r#""rate_limit_error""#, "已达到 Token Plan 用量上限", .Quota, false),
+        (r#""context_length_exceeded""#, "too long", .Overflow, false),
+        ("400", "This model's maximum context length is 128000 tokens", .Overflow, false),
+        (r#""invalid_request_error""#, "prompt is too long: 210000 tokens", .Overflow, false),
+        (r#""request_too_large""#, "too big", .Overflow, false),
+        (r#""content_filter""#, "blocked", .Refused, false),
+        (r#""authentication_error""#, "bad key", .Auth, false),
+        ("401", "bad key", .Auth, false),
+        (r#""invalid_request_error""#, "bad", .Invalid, false),
+        (r#""invalid_request_error""#, "model: claude-9 not found", .Other, false),
+        (r#""overloaded_error""#, "busy", .Other, true),
+        (r#""api_error""#, "oops", .Other, true),
+        (r#""server_error""#, "context length unknown", .Other, true),
+        ("503", "down", .Other, true),
+        (r#""502""#, "down", .Other, true),
+        ("null", "Rate limit reached", .RateLimited, true),
+        ("null", "boom", .Other, true),
+        (r#""mystery_code""#, "boom", .Other, false),
+        ("1302", "Rate limit reached for requests", .RateLimited, true),
+        (r#""1302""#, "Rate limit reached for requests", .RateLimited, true),
+        (r#"" 1302 ""#, "Rate limit reached for requests", .RateLimited, true),
+        (r#""99999999999999999999""#, "Rate limit reached for requests", .RateLimited, true),
+        ("1302", "boom", .Other, true),
+        (r#""1302""#, "boom", .Other, true),
+        (r#""99999999999999999999""#, "boom", .Other, true),
+        (r#""mystery_code""#, "Rate limit reached", .RateLimited, true),
+        (r#""mystery_code""#, "已达到 5 小时的使用上限", .Quota, false),
+        (r#""mystery_code""#, "maximum context length exceeded", .Overflow, false),
+        (r#""mystery_code""#, "blocked by content_policy", .Refused, false),
+        (r#""mystery_code""#, "insufficient credits", .Quota, false),
+        (r#""service_unavailable_error""#, "try later", .Other, true),
+        (r#""internal_error""#, "try later", .Other, true),
+        (r#""upstream_error""#, "try later", .Other, true),
+        (r#""bad_gateway""#, "try later", .Other, true),
+        (r#""network_error""#, "try later", .Other, true),
+        (r#""rate_limit_exceeded""#, "add a payment method at https://platform.example/account/billing", .RateLimited, true)
+    ]
+    for row in rows {
+        let cv: Option<std.json.Value> = if row.0 == "null" { Option.None } else { Option.Some(std.json.Value.parse(row.0)?) }
+        let f = llmrt_classify_stream_error(cv, row.1)
+        assert f.kind == row.2
+        assert f.retryable == row.3
+    }
+    let unauth_status = llmrt_classify_stream_status(.Some(401), Option.None, "error")
+    assert unauth_status.kind == .Auth && !unauth_status.retryable && unauth_status.status == .Some(401)
+}
+
+test "a status beside a code reads both" {
+    let a = llmrt_classify_stream_status(.Some(400), Option.Some(std.json.Value.parse(r#""rate_limit_exceeded""#)?), "error")
+    assert a.kind == .RateLimited && a.retryable && a.status == .Some(400)
+    let b = llmrt_classify_stream_status(.Some(400), Option.Some(std.json.Value.parse(r#""mystery""#)?), "error")
+    assert b.kind == .Invalid && !b.retryable && b.status == .Some(400)
+    let c = llmrt_classify_stream_status(.Some(503), Option.Some(std.json.Value.parse(r#""mystery""#)?), "error")
+    assert c.kind == .Other && c.retryable && c.status == .Some(503)
+}
+
+test "finish reasons say what a reply is worth" {
+    for reason in ["model_length", "model_context_window_exceeded"] {
+        let kept = llmrt_validate_reply(killi.core.LlmReply { text: "long answer", finish_reason: .Some(reason.clone()) })?
+        assert kept.finish_reason == .Some("length")
+        let empty_err = llmrt_validate_reply(killi.core.LlmReply { text: "", finish_reason: .Some(reason.clone()) }).err()
+        let ee = empty_err ?? LlmRtFailure {}
+        assert ee.kind == .Overflow && !ee.retryable
+    }
+    for reason in ["insufficient_system_resource", "error", "overloaded"] {
+        let err = llmrt_validate_reply(killi.core.LlmReply { text: "partial", finish_reason: .Some(reason.clone()) }).err() ?? LlmRtFailure {}
+        assert err.retryable
+    }
+    for reason in ["refusal", "content_filter", "content-filter", "safety", "sensitive"] {
+        let err = llmrt_validate_reply(killi.core.LlmReply { text: "partial", finish_reason: .Some(reason.clone()) }).err() ?? LlmRtFailure {}
+        assert err.kind == .Refused && !err.retryable
+    }
+    let odd = llmrt_validate_reply(killi.core.LlmReply { text: "x", finish_reason: .Some("something_else") }).err() ?? LlmRtFailure {}
+    assert odd.kind == .Other && !odd.retryable
+}
+
+test "text less replies are asked again unless truncated" {
+    let reasons: Vec<Option<str>> = [Option.Some("stop"), Option.Some("tool_calls"), Option.None]
+    for r in reasons {
+        let e = llmrt_validate_reply(killi.core.LlmReply { finish_reason: r.clone() }).err() ?? LlmRtFailure {}
+        assert e.retryable
+    }
+    let thought = killi.core.LlmReply {
+        reasoning: "plan",
+        finish_reason: .Some("stop"),
+        usage: killi.core.Usage { completion: 42, reasoning: 25 }
+    }
+    let f = llmrt_validate_reply(thought).err() ?? LlmRtFailure {}
+    assert f.retryable
+    assert f.message == "reasoning-only response with finish reason `stop` (42 output tokens, 25 reasoning)"
+    let bare = llmrt_validate_reply(killi.core.LlmReply {}).err() ?? LlmRtFailure {}
+    assert bare.message == "empty response without a termination reason (0 output tokens, 0 reasoning)"
+    let len_ok = llmrt_validate_reply(killi.core.LlmReply { finish_reason: .Some("length") })?
+    assert len_ok.finish_reason == .Some("length")
+    let cut_thought = llmrt_validate_reply(killi.core.LlmReply { reasoning: "plan", finish_reason: .Some("length") })?
+    assert cut_thought.finish_reason == .Some("length")
+    for reason in ["content_filter", "refusal"] {
+        let e = llmrt_validate_reply(killi.core.LlmReply { finish_reason: .Some(reason.clone()) }).err() ?? LlmRtFailure {}
+        assert e.kind == .Refused && !e.retryable
+    }
+}
+
+test "retry after reads milliseconds first" {
+    assert llmrt_retry_after_ms(.None, .Some("3")) == .Some(3000)
+    assert llmrt_retry_after_ms(.Some("1500"), .Some("3")) == .Some(1500)
+    assert llmrt_retry_after_ms(.None, .Some("soon")) is .None
+    assert llmrt_retry_after_ms(.None, .None) is .None
+    assert llmrt_retry_after_ms(.Some("1e300"), .None) is .None
+    assert llmrt_retry_after_ms(.None, .Some("-1")) is .None
+    assert llmrt_retry_after_ms(.Some("bad"), .Some("2")) == .Some(2000)
+    assert llmrt_retry_after_ms(.Some("500"), .None) == .Some(500)
+}
+
+test "provider error display keeps the message text" {
+    assert llmrt_provider_error_display("HTTP 429 Too Many Requests: slow down", 3, "") == "HTTP 429 Too Many Requests: slow down (after 3 attempt(s))"
+    assert llmrt_provider_error_display("HTTP 429 Too Many Requests: slow down", 3, " Run `killi login chatgpt`.") == "HTTP 429 Too Many Requests: slow down (after 3 attempt(s)) Run `killi login chatgpt`."
+}
+
+test "an html body becomes a one line excerpt" {
+    let text = "<html>\n  <head><title>Gateway</title></head>\n  <body><h1>Down for maintenance</h1></body>\n</html>"
+    assert llmrt_excerpt(text) == "Gateway Down for maintenance"
+    assert llmrt_excerpt("x".repeat(600)).len() == 500
+    assert llmrt_excerpt("<b>中文 标签</b> 内容").contains("中文")
+}
+
+test "an html error body is kept as its text" {
+    let links = "<link rel=\"stylesheet\" href=\"https://static.example/assets/style.css\">".repeat(30)
+    let page = "<html>\n  <head><title>Facebook</title>${links}<script src=\"https://static.example/app.js\"></script></head>\n  <body><div class=\"container\"><h1>Sorry, something went wrong.</h1>\n  <p>We're working on it and we'll get it fixed as soon as we can.</p></div></body>\n</html>"
+    assert page.len() > 2000
+    let failure = llmrt_classify(502, .None, page)
+    assert !failure.message.contains("<")
+    assert failure.message.len() <= 540
+    assert failure.retryable
+    assert failure.message.contains("Sorry, something went wrong.")
+    let json = r#"{"error":{"code":"rate_limit_exceeded","message":"rpm error"}}"#
+    assert llmrt_classify(429, .None, json).message == "HTTP 429 Too Many Requests: ${json}"
+    assert llmrt_body_excerpt(std.bytes.of_str("x".repeat(9000))).len() == 8192
+}
+
+test "backoff doubles to a cap with jitter" {
+    let seeds: Vec<u64> = [0, 5, 25, 99]
+    for seed in seeds {
+        let b1 = llmrt_backoff_ms(1, seed)
+        assert b1 >= 500 && b1 <= 625
+        let b7 = llmrt_backoff_ms(7, seed)
+        assert b7 >= 32000 && b7 <= 40000
+        let b10 = llmrt_backoff_ms(10, seed)
+        assert b10 >= 32000 && b10 <= 40000
+    }
+}
+
+test "transport failure and error chain and redaction" {
+    let t = llmrt_transport_failure("dns failed", false, false)
+    assert t.kind == .Transport && t.retryable && t.max_attempts == .Some(3)
+    assert t.message == "request failed: dns failed"
+    let to = llmrt_transport_failure("timed out", false, true)
+    assert to.retryable && to.max_attempts is .None
+    let fatal = llmrt_transport_failure("bad certificate", true, false)
+    assert !fatal.retryable && fatal.max_attempts is .None
+    assert llmrt_error_chain(["outer", "middle", "inner"]) == "outer: middle: inner"
+    assert llmrt_error_chain([]) == ""
+
+    let ce = http.ClientError.Request { method: .Post, url: "http://127.0.0.1:1", kind: .Connect { detail: "connection refused" } }
+    let cf = llmrt_classify_client_error(ce)
+    assert cf.kind == .Transport && cf.retryable
+    let badurl = llmrt_classify_client_error(http.ClientError.Request { method: .Post, url: "not a url", kind: .InvalidUrl { detail: "bad scheme" } })
+    assert !badurl.retryable
+    let timeout_err = llmrt_classify_client_error(http.ClientError.Request { method: .Post, url: "http://x", kind: .Timeout { phase: .Total } })
+    assert timeout_err.retryable && timeout_err.kind == .Transport
+}
+
+test "redact secrets strips bearer url and json credentials" {
+    let input = "HTTP 401: invalid\ntoken Bearer abc123SECRET, api_key=sk-test-123456, access_token=tok-99, APIKEY=kk-1"
+    let reason = llmrt_redact_secrets(input)
+    for secret in ["abc123SECRET", "sk-test-123456", "tok-99", "kk-1"] {
+        assert !reason.contains(secret)
+    }
+    assert llmrt_count_substr(reason, "[redacted]") == 4
+    assert !reason.contains("\n")
+
+    let many = "Bearer tok-first-111, Bearer tok-second-222 and bearer tok-third-333; https://gw.test/cb?api_key=URLKEY-111&ok=1&api_key=URLKEY-222&access_token=URLTOK-333&apikey=URLKEY-444 {\"api_key\":\"JSON-111\",\"nested\":{\"apikey\": \"JSON-222\",\"access_token\":\"JSON-333\"},\"api_key\": \"JSON-444\"} api_keys_count=4"
+    let cleaned = llmrt_redact_secrets(many)
+    for secret in ["tok-first-111", "tok-second-222", "tok-third-333", "URLKEY-111", "URLKEY-222", "URLTOK-333", "URLKEY-444", "JSON-111", "JSON-222", "JSON-333", "JSON-444"] {
+        assert !cleaned.contains(secret)
+    }
+    assert llmrt_count_substr(cleaned, "[redacted]") == 11
+    assert cleaned.contains("ok=1") && cleaned.contains("api_keys_count=4")
+
+    let empty = llmrt_redact_secrets("bearer  api_key= api_key: \"\" Bearer real-tok-1")
+    assert empty.contains("api_key: \"\"") && !empty.contains("real-tok-1")
+
+    let outer = llmrt_redact_secrets(r#"{"error":{"message":"body {\"access_token\":\"JSONTOK-EEE555\",\"access_token\":\"JSONTOK-FFF666\"} and {\"api_key\":\"ESC-KEY-1\"}"}}"#)
+    assert !outer.contains("JSONTOK-EEE555") && !outer.contains("JSONTOK-FFF666") && !outer.contains("ESC-KEY-1")
+    assert llmrt_count_substr(outer, "[redacted]") == 3
+    assert !llmrt_redact_secrets(r#"{\"a\":\"\",\"access_token\":\"REAL-TOK\"}"#).contains("REAL-TOK")
+
+    assert llmrt_redact_key("bad key sk-live-xyz in body", "sk-live-xyz") == "bad key [redacted] in body"
+    assert llmrt_redact_key("plain body", "") == "plain body"
+}
+
+fn llmrt_count_substr(s: str, needle: str) -> u64 {
+    let n: u64 = 0
+    let pos: u64 = 0
+    while pos < s.len() {
+        let at = s.find_from(needle, pos) ?? std.u64.MAX
+        if at == std.u64.MAX { break }
+        n += 1
+        pos = at + needle.len()
+    }
+    n
+}
+
+test "failure to error mapping preserves messages and variants" {
+    let http_err = llmrt_failure_to_error(llmrt_classify(429, .None, "slow down"))
+    assert http_err is .Http
+    assert killi.core.Error.message(http_err) == "HTTP 429: slow down"
+    let ref_err = llmrt_failure_to_error(llmrt_failure_of(.Refused, .None, false, "blocked"))
+    assert ref_err is .Refused { .. }
+    assert killi.core.Error.message(ref_err) == "blocked"
+    let tr = llmrt_failure_to_error(llmrt_transport_failure("reset", false, false))
+    assert killi.core.Error.message(tr).contains("request failed: reset")
+}
