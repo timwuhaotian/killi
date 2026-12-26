@@ -1,0 +1,152 @@
+namespace killi.tools
+
+@repr(C)
+@derive(Copy)
+pub struct SkydiveOutSlot {
+    pub status: i32 = 0
+    pub len: u64 = 0
+    pub total: u64 = 0
+    pub cap: u64 = 0
+    pub buf: u64 = 0
+}
+
+extern service SkydiveMacFfi {
+    fn run(json: [u8], host: i32, mut window: SkydiveWindow, mut flag: u8, mut out: SkydiveOutSlot) -> () = "KilRun"
+    fn host() -> i32 = "KilHost"
+    fn access() -> i32 = "KilAccess"
+    fn panel(language_ptr: u64) -> i32 = "KilPanel"
+}
+
+extern service SkydivePosixFfi {
+    fn alloc(n: u64) -> u64 = "malloc"
+    fn dealloc(p: u64) -> () = "free"
+}
+
+@export("KilCancelled")
+pub fn skydive_ffi_cancelled(flag: u64) -> bool {
+    if flag == 0 { return false }
+    provide { std.Unsafe } {
+        let p = std.ffi.Ptr<u8>.from_raw(flag)
+        p.read() != 0
+    }
+}
+
+@export("KilResult")
+pub fn skydive_ffi_result(out: Option<std.ffi.MutPtr<SkydiveOutSlot>>, bytes: Option<std.ffi.Ptr<u8>>, len: u64, error: Option<std.ffi.CStr>) {
+    provide { std.Unsafe } {
+        match out {
+            .None => {}
+            .Some(p) => {
+                let slot = p.read()
+                match error {
+                    .Some(c) => {
+                        let msg = c.to_str() ?? "Invalid error"
+                        slot.total = msg.len()
+                        if slot.buf != 0 && slot.cap > 0 {
+                            let n = if msg.len() < slot.cap { msg.len() } else { slot.cap }
+                            let dst = std.ffi.MutPtr<u8>.from_raw(slot.buf)
+                            loop (i: u64 = 0) {
+                                if i >= n { break }
+                                dst.write_at(i, msg.byte(i))
+                                continue(i + 1)
+                            }
+                            slot.len = n
+                            slot.status = 2
+                        }
+                    }
+                    .None => {
+                        match bytes {
+                            .Some(bp) => {
+                                if len > 0 && slot.buf != 0 && slot.cap > 0 {
+                                    let n = if len < slot.cap { len } else { slot.cap }
+                                    let dst = std.ffi.MutPtr<u8>.from_raw(slot.buf)
+                                    loop (i: u64 = 0) {
+                                        if i >= n { break }
+                                        dst.write_at(i, bp.read_at(i))
+                                        continue(i + 1)
+                                    }
+                                    slot.total = len
+                                    slot.len = n
+                                    slot.status = if n == len { 1 } else { 3 }
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+                p.write(slot)
+            }
+        }
+    }
+}
+
+pub service SkydiveBridge default SkydiveBridge.Mac {
+    fn run_native(json: str, host: i32, window: SkydiveWindow, cancelled: bool) -> SkydiveNativeReply;
+    fn host_pid() -> i32;
+    fn access_mask() -> i32;
+    fn panel_open(language: str) -> i32;
+}
+
+pub layer SkydiveBridge.Mac: SkydiveBridge needs { SkydiveMacFfi, SkydivePosixFfi, std.Unsafe } {
+    fn run_native(json: str, host: i32, window: SkydiveWindow, cancelled: bool) -> SkydiveNativeReply {
+        let cap: u64 = 33554432
+        let raw = SkydivePosixFfi.alloc(cap)
+        if raw == 0 {
+            return SkydiveNativeReply { window: window, output: killi.core.ToolOutput.fail("Skydive failed.") }
+        }
+        defer SkydivePosixFfi.dealloc(raw)
+        let w = SkydiveWindow { pid: window.pid, id: window.id, bounds: window.bounds }
+        let flag_byte: u8 = if cancelled { 1 } else { 0 }
+        let out = SkydiveOutSlot { status: 0, len: 0, total: 0, cap: cap, buf: raw }
+        let json_bytes = std.bytes.of_str(json)
+        SkydiveMacFfi.run(json_bytes.view_of(), host, mut w, mut flag_byte, mut out)
+        let bytes: Vec<u8> = []
+        let src = std.ffi.Ptr<u8>.from_raw(raw)
+        loop (i: u64 = 0) {
+            if i >= out.len { break }
+            bytes.push(src.read_at(i))
+            continue(i + 1)
+        }
+        SkydiveNativeReply { window: w, output: skydive_native_output(out.status, bytes) }
+    }
+
+    fn host_pid() -> i32 {
+        SkydiveMacFfi.host()
+    }
+
+    fn access_mask() -> i32 {
+        SkydiveMacFfi.access()
+    }
+
+    fn panel_open(language: str) -> i32 {
+        let cbytes = skydive_cstring_bytes(language)
+        let n = cbytes.len()
+        let buf = SkydivePosixFfi.alloc(n)
+        if buf == 0 { return -1 }
+        defer SkydivePosixFfi.dealloc(buf)
+        let dst = std.ffi.MutPtr<u8>.from_raw(buf)
+        loop (i: u64 = 0) {
+            if i >= n { break }
+            dst.write_at(i, cbytes[i])
+            continue(i + 1)
+        }
+        SkydiveMacFfi.panel(buf)
+    }
+}
+
+pub fn skydive_host() -> i32 needs { SkydiveBridge } {
+    SkydiveBridge.host_pid()
+}
+
+pub fn skydive_access_mask() -> u64 needs { SkydiveBridge } {
+    let m = SkydiveBridge.access_mask()
+    if m <= 0 { 0 } else { m.to_u64() }
+}
+
+pub fn skydive_missing_access() -> Vec<str> needs { SkydiveBridge } {
+    skydive_missing_access_names(skydive_access_mask())
+}
+
+pub fn skydive_panel(language: str) -> i32 needs { SkydiveBridge } {
+    SkydiveBridge.panel_open(language)
+}

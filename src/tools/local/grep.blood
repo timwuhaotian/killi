@@ -1,0 +1,277 @@
+namespace killi.tools
+
+fn tloc_stop_note(stop: u64, limit: u64) -> str {
+    if stop == 1 {
+        "${limit} matches limit reached; use limit=${limit * 2} for more or refine the pattern."
+    } else {
+        "50KB limit reached; refine the pattern or path."
+    }
+}
+
+fn tloc_files_limit_note(limit: u64) -> str {
+    "${limit} files limit reached; use limit=${limit * 2} for more or refine the pattern."
+}
+
+fn tloc_next_boundary(text: str, from: u64) -> u64 {
+    let n = text.len()
+    loop (p: u64 = if from > n { n } else { from }) {
+        if p >= n || text.is_char_boundary(p) { break p }
+        continue(p + 1)
+    }
+}
+
+fn tloc_line_of_offset(starts: Vec<u64>, offset: u64) -> u64 {
+    let n = starts.len()
+    let final_lo = loop (cur: u64 = 0, hi: u64 = n) {
+        if cur >= hi { break cur }
+        let mid = (cur + hi) / 2
+        if starts[mid] <= offset {
+            continue(mid + 1, hi)
+        }
+        continue(cur, mid)
+    }
+    if final_lo == 0 { 0 } else { final_lo - 1 }
+}
+
+fn tloc_multiline_ranges(re: regex.Matcher, text: str, line_count: u64) -> Vec<(u64, u64)> {
+    let starts: Vec<u64> = [0]
+    let nl: u8 = 10
+    loop (i: u64 = 0) {
+        if i >= text.len() { break }
+        if text.byte(i) == nl { starts.push(i + 1) }
+        continue(i + 1)
+    }
+    let out: Vec<(u64, u64)> = []
+    let last_line = if line_count == 0 { 0 } else { line_count - 1 }
+    loop (from: u64 = 0) {
+        if from > text.len() { break out }
+        let opt = regex.find_at(re, text, from)
+        let .Some(sp) = opt else { break out }
+        let raw_first = tloc_line_of_offset(starts, sp.lo)
+        let first = std.num.min(raw_first, last_line)
+        let sat_hi = if sp.hi > 0 { sp.hi - 1 } else { 0 }
+        let pos_end = std.num.max(sat_hi, sp.lo)
+        let raw_last = tloc_line_of_offset(starts, pos_end)
+        let last = if raw_last < first { first } else if raw_last > last_line { last_line } else { raw_last }
+        out.push((first, last))
+        if sp.hi == sp.lo {
+            if sp.hi >= text.len() { break out }
+            continue(tloc_next_boundary(text, sp.hi + 1))
+        }
+        continue(sp.hi)
+    }
+}
+
+pub fn tloc_grep(ctx: killi.core.ToolContext, args: std.json.Value) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Env } {
+    let .Some(pattern) = killi.core.jstr_opt(args, "pattern") else {
+        return tloc_err("grep needs `pattern`.")
+    }
+    let multiline = killi.core.jbool(args, "multiline", false)
+    let ignore_case = killi.core.jbool(args, "ignore_case", false)
+    let flags = if ignore_case && multiline {
+        "(?ims)"
+    } else if ignore_case {
+        "(?i)"
+    } else if multiline {
+        "(?ms)"
+    } else {
+        ""
+    }
+    let full_pat = "${flags}${pattern}"
+    let re = regex.Matcher.compile(full_pat, regex.CompileOptions {}) catch {
+        regex.Refused { why, .. } => return tloc_err("Invalid regex: ${why}"),
+    }
+    let out_kind = killi.core.jstr(args, "output")
+    let mode: u64 = if out_kind == "files" { 1 } else if out_kind == "count" { 2 } else { 0 }
+    let context = std.num.min(tloc_uint(args, "context") ?? 0, TLOC_MAX_CONTEXT)
+    let raw_limit = tloc_uint(args, "limit") ?? TLOC_DEFAULT_MATCHES
+    let limit = if raw_limit < 1 { 1 } else { raw_limit }
+    let glob_opt = killi.core.jstr_opt(args, "glob")
+    if glob_opt is .Some(g) {
+        let gerr = tloc_validate_glob(g)
+        if !gerr.is_empty() { return tloc_err("Invalid glob `${g}`: ${gerr}") }
+    }
+    let root = tloc_search_root(ctx, args)
+    let w = tloc_walk_new(root)
+    let out_b = std.text.Builder.new()
+    let matches: u64 = 0
+    let files: u64 = 0
+    let notes: Vec<str> = []
+    let extra_err: u64 = 0
+    let extra_err_ex: Vec<str> = []
+    let skip_count: u64 = 0
+    let skip_ex: Vec<str> = []
+    let scanned_files: u64 = 0
+    let scanned_bytes: u64 = 0
+    let scan_limited = false
+    let stop_outer = false
+
+    loop {
+        if stop_outer { break }
+        let e = w.next()
+        let .Some(entry) = e else { break }
+        if entry.kind != std.sys.FileKind.File { continue }
+        let rel_root = tloc_rel_path(entry.path, root)
+        if glob_opt is .Some(g) {
+            if !tloc_override_match(g, rel_root, entry.name) { continue }
+        }
+        let .Some(st) = tloc_stat_follow(entry.path) else {
+            extra_err += 1
+            if extra_err_ex.len() < 3 { extra_err_ex.push("${tloc_rel_path(entry.path, ctx.cwd)}: I/O error") }
+            continue
+        }
+        if st.len > TLOC_MAX_FILE_SIZE {
+            skip_count += 1
+            if skip_ex.len() < 3 { skip_ex.push(tloc_rel_path(entry.path, ctx.cwd)) }
+            continue
+        }
+        if scanned_files == TLOC_MAX_SCAN_FILES || scanned_bytes + st.len > TLOC_MAX_SCAN_BYTES {
+            scan_limited = true
+            break
+        }
+        scanned_files += 1
+        scanned_bytes += st.len
+        let shown_path = tloc_rel_path(entry.path, ctx.cwd)
+        let read_failed = false
+        let bytes_ok = std.sys.Fs.read(entry.path) catch {
+            std.sys.IoError { .. } => {
+                read_failed = true
+                extra_err += 1
+                if extra_err_ex.len() < 3 { extra_err_ex.push("${shown_path}: I/O error") }
+                Vec.new()
+            }
+        }
+        if read_failed { continue }
+        if tloc_is_binary(bytes_ok) { continue }
+
+        if multiline {
+            let text = std.text.from_utf8_lossy(bytes_ok)
+            let lines = tloc_rust_lines(text)
+            let ranges = tloc_multiline_ranges(re, text, lines.len())
+            if ranges.is_empty() || lines.is_empty() { continue }
+            if mode != 0 {
+                if files == limit {
+                    notes.push(tloc_files_limit_note(limit))
+                    break
+                }
+                files += 1
+                matches += ranges.len()
+                if mode == 1 {
+                    out_b.push_str("${shown_path}\n")
+                } else {
+                    out_b.push_str("${shown_path}:${ranges.len()}\n")
+                }
+                continue
+            }
+            let is_match: Vec<bool> = []
+            loop (k: u64 = 0) {
+                if k >= lines.len() { break }
+                is_match.push(false)
+                continue(k + 1)
+            }
+            let last_idx = lines.len() - 1
+            for r in ranges {
+                let a = r.0
+                let b = std.num.min(r.1, last_idx)
+                loop (n: u64 = a) {
+                    if n > b || n >= is_match.len() { break }
+                    is_match[n] = true
+                    continue(n + 1)
+                }
+            }
+            let printed_set = false
+            let printed_val: u64 = 0
+            for r in ranges {
+                if matches == limit {
+                    notes.push(tloc_stop_note(1, limit))
+                    stop_outer = true
+                    break
+                }
+                matches += 1
+                let base_from = if printed_set { printed_val + 1 } else { 0 }
+                let from = std.num.max(if r.0 > context { r.0 - context } else { 0 }, base_from)
+                let to = std.num.min(r.1 + context, last_idx)
+                let chunk = TlocBlockBuf {}
+                if context > 0 && printed_set && from > printed_val + 1 && from <= to {
+                    tloc_block_push_sep(mut chunk)
+                }
+                loop (n: u64 = from) {
+                    if n > to || n >= lines.len() { break }
+                    tloc_block_line(mut chunk, shown_path, tloc_prev_line(n, lines[n], is_match[n]))
+                    continue(n + 1)
+                }
+                let chunk_s = std.text.join(chunk.lines, "")
+                if out_b.len() + chunk_s.len() > LOCAL_MAX_BYTES {
+                    notes.push(tloc_stop_note(2, limit))
+                    stop_outer = true
+                    break
+                }
+                out_b.push_str(chunk_s)
+                printed_set = true
+                if to > printed_val { printed_val = to }
+            }
+            if stop_outer { break }
+            continue
+        }
+
+        let lines = tloc_byte_lines(bytes_ok)
+        if mode == 0 {
+            let res = tloc_stream_content(lines, re, context, limit, shown_path, matches, mut out_b)
+            matches = res.matches
+            if res.stop != 0 {
+                notes.push(tloc_stop_note(res.stop, limit))
+                break
+            }
+        } else {
+            let m = tloc_stream_matches(lines, re, mode == 1)
+            if m == 0 { continue }
+            if files == limit {
+                notes.push(tloc_files_limit_note(limit))
+                break
+            }
+            files += 1
+            matches += m
+            if mode == 1 {
+                out_b.push_str("${shown_path}\n")
+            } else {
+                out_b.push_str("${shown_path}:${m}\n")
+            }
+        }
+    }
+
+    let pair_err = tloc_collect_walk_errors(w.all_errors(), root, ctx.cwd, extra_err, extra_err_ex)
+    let err_count = pair_err.0
+    let err_examples = pair_err.1
+    if scan_limited {
+        notes.push("Search incomplete: internal scan work limit reached (${TLOC_MAX_SCAN_FILES} files or 1GiB); narrow the pattern or path.")
+    }
+    if skip_count > 0 {
+        let plural = if skip_count == 1 { "" } else { "s" }
+        let more = if skip_count > skip_ex.len() { " …" } else { "" }
+        notes.push("Skipped ${skip_count} file${plural} over ${TLOC_MAX_FILE_SIZE / (1024 * 1024)} MB: ${std.text.join(skip_ex, ", ")}${more} — search them with bash (`rg`/`grep`).")
+    }
+    let err_note = tloc_search_errors_note(err_count, err_examples)
+    if !err_note.is_empty() { notes.push(err_note) }
+    let incomplete = scan_limited || err_count > 0 || skip_count > 0
+    if matches == 0 {
+        let b = std.text.Builder.new()
+        b.push_str("No matches found.")
+        if !notes.is_empty() {
+            b.push_str("\n[${std.text.join(notes, " ")}]")
+        }
+        let txt = b.to_str()
+        return if incomplete { tloc_err(txt) } else { tloc_ok(txt) }
+    }
+    if !notes.is_empty() {
+        out_b.push_str("[${std.text.join(notes, " ")}]")
+    }
+    let out_s = std.text.trim_end(out_b.to_str())
+    let brief = if mode == 0 {
+        if matches == 1 { "1 match" } else { "${matches} matches" }
+    } else {
+        tloc_count(files, "file")
+    }
+    let result = tloc_ok(out_s)
+    result.brief = brief
+    result
+}

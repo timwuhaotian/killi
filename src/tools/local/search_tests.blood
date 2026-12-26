@@ -1,0 +1,244 @@
+namespace killi.tools
+
+fn tloc_seed_search_tree() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/w")?
+    std.sys.Fs.make_dir_all("/w/src")?
+    std.sys.Fs.make_dir_all("/w/.git")?
+    std.sys.Fs.write("/w/src/a.rs", std.bytes.of_str("fn alpha() {}\nfn beta() {}\n"))?
+    std.sys.Fs.write("/w/notes.txt", std.bytes.of_str("alpha notes\n"))?
+    std.sys.Fs.write("/w/.git/config", std.bytes.of_str("alpha\n"))?
+}
+
+fn tloc_grep_json(ctx: killi.core.ToolContext, args: str) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Env } {
+    tloc_grep(ctx, tloc_test_json(args))
+}
+
+fn tloc_glob_json(ctx: killi.core.ToolContext, args: str) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Env } {
+    tloc_glob(ctx, tloc_test_json(args))
+}
+
+test "tloc grep finds matches with line numbers and skips dot git" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_grep_json(ctx, r#"{"pattern":"alpha"}"#)
+        assert !out.is_error
+        assert out.text == "notes.txt:1: alpha notes\nsrc/a.rs:1: fn alpha() {}"
+        assert out.brief == "2 matches"
+        let out2 = tloc_grep_json(ctx, r#"{"pattern":"ALPHA","ignore_case":true,"glob":"*.rs"}"#)
+        assert out2.text == "src/a.rs:1: fn alpha() {}"
+        let one = tloc_grep_json(ctx, r#"{"pattern":"beta"}"#)
+        assert one.brief == "1 match"
+    }
+}
+
+test "tloc grep shows context and other output modes" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        std.sys.Fs.write("/w/long.txt", std.bytes.of_str("a\nb\nneedle\nc\nd\ne\nf\ng\nneedle\nh\n"))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_grep_json(ctx, r#"{"pattern":"needle","context":1,"glob":"long.txt"}"#)
+        assert out.text == "long.txt-2- b\n:3: needle\n-4- c\n--\nlong.txt-8- g\n:9: needle\n-10- h"
+        let files = tloc_grep_json(ctx, r#"{"pattern":"alpha","output":"files"}"#)
+        assert files.text == "notes.txt\nsrc/a.rs"
+        assert files.brief == "2 files"
+        let count = tloc_grep_json(ctx, r#"{"pattern":"needle","output":"count"}"#)
+        assert count.text == "long.txt:2"
+        assert count.brief == "1 file"
+    }
+}
+
+test "tloc a file names itself once per block of matches" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        std.sys.Fs.write("/w/blocks.txt", std.bytes.of_str("needle\na\nb\nc\nd\nneedle\ne\nf\n"))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_grep_json(ctx, r#"{"pattern":"needle","context":4,"glob":"blocks.txt"}"#)
+        assert out.text == "blocks.txt:1: needle\n-2- a\n-3- b\n-4- c\n-5- d\n:6: needle\n-7- e\n-8- f"
+        let out2 = tloc_grep_json(ctx, r#"{"pattern":"needle","glob":"blocks.txt"}"#)
+        assert out2.text == "blocks.txt:1: needle\nblocks.txt:6: needle"
+        let out3 = tloc_grep_json(ctx, r#"{"pattern":"needle","multiline":true,"glob":"blocks.txt"}"#)
+        assert out3.text == "blocks.txt:1: needle\nblocks.txt:6: needle"
+    }
+}
+
+test "tloc streaming grep keeps every match and overlapping context" {
+    let lines = tloc_byte_lines(std.bytes.of_str("before\nneedle one\nneedle two\nafter\nafter two\n"))
+    let re = regex.Matcher.compile("needle", regex.CompileOptions {})?
+    let out_b = std.text.Builder.new()
+    let r1 = tloc_stream_content(lines, re, 0, 10, "x.txt", 0, mut out_b)
+    assert r1.matches == 2 && r1.stop == 0
+    assert out_b.to_str() == "x.txt:2: needle one\nx.txt:3: needle two\n"
+
+    let out_b2 = std.text.Builder.new()
+    let r2 = tloc_stream_content(lines, re, 2, 10, "x.txt", 0, mut out_b2)
+    assert r2.matches == 2 && r2.stop == 0
+    assert out_b2.to_str() == "x.txt-1- before\n:2: needle one\n:3: needle two\n-4- after\n-5- after two\n"
+}
+
+test "tloc grep matches across lines in multiline mode" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_grep_json(ctx, r#"{"pattern":"alpha\\(\\) \\{\\}\\nfn beta","multiline":true}"#)
+        assert !out.is_error
+        assert out.text == "src/a.rs:1: fn alpha() {}\n:2: fn beta() {}"
+        let out2 = tloc_grep_json(ctx, r#"{"pattern":"$","multiline":true,"glob":"*.txt"}"#)
+        assert !out2.is_error
+    }
+}
+
+test "tloc grep reports traversal errors instead of no matches" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_grep_json(ctx, r#"{"pattern":"alpha","path":"missing"}"#)
+        assert out.is_error
+        assert out.text.contains("No matches found.")
+        assert out.text.contains("Search incomplete: 1 error")
+        assert out.text.contains("missing")
+        let g = tloc_glob_json(ctx, r#"{"pattern":"**/*.rs","path":"missing"}"#)
+        assert g.is_error
+        assert g.text.contains("Search incomplete: 1 error")
+    }
+}
+
+test "tloc grep lossy utf8 and binary detection" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        let lossy: Vec<u8> = [97, 108, 112, 104, 97, 32, 255, 10]
+        std.sys.Fs.write("/w/lossy.txt", lossy)?
+        let bin: Vec<u8> = [97, 108, 112, 104, 97, 0, 104, 105, 100, 100, 101, 110, 10]
+        std.sys.Fs.write("/w/binary.txt", bin)?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_grep_json(ctx, r#"{"pattern":"alpha","glob":"*.txt"}"#)
+        assert out.text.contains("lossy.txt:1: alpha �")
+        assert !out.text.contains("binary.txt")
+    }
+}
+
+test "tloc grep names files skipped for size" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        let big: Vec<u8> = Vec.filled(TLOC_MAX_FILE_SIZE + 1, 97)
+        std.sys.Fs.write("/w/big.log", big)?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_grep_json(ctx, r#"{"pattern":"needle"}"#)
+        assert out.is_error
+        assert out.text.contains("No matches found.")
+        assert out.text.contains("Skipped 1 file over 10 MB: big.log — search them with bash (`rg`/`grep`).")
+        let out2 = tloc_grep_json(ctx, r#"{"pattern":"alpha"}"#)
+        assert !out2.is_error
+        assert out2.text.contains("notes.txt:1: alpha notes")
+        assert out2.text.ends_with("[Skipped 1 file over 10 MB: big.log — search them with bash (`rg`/`grep`).]")
+    }
+}
+
+test "tloc grep respects gitignore and limit notes and invalid patterns" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        std.sys.Fs.write("/w/.gitignore", std.bytes.of_str("ignored.log\n"))?
+        std.sys.Fs.write("/w/ignored.log", std.bytes.of_str("alpha ignored\n"))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let g = tloc_grep_json(ctx, r#"{"pattern":"alpha"}"#)
+        assert !g.text.contains("ignored.log")
+        let gl = tloc_glob_json(ctx, r#"{"pattern":"*.log"}"#)
+        assert gl.text.starts_with("No files match")
+
+        std.sys.Fs.write("/w/m.txt", std.bytes.of_str("hit\nhit\nhit\n"))?
+        let lim = tloc_grep_json(ctx, r#"{"pattern":"hit","limit":1,"glob":"m.txt"}"#)
+        assert lim.text.contains("m.txt:1: hit")
+        assert !lim.text.contains(":2: hit")
+        assert lim.text.contains("[1 matches limit reached; use limit=2 for more or refine the pattern.]")
+        assert lim.brief == "1 match"
+
+        assert tloc_grep_json(ctx, r#"{"pattern":"("}"#).is_error
+        assert tloc_grep_json(ctx, r#"{"pattern":"("}"#).text.starts_with("Invalid regex:")
+        assert tloc_grep_json(ctx, r#"{}"#).text == "grep needs `pattern`."
+        assert tloc_grep_json(ctx, r#"{"pattern":"x","glob":"["}"#).is_error
+        assert tloc_glob_json(ctx, r#"{}"#).text == "glob needs `pattern`."
+        assert tloc_glob_json(ctx, r#"{"pattern":"["}"#).is_error
+    }
+}
+
+test "tloc grep on single file root" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_grep_json(ctx, r#"{"pattern":"alpha","path":"notes.txt"}"#)
+        assert out.text == "notes.txt:1: alpha notes"
+    }
+}
+
+test "tloc glob matches relative paths" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        tloc_seed_search_tree()?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        assert tloc_glob_json(ctx, r#"{"pattern":"**/*.rs"}"#).text == "src/a.rs"
+        let none = tloc_glob_json(ctx, r#"{"pattern":"*.rs"}"#)
+        assert none.text.starts_with("No files match `*.rs` under .")
+        assert none.brief == ""
+        let rs = tloc_glob_json(ctx, r#"{"pattern":"src/*.rs"}"#)
+        assert rs.text == "src/a.rs" && rs.brief == "1 file"
+    }
+}
+
+test "tloc glob stops at byte limit with byte wording" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        let seg = std.text.repeat("f", 200)
+        loop (n: u64 = 0) {
+            if n >= 1000 { break }
+            let s4 = std.text.show(n)
+            let padded = if n < 10 { "000${s4}" } else if n < 100 { "00${s4}" } else if n < 1000 { "0${s4}" } else { s4 }
+            let sub = "d${padded}/e${padded}"
+            std.sys.Fs.make_dir_all("/${sub}")?
+            std.sys.Fs.write("/${sub}/${seg}.txt", std.bytes.of_str("x"))?
+            continue(n + 1)
+        }
+        let ctx = killi.core.ToolContext { cwd: "/", spill_dir: "/spill" }
+        let out = tloc_glob_json(ctx, r#"{"pattern":"**/*.txt"}"#)
+        assert out.text.len() <= LOCAL_MAX_BYTES + 160
+        assert out.text.contains("[50KB limit reached; showing ")
+        assert out.text.contains(" of 1000 matches.")
+        assert !out.text.contains("results limit reached")
+        assert out.brief == "1000 files"
+    }
+}
+
+test "tloc glob keeps results cap wording for max files" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/cap")?
+        loop (n: u64 = 0) {
+            if n >= 1100 { break }
+            let s = std.text.show(n)
+            let p = if n < 10 { "000${s}" } else if n < 100 { "00${s}" } else if n < 1000 { "0${s}" } else { s }
+            std.sys.Fs.write("/cap/f${p}.txt", [])?
+            continue(n + 1)
+        }
+        let ctx = killi.core.ToolContext { cwd: "/cap", spill_dir: "/spill" }
+        let out = tloc_glob_json(ctx, r#"{"pattern":"*.txt"}"#)
+        assert out.text.contains("[1000 results limit reached; narrow the pattern or path.]")
+        assert !out.text.contains("50KB limit reached")
+        assert out.brief == "1000+ files"
+    }
+}
+
+test "tloc block of joined matches past budget prints what fits" {
+    let b = std.text.Builder.new()
+    loop (i: u64 = 0) {
+        if i >= 300 { break }
+        b.push_str("needle ")
+        b.push_str(std.text.repeat("x", 600))
+        b.push_str("\n")
+        continue(i + 1)
+    }
+    let lines = tloc_byte_lines(std.bytes.of_str(b.to_str()))
+    let re = regex.Matcher.compile("needle", regex.CompileOptions {})?
+    let out_b = std.text.Builder.new()
+    let r = tloc_stream_content(lines, re, 1, 1000, "x.txt", 0, mut out_b)
+    assert r.stop == 2
+    let out_s = out_b.to_str()
+    assert out_s.starts_with("x.txt:1: needle")
+    assert out_s.len() > LOCAL_MAX_BYTES / 2 && out_s.len() <= LOCAL_MAX_BYTES
+    assert out_s.ends_with("\n")
+}

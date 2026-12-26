@@ -1,9 +1,43 @@
 namespace killi.tools
 
 pub fn specs(names: Vec<str>, plan_mode: bool) -> Vec<killi.core.ToolSpec> {
-    []
+    let _ = plan_mode
+    if names.is_empty() { return tool_definitions() }
+    let pool = tloc_all_spec_pool()
+    let out: Vec<killi.core.ToolSpec> = []
+    for n in names {
+        let dup = for existing in out { if existing.name == n { break true } } else { false }
+        if dup { continue }
+        for s in pool {
+            if s.name == n {
+                out.push(s.clone())
+                break
+            }
+        }
+    }
+    out
+}
+
+pub fn exec_local(call: killi.core.ToolCall, mut ctx: killi.core.ToolContext) -> Option<killi.core.ToolOutput> needs { std.sys.Fs, std.sys.Env } {
+    let is_local = call.name == "read" || call.name == "write" || call.name == "edit" || call.name == "grep" || call.name == "glob"
+    if !is_local { return .None }
+    let args = std.json.Value.parse(call.arguments) catch {
+        std.json.Bad { .. } => return .Some(tloc_err("${call.name}: invalid JSON arguments")),
+    }
+    let out = match call.name {
+        "read" => tloc_read(ctx, args),
+        "write" => tloc_write(ctx, args),
+        "edit" => tloc_edit(ctx, args),
+        "grep" => tloc_grep(ctx, args),
+        "glob" => tloc_glob(ctx, args),
+        _ => return .None,
+    }
+    .Some(out)
 }
 
 pub fn execute(call: killi.core.ToolCall, mut ctx: killi.core.ToolContext) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Process, std.sys.Env, http.Client } {
-    killi.core.ToolOutput.fail("tool not implemented: ${call.name}")
+    if exec_local(call, mut ctx) is .Some(out) {
+        return out
+    }
+    killi.core.ToolOutput.fail("tool not routed locally: ${call.name} (non-local tools are routed at integration)")
 }

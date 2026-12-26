@@ -1,0 +1,195 @@
+namespace killi.tools
+
+fn tloc_test_json(s: str) -> std.json.Value {
+    std.json.Value.parse(s) catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+fn tloc_test_names(specs_list: Vec<killi.core.ToolSpec>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in specs_list { out.push(s.name.clone()) }
+    out
+}
+
+test "tloc specs advertise all built-in definitions in rust order" {
+    let defs = tool_definitions()
+    let expected = "read,write,edit,bash,task_output,task_stop,agent_message,grep,glob,fetch_url,web_search,todo_write,later,memory,ask_user_question,agent,agent_swarm,exit_plan_mode"
+    let expected_full = if std.os.target() is .MacOs { "${expected},skydive" } else { expected }
+    assert std.text.join(tloc_test_names(defs), ",") == expected_full
+    assert specs([], true).len() == defs.len()
+    assert specs([], false).len() == defs.len()
+    assert std.text.join(tloc_test_names(specs([], true)), ",") == std.text.join(tloc_test_names(specs([], false)), ",")
+    for s in defs {
+        assert !s.name.is_empty()
+        assert !s.description.is_empty()
+        assert killi.core.jstr(s.parameters, "type") == "object"
+        assert killi.core.route_tool(s.name, false) != killi.core.Route.Unknown
+    }
+    let .Some(read_spec) = defs.get_cloned(0) else { fail std.NotFound {} }
+    assert read_spec.name == "read"
+    assert read_spec.description.contains("`N\\t`")
+    assert read_spec.description.contains("2000 lines or 50KB")
+    assert killi.core.jget(killi.core.jget(read_spec.parameters, "properties"), "offset").is_object()
+    let required = killi.core.jget(read_spec.parameters, "required")
+    assert required.len() == 1
+    assert (required.at(0)?).as_str() == .Some("path")
+    let edit_spec = defs[2]
+    assert edit_spec.description.contains("`N\t`")
+}
+
+test "tloc specs filter by names and expose skill mcp advisor" {
+    let filtered = specs(["glob", "read", "skill", "advisor", "mcp", "unknown_x"], false)
+    assert std.text.join(tloc_test_names(filtered), ",") == "glob,read,skill,advisor,mcp"
+    assert specs(["glob", "glob"], true).len() == 1
+    assert advisor_definition().description.starts_with("Ask a stronger model for advice;")
+    assert skill_definition().description.starts_with("Load a skill's instructions by name")
+    let mcp = mcp_definition(["github", "fs"])
+    assert mcp.description.contains("Use tools on MCP servers: github, fs.")
+    assert mcp_definition([]).description.starts_with("Use tools on MCP servers. Call with only")
+    assert std.json.encode(advisor_definition().parameters).contains("\"properties\":{}")
+    for s in specs([], false) {
+        assert killi.core.route_tool(s.name, false) != killi.core.Route.Unknown || s.name == "skydive"
+    }
+}
+
+test "tloc uint parses numbers and trimmed strings but rejects junk" {
+    assert tloc_uint(tloc_test_json(r#"{"n":300}"#), "n") == .Some(300)
+    assert tloc_uint(tloc_test_json(r#"{"n":"300"}"#), "n") == .Some(300)
+    assert tloc_uint(tloc_test_json(r#"{"n":" 300 "}"#), "n") == .Some(300)
+    assert tloc_uint(tloc_test_json(r#"{}"#), "n") is .None
+    assert tloc_uint(tloc_test_json(r#"{"n":true}"#), "n") is .None
+    assert tloc_uint(tloc_test_json(r#"{"n":"many"}"#), "n") is .None
+    assert tloc_uint(tloc_test_json(r#"{"n":"-3"}"#), "n") is .None
+    assert tloc_uint(tloc_test_json(r#"{"n":1.5}"#), "n") is .None
+    assert tloc_count(1, "line") == "1 line"
+    assert tloc_count(0, "line") == "0 lines"
+    assert tloc_count(3, "file") == "3 files"
+}
+
+test "tloc summary strips leading cd and names cwd" {
+    let cwd = "/w/app"
+    assert summary("bash", tloc_test_json(r#"{"command":"cd /w/app && cargo test"}"#), cwd) == "bash cargo test"
+    assert summary("bash", tloc_test_json(r#"{"command":"cd '/w/app' && git status"}"#), cwd) == "bash git status"
+    assert summary("bash", tloc_test_json(r#"{"command":"cd \"/w/app\" && ls"}"#), cwd) == "bash ls"
+    assert summary("bash", tloc_test_json(r#"{"command":"git status","cwd":"../other"}"#), cwd) == "bash [../other] git status"
+    assert summary("bash", tloc_test_json(r#"{"command":"echo a\necho b"}"#), cwd) == "bash echo a"
+    assert summary("bash", tloc_test_json(r#"{"command":"cd /w/app-other && ls"}"#), cwd) == "bash cd /w/app-other && ls"
+}
+
+test "tloc summary strips cwd only as a path prefix" {
+    let cwd = "/x/killi"
+    assert summary("read", tloc_test_json(r#"{"path":"/x/killi/src/a.rs"}"#), cwd) == "read src/a.rs"
+    assert summary("read", tloc_test_json(r#"{"path":"/x/killi-old/src/a.rs"}"#), cwd) == "read /x/killi-old/src/a.rs"
+    assert summary("read", tloc_test_json(r#"{"path":"/x/killi"}"#), cwd) == "read ."
+    assert summary("read", tloc_test_json(r#"{"path":"/etc/hosts"}"#), "/") == "read etc/hosts"
+    assert summary("edit", tloc_test_json(r#"{"path":"src/a.rs"}"#), cwd) == "edit src/a.rs"
+}
+
+test "tloc summary formats other tools and truncates" {
+    assert summary("grep", tloc_test_json(r#"{"pattern":"alpha","path":"src"}"#), "/w") == "grep \"alpha\" src"
+    assert summary("glob", tloc_test_json(r#"{"pattern":"**/*.rs","path":"src"}"#), "/w") == "glob **/*.rs src"
+    assert summary("fetch_url", tloc_test_json(r#"{"url":"https://example.com"}"#), "/w") == "fetch_url https://example.com"
+    assert summary("web_search", tloc_test_json(r#"{"query":"blood lang"}"#), "/w") == "web_search blood lang"
+    assert summary("task_output", tloc_test_json(r#"{"id":42}"#), "/w") == "task_output task 42"
+    assert summary("task_stop", tloc_test_json(r#"{}"#), "/w") == "task_stop task"
+    assert summary("agent", tloc_test_json(r#"{"description":"port files"}"#), "/w") == "agent port files"
+    assert summary("agent_swarm", tloc_test_json(r#"{"description":"ports","items":["a","b"]}"#), "/w") == "agent_swarm ports (2 items)"
+    assert summary("agent_swarm", tloc_test_json(r#"{"description":"port","items":["a"]}"#), "/w") == "agent_swarm port (1 item)"
+    assert summary("skill", tloc_test_json(r#"{"name":"tdd"}"#), "/w") == "skill tdd"
+    assert summary("skill", tloc_test_json(r#"{"query":"rust"}"#), "/w") == "skill rust"
+    assert summary("mcp", tloc_test_json(r#"{"server":"fs","tool":"read"}"#), "/w") == "mcp fs read"
+    assert summary("ask_user_question", tloc_test_json(r#"{"question":"Which?"}"#), "/w") == "ask_user_question Which?"
+    assert summary("memory", tloc_test_json(r#"{}"#), "/w") == "memory list"
+    assert summary("memory", tloc_test_json(r#"{"add":"fact"}"#), "/w") == "memory fact"
+    assert summary("memory", tloc_test_json(r#"{"old":"a","new":"b"}"#), "/w") == "memory edit a"
+    assert summary("skydive", tloc_test_json(r#"{"action":"click","x":10,"y":20}"#), "/w") == "skydive click (10, 20)"
+    assert summary("skydive", tloc_test_json(r#"{"action":"drag","x":1,"y":2,"to_x":3,"to_y":4}"#), "/w") == "skydive drag (1, 2) to (3, 4)"
+    assert summary("skydive", tloc_test_json(r#"{"action":"scroll","x":1,"y":2,"dy":5}"#), "/w") == "skydive scroll (1, 2) dy=5"
+    assert summary("skydive", tloc_test_json(r#"{"action":"key","key":"cmd+s"}"#), "/w") == "skydive key cmd+s"
+    assert summary("unknown", tloc_test_json(r#"{}"#), "/w") == "unknown"
+    let long_text = std.text.repeat("a", 200)
+    let sm = summary("read", tloc_test_json("{\"path\":\"${long_text}\"}"), "/w")
+    assert sm.len() <= "read ".len() + 120
+    let uni = std.text.repeat("é", 100)
+    let sm2 = summary("read", std.json.Value.parse("{\"path\":\"${uni}\"}")?, "/w")
+    assert !std.text.contains(sm2, "�")
+    assert std.text.contains(sm2, "é")
+}
+
+test "tloc error brief truncates on word boundary" {
+    let out = tloc_err("Could not find old_string in src/main.rs and the whole needle was missing from the file somewhere\nsecond line")
+    assert out.is_error
+    assert out.brief.ends_with("…")
+    assert !out.brief.contains("second line")
+    let short = tloc_err("short error")
+    assert short.brief == "short error"
+}
+
+test "tloc textfile crlf and bom round trip" {
+    let bom = tloc_bom_str()
+    let f = tloc_text_decode(std.bytes.of_str("${bom}a\r\nb\r\n"))
+    assert f.text == "a\nb\n"
+    assert f.bom
+    assert f.crlf
+    assert tloc_text_encode(f, "a\nc\n") == "${bom}a\r\nc\r\n"
+    let mixed = tloc_text_decode(std.bytes.of_str("a\r\nb\nc\r\n"))
+    assert mixed.text == "a\r\nb\nc\r\n"
+    assert !mixed.crlf
+    assert !mixed.bom
+    let plain = tloc_text_decode(std.bytes.of_str("hello\n"))
+    assert plain.text == "hello\n"
+    assert tloc_text_encode(plain, "x\ny") == "x\ny"
+}
+
+test "tloc line splitting matches rust semantics" {
+    assert tloc_rust_lines("").len() == 0
+    assert tloc_rust_lines("a\n").len() == 1
+    assert tloc_rust_lines("\n").len() == 1
+    assert tloc_rust_lines("a\n\n").len() == 2
+    assert tloc_rust_lines("a\r\nb")[0] == "a"
+    assert tloc_split_terminator_nl("\n").len() == 1
+    assert tloc_split_terminator_nl("\n")[0] == ""
+    assert tloc_split_terminator_nl("a\r\n")[0] == "a\r"
+    assert tloc_split_inclusive_nl("a\nb").len() == 2
+}
+
+test "tloc read_span parses every brief form" {
+    assert tloc_read_span("1 line") == .Some((1, 1))
+    assert tloc_read_span("3 lines") == .Some((1, 3))
+    assert tloc_read_span("lines 2-2 of 3") == .Some((2, 2))
+    assert tloc_read_span("lines 2-3 of 3") == .Some((2, 3))
+    assert tloc_read_span("weird") is .None
+    assert tloc_read_span("lines a-b of 3") is .None
+}
+
+test "tloc mcp native route resolves for native names" {
+    assert killi.core.mcp_native_name("s r", "t/x") == "mcp__s_r__t_x"
+    assert killi.core.route_tool("mcp__server__tool", true) == killi.core.Route.McpNative
+    assert killi.core.route_tool("no_such_tool", false) == killi.core.Route.Unknown
+}
+
+test "tloc spill writes output file under spill dir" {
+    provide { std.sys.MemFs } {
+        let dir = "/spill"
+        let .Some(p1) = tloc_spill(dir, "bash", "hello output") else { fail std.NotFound {} }
+        assert p1.starts_with("/spill/bash-")
+        assert std.sys.Fs.read_text(p1)? == "hello output"
+    }
+}
+
+test "tloc foreign xattr filter allows only system labels" {
+    let label = std.bytes.of_str("lbl")
+    let empty: Vec<u8> = []
+    assert tloc_foreign_xattr(empty, label) is .None
+    let only_label: Vec<u8> = [108, 98, 108, 0]
+    assert tloc_foreign_xattr(only_label, label) is .None
+    let mixed: Vec<u8> = [108, 98, 108, 0, 117, 115, 101, 114, 46, 120, 0]
+    let .Some(f1) = tloc_foreign_xattr(mixed, label) else { fail std.NotFound {} }
+    assert std.text.from_utf8_lossy(f1) == "user.x"
+    let macl_list: Vec<u8> = [99, 111, 109, 46, 97, 112, 112, 108, 101, 46, 109, 97, 99, 108, 0, 117, 115, 101, 114, 46, 120, 0]
+    let .Some(f2) = tloc_foreign_xattr(macl_list, label) else { fail std.NotFound {} }
+    assert std.text.from_utf8_lossy(f2) == "user.x"
+    let macl_only: Vec<u8> = [99, 111, 109, 46, 97, 112, 112, 108, 101, 46, 109, 97, 99, 108, 0]
+    assert tloc_foreign_xattr(macl_only, label) is .None
+    let acl = std.bytes.of_str("system.posix_acl_access")
+    assert tloc_foreign_xattr(acl, label) is .Some
+}

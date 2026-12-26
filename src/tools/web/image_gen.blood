@@ -1,0 +1,153 @@
+namespace killi.image
+
+pub struct Settings {
+    pub base_url: str = ""
+    pub model: str = ""
+    pub api_key: Option<str> = .None
+    pub size: str = ""
+}
+
+pub fn Settings.configured(s: Settings) -> bool {
+    !s.base_url.trim().is_empty() && !s.model.trim().is_empty()
+}
+
+const IMGG_MAX_DOWNLOAD: u64 = 25 * 1024 * 1024
+
+@derive(Eq)
+pub enum Payload {
+    Bytes { bytes: Vec<u8> }
+    Url { url: str }
+}
+
+fn imgg_trunc(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    s[0..s.floor_char_boundary(max)].clone()
+}
+
+pub fn request_body(settings: Settings, prompt: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("model", settings.model)
+    w.field_str("prompt", prompt)
+    w.field_u64("n", 1)
+    let sz = settings.size.trim()
+    if !sz.is_empty() { w.field_str("size", sz) }
+    w.end_object()
+    w.finish()
+}
+
+pub fn request_url(base_url: str) -> str {
+    let t = base_url.trim()
+    let end = loop (i: u64 = t.len()) {
+        if i == 0 { break 0 }
+        if t.byte(i - 1) != 47 { break i }
+        continue(i - 1)
+    }
+    "${t[0..end]}/images/generations"
+}
+
+pub fn payload(reply: std.json.Value) -> Payload fails { killi.core.Error } {
+    let data = killi.core.jget(reply, "data")
+    if !(data is .List) || data.len() == 0 {
+        fail killi.core.Error.invalid("the image service returned no picture")
+    }
+    let first = data.at(0) ?? std.json.Value.Null
+    let b64 = killi.core.jstr(first, "b64_json")
+    if !b64.is_empty() {
+        let clean = if b64.starts_with("data:") {
+            let comma = std.text.find(b64, ",") catch { _ => 0 }
+            if comma > 0 { b64[comma + 1..b64.len()].clone() } else { b64.clone() }
+        } else { b64.clone() }
+        let bytes = std.enc.base64_decode_vec(std.bytes.of_str(clean), std.enc.Base64.Standard) catch {
+            _ => { fail killi.core.Error.invalid("the image service returned unreadable base64") }
+        }
+        return .Bytes { bytes: bytes }
+    }
+    let url = killi.core.jstr(first, "url")
+    if !url.is_empty() {
+        return .Url { url: url }
+    }
+    fail killi.core.Error.invalid("the image service returned neither b64_json nor a url")
+}
+
+pub fn error_gist(text: str) -> str {
+    let parsed = try std.json.Value.parse(text)
+    match parsed {
+        .Ok(v) => {
+            let msg = killi.core.jstr(killi.core.jget(v, "error"), "message")
+            if !msg.is_empty() { return msg }
+            imgg_trunc(text.trim(), 200)
+        }
+        .Err(_) => imgg_trunc(text.trim(), 200)
+    }
+}
+
+pub fn extension(bytes: [u8]) -> str {
+    if bytes.len() >= 4 && bytes[0] == 0x89 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 { return "png" }
+    if bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8 { return "jpg" }
+    if bytes.len() >= 12 && bytes[0] == 82 && bytes[1] == 73 && bytes[2] == 70 && bytes[3] == 70 && bytes[8] == 87 && bytes[9] == 69 && bytes[10] == 66 && bytes[11] == 80 { return "webp" }
+    if bytes.len() >= 3 && bytes[0] == 71 && bytes[1] == 73 && bytes[2] == 70 { return "gif" }
+    "png"
+}
+
+pub fn generate_bytes(settings: Settings, prompt: str) -> Vec<u8> needs { http.Client } fails { killi.core.Error } {
+    let url = request_url(settings.base_url)
+    let body = request_body(settings, prompt)
+    let headers = http.ClientHeaders.new()
+    headers.set("content-type", "application/json") catch { _ => {} }
+    if settings.api_key is .Some(k) {
+        if !k.is_empty() {
+            headers.set("authorization", "Bearer ${k}") catch { _ => {} }
+        }
+    }
+    let req = http.ClientRequest {
+        method: .Post,
+        url: url.clone(),
+        headers: headers,
+        body: .Json { data: body },
+        timeout: http.ClientTimeout { connect_ms: 15000, headers_ms: 300000, total_ms: 300000, idle_ms: 300000 },
+        max_response_bytes: 64 * 1024 * 1024
+    }
+    let resp = http.Client.execute(req) catch { e => { fail killi.core.Error.io("could not reach ${url}: ${http.ClientError.describe(e)}") } }
+    let text = std.text.from_utf8_lossy(resp.body)
+    if resp.status < 200 || resp.status >= 300 {
+        fail killi.core.Error.io("${url} answered ${resp.status}: ${error_gist(text)}")
+    }
+    let reply = std.json.Value.parse(text) catch { _ => { fail killi.core.Error.json("the image service answered with non-JSON") } }
+    let pl = payload(reply)?
+    match move pl {
+        .Bytes { bytes } => return bytes,
+        .Url { url: pic_url } => {
+            let r2 = http.Client.get(pic_url, http.RequestOptions {
+                timeout: .Some(http.ClientTimeout { connect_ms: 15000, headers_ms: 300000, total_ms: 300000, idle_ms: 300000 }),
+                max_response_bytes: .Some(IMGG_MAX_DOWNLOAD + 1)
+            }) catch { e => { fail killi.core.Error.io("could not download the picture from ${pic_url}: ${http.ClientError.describe(e)}") } }
+            if r2.status < 200 || r2.status >= 300 {
+                fail killi.core.Error.io("could not download the picture from ${pic_url}: HTTP ${r2.status}")
+            }
+            let out = r2.body
+            if out.len() > IMGG_MAX_DOWNLOAD {
+                fail killi.core.Error.io("the picture at ${pic_url} is over 25 MB")
+            }
+            out
+        }
+    }
+}
+
+pub fn generate(settings: Settings, prompt: str, dir: str) -> str needs { http.Client, std.sys.Fs } fails { killi.core.Error } {
+    let bytes = generate_bytes(settings, prompt)?
+    std.sys.Fs.make_dir_all(dir) catch { _ => { fail killi.core.Error.io("could not write ${dir}") } }
+    let ext = extension(bytes)
+    let pid = std.os.current_pid()
+    loop (n: u64 = 0) {
+        if n >= 8 { break }
+        let name = "image-${pid}-${n}.${ext}"
+        let path = std.path.join(dir, name)
+        if !(std.sys.Fs.exists(path) ?? false) {
+            std.sys.Fs.write(path, bytes) catch { _ => { fail killi.core.Error.io("could not write ${path}") } }
+            return path
+        }
+        continue(n + 1)
+    }
+    fail killi.core.Error.io("could not name the picture in ${dir}")
+}

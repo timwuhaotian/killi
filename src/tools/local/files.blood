@@ -1,0 +1,248 @@
+namespace killi.tools
+
+pub struct TlocTextFile {
+    pub text: str = ""
+    pub bom: bool = false
+    pub crlf: bool = false
+}
+
+pub fn tloc_bom_str() -> str {
+    let v: Vec<u8> = [239, 187, 191]
+    std.text.from_utf8_lossy(v)
+}
+
+pub fn tloc_text_decode(bytes: Vec<u8>) -> TlocTextFile {
+    let raw0 = std.text.from_utf8_lossy(bytes)
+    let bom_str = tloc_bom_str()
+    let has_bom = raw0.starts_with(bom_str)
+    let raw = if has_bom { raw0[3..].clone() } else { raw0 }
+    let n = raw.len()
+    let cr: u8 = 13
+    let nl: u8 = 10
+    let newlines: u64 = 0
+    let all_crlf = true
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        if raw.byte(i) == nl {
+            newlines += 1
+            if i == 0 || raw.byte(i - 1) != cr { all_crlf = false }
+        }
+        continue(i + 1)
+    }
+    let crlf = newlines > 0 && all_crlf
+    let text = if crlf { std.text.replace(raw, "\r\n", "\n") } else { raw }
+    TlocTextFile { text, bom: has_bom, crlf }
+}
+
+pub fn tloc_text_encode(f: TlocTextFile, text: str) -> str {
+    let body = if f.crlf { std.text.replace(text, "\n", "\r\n") } else { text.clone() }
+    if f.bom { "${tloc_bom_str()}${body}" } else { body }
+}
+
+pub fn tloc_stat_follow(full: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let resolved = std.sys.Fs.resolve(full) catch { std.sys.IoError { .. } => full }
+    let st = std.sys.Fs.stat(resolved) catch { std.sys.IoError { .. } => return .None }
+    .Some(st)
+}
+
+pub fn tloc_atomic_write_text(path: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    tloc_atomic_write_bytes(path, std.bytes.of_str(text))
+}
+
+pub fn tloc_atomic_write_bytes(path: str, bytes: Vec<u8>) -> Option<str> needs { std.sys.Fs } {
+    let target = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path }
+    if tloc_parent_opt(target) is .Some(parent) {
+        if !parent.is_empty() && parent != "/" {
+            std.sys.Fs.make_dir_all(parent) catch {
+                std.sys.IoError { .. } => return .Some("cannot create parent directory"),
+            }
+        }
+    }
+    std.sys.Fs.write(target, bytes) catch {
+        std.sys.IoError { .. } => return .Some("I/O error"),
+    }
+    .None
+}
+
+pub fn tloc_parent_opt(path: str) -> Option<str> {
+    let p = std.path.parent(path) catch { std.NotFound { .. } => return .None }
+    .Some(p)
+}
+
+pub fn tloc_read_span(brief: str) -> Option<(u64, u64)> {
+    if brief == "1 line" { return .Some((1, 1)) }
+    if brief.ends_with(" lines") {
+        let total = brief[0..brief.len() - 6].clone()
+        let n = std.text.parse_u64(total) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+        return .Some((1, n))
+    }
+    if !brief.starts_with("lines ") { return .None }
+    let rest = brief[6..].clone()
+    let of_at = std.text.find(rest, " of ") catch { std.NotFound { .. } => return .None }
+    let range = rest[0..of_at].clone()
+    let dash = std.text.find(range, "-") catch { std.NotFound { .. } => return .None }
+    let first_s = range[0..dash].clone()
+    let last_s = range[dash + 1..].clone()
+    let first = std.text.parse_u64(first_s) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    let last = std.text.parse_u64(last_s) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some((first, last))
+}
+
+pub fn tloc_read(ctx: killi.core.ToolContext, args: std.json.Value) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Env } {
+    let .Some(path) = killi.core.jstr_opt(args, "path") else {
+        return tloc_err("read needs `path`.")
+    }
+    let full = tloc_resolve(ctx.cwd, path)
+    let .Some(st) = tloc_stat_follow(full) else {
+        return tloc_err("Could not read ${path}: I/O error")
+    }
+    if st.kind == std.sys.FileKind.Dir {
+        return tloc_err("${path} is a directory; use glob to list it.")
+    }
+    if st.kind != std.sys.FileKind.File {
+        return tloc_err("${path} is not a regular file (a device, FIFO or socket may block, or never end). Use bash (e.g. `cat`) to read it.")
+    }
+    if st.len > LOCAL_MAX_READ {
+        return tloc_err("${path} is ${st.len / (1024 * 1024)} MB, too large to read whole. Search or read part of it with bash (`rg`/`grep`, `sed -n '1000,1100p'`, `head`, `tail`).")
+    }
+    if tloc_image_type(full) is .Some(media_type) {
+        return tloc_read_image(ctx, path, full, media_type)
+    }
+    let bytes = std.sys.Fs.read(full) catch {
+        std.sys.IoError { .. } => return tloc_err("Could not read ${path}: I/O error"),
+    }
+    if tloc_is_binary(bytes) {
+        return tloc_err("${path} is a binary file (${bytes.len()} bytes); not shown.")
+    }
+    let file = tloc_text_decode(bytes)
+    if file.text.is_empty() {
+        return tloc_ok("(empty file)")
+    }
+    let lines = tloc_split_terminator_nl(file.text)
+    let total = lines.len()
+    let raw_off = tloc_uint(args, "offset") ?? 1
+    let offset = if raw_off < 1 { 1 } else { raw_off }
+    if offset > total {
+        return tloc_err("Offset ${offset} is beyond the end of ${path} (${total} lines).")
+    }
+    let raw_lim = tloc_uint(args, "limit") ?? LOCAL_MAX_LINES
+    let limit = if raw_lim < 1 { 1 } else if raw_lim > LOCAL_MAX_LINES { LOCAL_MAX_LINES } else { raw_lim }
+
+    let out = std.text.Builder.new()
+    let last: u64 = offset - 1
+    let hit_bytes = false
+    let start_idx = offset - 1
+    let end_idx = start_idx + limit
+    loop (i: u64 = start_idx) {
+        if i >= total || i >= end_idx { break }
+        let line = lines[i]
+        let entry = std.text.Builder.new()
+        entry.push_u64(i + 1)
+        entry.push_str("\t")
+        if line.len() > 2000 {
+            entry.push_str(tloc_truncate(line, 2000))
+            entry.push_str("… [line truncated: ${line.len()} chars]\n")
+        } else {
+            entry.push_str(line)
+            entry.push_str("\n")
+        }
+        let entry_s = entry.to_str()
+        if out.len() > 0 && out.len() + entry_s.len() > LOCAL_MAX_BYTES {
+            hit_bytes = true
+            break
+        }
+        out.push_str(entry_s)
+        last = i + 1
+        continue(i + 1)
+    }
+    let brief = if offset == 1 && total == 1 {
+        "1 line"
+    } else if offset == 1 && last == total {
+        "${total} lines"
+    } else {
+        "lines ${offset}-${last} of ${total}"
+    }
+    if last < total {
+        let why = if hit_bytes { " (50KB limit)" } else { "" }
+        out.push_str("[Showing lines ${offset}-${last} of ${total}${why}. Use offset=${last + 1} to continue.]")
+    }
+    let result = tloc_ok(out.to_str())
+    result.brief = brief
+    result
+}
+
+pub fn tloc_write(ctx: killi.core.ToolContext, args: std.json.Value) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Env } {
+    let .Some(path) = killi.core.jstr_opt(args, "path") else {
+        return tloc_err("write needs `path` and `content`.")
+    }
+    let .Some(content) = killi.core.jstr_opt(args, "content") else {
+        return tloc_err("write needs `path` and `content`.")
+    }
+    let full = tloc_resolve(ctx.cwd, path)
+    let target = std.sys.Fs.resolve(full) catch { std.sys.IoError { .. } => full }
+    let existed = std.sys.Fs.exists(target) catch { std.sys.IoError { .. } => false }
+    if tloc_parent_opt(full) is .Some(parent) {
+        if !parent.is_empty() {
+            std.sys.Fs.make_dir_all(parent) catch {
+                std.sys.IoError { .. } => return tloc_err("Could not create ${parent}: I/O error"),
+            }
+        }
+    }
+    if tloc_atomic_write_text(full, content) is .Some(msg) {
+        return tloc_err("Could not write ${path}: ${msg}")
+    }
+    let verb = if existed { "Overwrote" } else { "Created" }
+    let lines = tloc_rust_lines(content).len()
+    let result = tloc_ok("${verb} ${path} (${tloc_count(lines, "line")}).")
+    result.brief = "${std.text.ascii_lower_str(verb)} ${tloc_count(lines, "line")}"
+    result
+}
+
+pub fn tloc_spill(spill_dir: str, stem: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(spill_dir) catch { std.sys.IoError { .. } => return .None }
+    let seed = std.sys.Fs.temp_seed(stem)
+    let nonce = seed.1
+    loop (n: u64 = 0) {
+        if n >= 8 { break .None }
+        let suffix = if n == 0 { "" } else { "-${n}" }
+        let path = std.path.join(spill_dir, "${stem}-${nonce}${suffix}.txt")
+        if std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } {
+            continue(n + 1)
+        }
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch {
+            std.sys.IoError { .. } => continue(n + 1),
+        }
+        break .Some(path)
+    }
+}
+
+pub fn tloc_foreign_xattr(names: [u8], label: [u8]) -> Option<Vec<u8>> {
+    let label_s = std.text.from_utf8_lossy(label)
+    let macl_s = "com.apple.macl"
+    let n = names.len()
+    loop (start: u64 = 0) {
+        if start > n { break .None }
+        let end = tloc_next_nul(names, start, n)
+        if end > start {
+            let seg_s = std.text.from_utf8_lossy(names[start..end])
+            if seg_s != label_s && seg_s != macl_s {
+                let copy: Vec<u8> = []
+                loop (k: u64 = start) {
+                    if k >= end { break }
+                    copy.push(names[k])
+                    continue(k + 1)
+                }
+                break .Some(copy)
+            }
+        }
+        continue(end + 1)
+    }
+}
+
+fn tloc_next_nul(names: [u8], from: u64, n: u64) -> u64 {
+    let zero: u8 = 0
+    loop (i: u64 = from) {
+        if i >= n || names[i] == zero { break i }
+        continue(i + 1)
+    }
+}

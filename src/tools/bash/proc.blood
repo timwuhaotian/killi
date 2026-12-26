@@ -1,0 +1,229 @@
+namespace killi.tools
+
+pub enum BshExit {
+    Code { code: i32 },
+    Pipeline { code: i32 },
+    Answer { program: str },
+    Signal,
+}
+
+pub fn bsh_exit_describe(e: BshExit) -> str {
+    match e {
+        BshExit.Code { code } => "exited with code ${code}",
+        BshExit.Pipeline { code } => "exited with code 0 but an earlier stage of its pipeline exited with ${code}",
+        BshExit.Answer { program } => "exited with code 1 (${bsh_answer(program)})",
+        BshExit.Signal => "was killed by a signal",
+    }
+}
+
+pub fn bsh_exit_failed(e: BshExit) -> bool {
+    match e {
+        BshExit.Code { code } => code != 0,
+        BshExit.Answer { .. } => false,
+        _ => true,
+    }
+}
+
+pub fn bsh_sh_dquote(s: str) -> str {
+    let a = std.text.replace(s, "\\", "\\\\")
+    let b = std.text.replace(a, "\"", "\\\"")
+    let c = std.text.replace(b, "$", "\\$")
+    std.text.replace(c, "`", "\\`")
+}
+
+pub fn bsh_sh_squote(s: str) -> str {
+    "'${std.text.replace(s, "'", "'\\''")}'"
+}
+
+pub fn bsh_parse_u64_opt(s: str) -> Option<u64> {
+    let v = std.num.parse_u64(s) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(v)
+}
+
+pub fn bsh_parse_i32_opt(s: str) -> Option<i32> {
+    let v = std.num.parse_i32(s) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(v)
+}
+
+pub fn bsh_parse_f64_opt(s: str) -> Option<f64> {
+    let v = std.num.parse_f64(s) catch { std.Malformed { .. } => return .None }
+    .Some(v)
+}
+
+pub fn bsh_read_only_git_env(count: Option<str>) -> Vec<(str, str)> {
+    let first = 0u64
+    let total = 2u64
+    let parsed: Option<u64> = .None
+    if count is .Some(raw) { parsed = bsh_parse_u64_opt(std.text.trim(raw)) }
+    if parsed is .Some(n) {
+        if n <= 1000 {
+            first = n
+            total = n + 2
+        }
+    }
+    [
+        ("GIT_CONFIG_COUNT", "${total}"),
+        ("GIT_CONFIG_KEY_${first}", "safe.bareRepository"),
+        ("GIT_CONFIG_VALUE_${first}", "explicit"),
+        ("GIT_CONFIG_KEY_${first + 1}", "core.fsmonitor"),
+        ("GIT_CONFIG_VALUE_${first + 1}", "false"),
+    ]
+}
+
+pub fn bsh_git_exports(pairs: Vec<(str, str)>) -> str {
+    let out = ""
+    for pair in pairs {
+        out.push("export ${pair.0}=${pair.1}\n")
+    }
+    out
+}
+
+pub fn bsh_parse_statuses(text: str) -> Option<Vec<i32>> {
+    let words = std.text.split_whitespace(text)
+    let list: Vec<i32> = []
+    for w in words {
+        let v = bsh_parse_i32_opt(w)
+        match v {
+            .Some(n) => list.push(n),
+            .None => return .None,
+        }
+    }
+    .Some(list)
+}
+
+pub fn bsh_shell_exit(code: Option<i32>, ps_text: Option<str>, command: str) -> BshExit {
+    let stages = bsh_last_stages(command)
+    let statuses: Option<Vec<i32>> = .None
+    if ps_text is .Some(text) { statuses = bsh_parse_statuses(text) }
+    let named: Option<Vec<str>> = .None
+    if statuses is .Some(cs) {
+        if cs.len() == stages.len() { named = .Some(stages.clone()) }
+    }
+    let has_codes = false
+    let codes: Vec<i32> = []
+    if statuses is .Some(cs) {
+        has_codes = true
+        for c in cs { codes.push(c) }
+    } else if stages.len() == 1 && bsh_one_pipeline(command) {
+        if code is .Some(c0) {
+            has_codes = true
+            codes.push(c0)
+        }
+    }
+    let hidden: Option<i32> = .None
+    if has_codes { hidden = bsh_hidden_failure(named, codes) }
+    if code is .Some(c0) {
+        if c0 == 0 {
+            if hidden is .Some(h) { return BshExit.Pipeline { code: h } }
+        }
+        if c0 == 1 && hidden is .None {
+            if has_codes {
+                if bsh_last_answer(stages, codes) is .Some(prog) {
+                    return BshExit.Answer { program: prog }
+                }
+            }
+            return BshExit.Code { code: 1 }
+        }
+        return BshExit.Code { code: c0 }
+    }
+    BshExit.Signal
+}
+
+pub fn bsh_run_quiet(cmd: std.sys.Command) -> () needs { std.sys.Process } {
+    let _out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return }
+}
+
+pub fn bsh_group_running(pgid: u64) -> bool needs { std.sys.Process } {
+    if pgid == 0 { return false }
+    let cmd = std.sys.command("/bin/bash")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "kill -0 -- -\"$1\" 2>/dev/null")
+    std.sys.arg(mut cmd, "bsh-group")
+    std.sys.arg(mut cmd, "${pgid}")
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    match out.status {
+        std.sys.Exit.Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+pub fn bsh_sleep_ms(ms: u64) -> () needs { std.sys.Process } {
+    if ms == 0 { return }
+    let whole = ms / 1000
+    let rem = ms % 1000
+    let frac = if rem < 10 { "00${rem}" } else if rem < 100 { "0${rem}" } else { "${rem}" }
+    let cmd = std.sys.command("/bin/sleep")
+    std.sys.arg(mut cmd, "${whole}.${frac}")
+    bsh_run_quiet(cmd)
+}
+
+pub fn bsh_kill_group(pgid: u64) -> () needs { std.sys.Process } {
+    if pgid == 0 { return }
+    loop (round: u64 = 0) {
+        if round >= 10 { break }
+        let cmd = std.sys.command("/bin/bash")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "kill -KILL -- -\"$1\" 2>/dev/null")
+        std.sys.arg(mut cmd, "bsh-group")
+        std.sys.arg(mut cmd, "${pgid}")
+        bsh_run_quiet(cmd)
+        if !bsh_group_running(pgid) { return }
+        bsh_sleep_ms(40)
+        continue(round + 1)
+    }
+}
+
+pub fn bsh_inner_script(command: str, ps_path: str) -> str {
+    let base_block = "exec 2>&1\n"
+    if std.text.contains(command, "|") {
+        let ps_esc = bsh_sh_dquote(ps_path)
+        let tmp_esc = bsh_sh_dquote("${ps_path}.tmp")
+        let trap_line = "trap 'echo \"$${PIPESTATUS[@]}\" >\"${tmp_esc}\" && mv \"${tmp_esc}\" \"${ps_esc}\"' EXIT\n"
+        return "${base_block}${trap_line}${command}"
+    }
+    "${base_block}${command}"
+}
+
+pub fn bsh_launcher_script(inner_script: str, log_path: str, pgid_path: str, rc_path: str) -> str {
+    let inner_q = bsh_sh_squote(inner_script)
+    let log_q = bsh_sh_squote(log_path)
+    let pgid_q = bsh_sh_squote(pgid_path)
+    let pgid_tmp_q = bsh_sh_squote("${pgid_path}.tmp")
+    let rc_q = bsh_sh_squote(rc_path)
+    let rc_tmp_q = bsh_sh_squote("${rc_path}.tmp")
+    "set -m\n/bin/bash -c ${inner_q} </dev/null >> ${log_q} 2>&1 &\nc=$$!\necho \"$$c\" > ${pgid_tmp_q}\nmv ${pgid_tmp_q} ${pgid_q}\nset +m\nwait \"$$c\"\nrc=$$?\necho \"$$rc\" > ${rc_tmp_q}\nmv ${rc_tmp_q} ${rc_q}\nexit \"$$rc\"\n"
+}
+
+pub fn bsh_spawn_launcher(cwd_dir: str, command: str, log_path: str, pgid_path: str, rc_path: str, ps_path: str, read_only: bool) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = std.sys.StdinMode.Null
+    opts.stdout = std.sys.Stream.Null
+    opts.stderr = std.sys.Stream.Null
+    opts.own_group = true
+    opts.reset_sigpipe = true
+    opts.detached = true
+    let pid_str = "${std.sys.Process.pid()}"
+    let git_exports = if read_only { bsh_git_exports(bsh_read_only_git_env(std.sys.Env.var("GIT_CONFIG_COUNT"))) } else { "" }
+    let env_prefix = "export NO_COLOR=1 TERM=dumb PAGER=cat GIT_PAGER=cat KILLI_PID=${pid_str}\n${git_exports}"
+    let inner = bsh_inner_script(command, ps_path)
+    let script = "${env_prefix}${bsh_launcher_script(inner, log_path, pgid_path, rc_path)}"
+    let cmd = std.sys.command("/bin/bash")
+    std.sys.in_dir(mut cmd, cwd_dir)
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    std.sys.spawn_io(cmd, opts)?
+}
+
+pub fn bsh_detach_child(move child: std.sys.IoChild) -> () needs { std.sys.Process } {
+    match move child.detach() {
+        std.Result.Ok { .. } => {},
+        std.Result.Err { error: e } => {
+            let std.sys.IoDetachError { child: inner_c, error: _io } = e
+            std.sys.IoChild.abort(move inner_c)
+        },
+    }
+}
+
+pub fn bsh_close_reap(move child: std.sys.IoChild) -> () needs { std.sys.Process } {
+    let _ex = std.sys.IoChild.close_exit(move child) catch { std.sys.IoError { .. } => return }
+}
