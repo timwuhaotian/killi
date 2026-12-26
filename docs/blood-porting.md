@@ -94,6 +94,7 @@ WORK=$(mktemp -d /tmp/killi-agent-test.XXXXXX)
 mkdir -p "$WORK/src" "$WORK/prompt"
 cp "$MAIN/package.blood" "$MAIN/package.lock" "$WORK/"
 cp "$MAIN/prompt/system.md" "$WORK/prompt/"
+cp "$MAIN/src/main.blood" "$WORK/src/main.blood"
 rsync -a --delete "$MAIN/src/core/" "$WORK/src/core/"
 # Copy ONLY your owned directories, plus the api.blood seam files you reference:
 cp "$MAIN/src/llm/runtime/api.blood" ... # into "$WORK/src/llm/runtime/api.blood" (mkdir -p first)
