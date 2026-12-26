@@ -1,4 +1,6 @@
 /target
+/target-linux-arm64/
+/target-linux-x64/
 /evals/runs/
 __pycache__/
 /out/

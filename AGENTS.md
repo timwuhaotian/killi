@@ -8,7 +8,10 @@ behind it are in `docs/decisions.md`.
 - Check: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
 - Capability tasks: `python3 scripts/eval.py verify` (each task fails as given and passes with
   its solution); `run` and `report` compare tools and need models configured.
-- Release: see `RELEASING.md`. The Release binaries workflow builds and checks all three platforms before a release bundle is published.
+- Release: see `RELEASING.md`. Wait for `check-linux`, `audit` and `msrv` in CI and the
+  Release binaries workflow's two Linux builds and audit. On a clean `main` at the same SHA,
+  run `sh scripts/release.sh <linux-run-id>` on macOS arm64 for local checks, build and
+  assembly. No need to wait for macOS CI. Review the bundle before pushing all four files.
 - See the TUI without a model: `scripts/frames.py out/` draws every screen at 118, 80 and 60 columns
   on Kil's themes, from a scripted provider and a pty (`--png`, `--inline`, `--colors 256`; needs `pyte`).
   Use it after any change to `tui/`; a layout is only checked once it has been drawn at 80x24 and 60 columns.

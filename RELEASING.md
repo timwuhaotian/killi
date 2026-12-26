@@ -11,28 +11,32 @@ Users install from `releases/killi-arm64`, `releases/killi-linux-x64` or
    `cargo update -p killi --offline`, and add a `## x.y.z — YYYY-MM-DD` heading under
    `## Unreleased` in `CHANGELOG.md`. This also applies when adding a missing platform: users
    already on the current version otherwise would not receive the replacement binary.
-2. Push the source commit to `main` and wait for its CI run to pass. Record its full SHA:
-   `git rev-parse HEAD`. The release workflow must be dispatched on `main` at this commit.
+2. Push the source commit to `main` and record its full SHA: `git rev-parse HEAD`. Wait for
+   `check-linux`, `audit` and `msrv` to pass in CI for that commit. CI still runs the macOS
+   `check` and `live-check` jobs, but the release script runs both locally, so there is no
+   need to wait for a macOS runner.
 3. Run the **Release binaries** workflow on `main` using GitHub Actions or
-   `gh workflow run release-binaries.yml --ref main`. Check that the run's source SHA is the
-   recorded commit (`gh run view <run-id> --json headSha,status,conclusion`) and wait for it
-   to succeed. If `main` advanced, do not use a bundle from a different commit.
-4. The workflow runs the dependency audit, clippy, tests and native release builds for macOS
-   arm64, Linux x64 and Linux arm64. Each runner checks its binary's version. The assembly job
-   requires all three binaries from that run and verifies their source SHA, version and hashes
-   before producing one `bundle` artifact. Linux builds use Ubuntu 22.04's glibc baseline.
-   The workflow has read-only repository permissions and does not publish.
+   `gh workflow run release-binaries.yml --ref main`. Wait for it to succeed and record the
+   run ID. The workflow runs the dependency audit, clippy, tests and native release builds
+   for Linux x64 and Linux arm64. Each runner checks its binary's version. Linux builds use
+   Ubuntu 22.04's glibc baseline. The workflow has read-only repository permissions and
+   uploads only the two Linux artifacts.
+4. On macOS arm64, from a clean `main` at the recorded commit, run
+   `sh scripts/release.sh <linux-run-id>`. Leave `target/release-bundle` empty or absent.
+   The script verifies that the run was a successful **Release binaries** dispatch on `main`
+   at the local HEAD, then downloads both Linux artifacts. It runs clippy, tests and
+   `scripts/live_check.py` locally, builds the macOS release binary and checks its version.
+   `scripts/assemble-release.py` verifies the source SHA, version and hashes of all three
+   binaries and writes the bundle to `target/release-bundle`. The script does not push.
 
 ## Publish
 
-1. From the clean, unchanged source commit, download `bundle` to an empty directory:
-   `gh run download <run-id> -n bundle -D target/release-bundle`.
-2. Review the bundle's `latest.toml`, recompute the SHA-256 of each binary, and confirm the
-   manifest version matches `Cargo.toml`. Artifact downloads do not preserve executable bits;
-   set them on all three binaries. Copy the binaries and manifest together into `releases/`.
+1. Review `target/release-bundle/latest.toml`, recompute the SHA-256 of each binary, and
+   confirm the manifest version matches `Cargo.toml`.
+2. Copy the binaries and manifest together into `releases/`, preserving executable bits.
 3. Review `git diff` and confirm all three binaries and their hashes belong to the recorded
-   source commit. Commit and push the four files in one commit. Never publish a manifest with
-   an old binary or a missing platform. `scripts/release.sh` refuses single-host publication.
+   source commit. Commit and push the four files to `main` in one commit. Never publish a
+   manifest with an old binary or a missing platform.
 4. Check a fresh install and `killi update` on each architecture. `killi update` reads the
    manifest and binary at the release tag `vX.Y.Z`, so a tag must contain `releases/`: push it
    at the publish commit, or let the GitHub release workflow create it there. A
