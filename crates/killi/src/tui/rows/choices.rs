@@ -1,5 +1,18 @@
 use super::super::*;
 
+fn selected_label(name: &str) -> String {
+    format!("{BOLD}{LAGOON}❯ {RESET}{BOLD}{name}{RESET}")
+}
+
+fn highlight(row: &str, width: usize) -> String {
+    let ground = SELECT.to_string();
+    let fill = " ".repeat(width.saturating_sub(text::width(row)));
+    let row = row
+        .trim_end_matches(RESET)
+        .replace(RESET, &format!("{RESET}{ground}"));
+    format!("{ground}{row}{fill}{RESET}")
+}
+
 pub(in crate::tui) fn choice_rows(
     options: &[(&str, &str)],
     selected: usize,
@@ -25,14 +38,9 @@ pub(in crate::tui) fn choice_rows(
             let pad = " ".repeat(column.saturating_sub(text::width(&name)));
             let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
             if start + i == selected {
-                let line = fit(
-                    &format!(
-                        "{SELECT}{LAGOON}❯ {RESET}{SELECT}{BOLD}{name}{RESET}{SELECT}{pad}  {note}"
-                    ),
-                    width,
-                );
-                let fill = " ".repeat(width.saturating_sub(text::width(&line)));
-                format!("{line}{SELECT}{fill}{RESET}")
+                let label = selected_label(&name);
+                let line = fit(&format!("{label}{pad}  {DIM}{note}"), width);
+                highlight(&line, width)
             } else {
                 fit(&format!("  {name}{pad}  {DIM}{note}{RESET}"), width)
             }
@@ -58,17 +66,10 @@ pub(in crate::tui) fn ask_rows(
         .enumerate()
         .flat_map(|(i, name)| {
             if start + i == selected {
-                wrap_words(
-                    &format!("{SELECT}{LAGOON}❯ {RESET}{SELECT}{BOLD}{name}{RESET}"),
-                    width,
-                    5,
-                )
-                .into_iter()
-                .map(|row| {
-                    let fill = " ".repeat(width.saturating_sub(text::width(&row)));
-                    format!("{row}{SELECT}{fill}{RESET}")
-                })
-                .collect::<Vec<_>>()
+                wrap_words(&selected_label(name), width, 5)
+                    .into_iter()
+                    .map(|row| highlight(&row, width))
+                    .collect::<Vec<_>>()
             } else {
                 wrap_words(&format!("  {name}"), width, 5)
             }

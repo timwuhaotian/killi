@@ -4,50 +4,48 @@ const SNAPSHOT_WORDS: [&str; 4] = ["chiaroscuro", "contrapposto", "illuminating"
 
 const WORD_FRAMES: usize = 100;
 
-pub(in crate::tui) fn snapshot_word(seq: usize, frame: usize) -> String {
-    SNAPSHOT_WORDS[(seq + frame / WORD_FRAMES) % SNAPSHOT_WORDS.len()].to_string()
+pub(in crate::tui) fn snapshot_word(seq: usize, frame: usize) -> &'static str {
+    SNAPSHOT_WORDS[(seq + frame / WORD_FRAMES) % SNAPSHOT_WORDS.len()]
 }
 
-fn interrupt_hint(elapsed: Duration) -> String {
-    format!(
-        "{BOLD}{}{RESET} {FAINT}·{RESET} {LAGOON}Esc{RESET} {DIM}to interrupt{RESET}",
-        clock(elapsed)
-    )
-}
-
-pub(in crate::tui) fn snapshot_rows(
-    seq: usize,
-    frame: usize,
-    elapsed: Duration,
-    out: &str,
-) -> Vec<String> {
-    vec![format!(
-        "{} {FAINT}·{RESET} {TOKENS}{out}{RESET} {FAINT}·{RESET} {}",
-        banner::steady_island(frame, &snapshot_word(seq, frame)),
-        interrupt_hint(elapsed)
-    )]
-}
-
-pub(in crate::tui) fn working_rows(
+pub(in crate::tui) fn working_row(
     frame: usize,
     elapsed: Duration,
     action: &str,
     detail: &str,
     out: &str,
     width: usize,
-) -> Vec<String> {
-    let head = banner::working_island(frame, action);
-    let tail = format!(
-        " {FAINT}·{RESET} {TOKENS}{out}{RESET} {FAINT}·{RESET} {}",
-        interrupt_hint(elapsed)
+) -> String {
+    let time = clock(elapsed);
+    let key = format!(" {LAGOON}Esc{RESET}");
+    let compact = format!(" {DIM}{time}{RESET}{key}");
+    let mut island = banner::working_island(frame, action);
+    if text::width(&island) + text::width(&compact) > width {
+        island = banner::word_island(frame, action);
+    }
+    let room = width.saturating_sub(text::width(&island));
+    let output = format!(" {TOKENS}{out}{RESET}");
+    let full = format!(
+        "{output}{}{time} {FAINT}·{RESET}{key} {DIM}to interrupt{RESET}",
+        dot()
     );
-
-    let room = width.saturating_sub(text::width(&head) + text::width(&tail));
-    let detail = match (detail.is_empty(), room) {
-        (false, 8..) => format!(" {}", clip(detail, room - 1)),
-        _ => String::new(),
-    };
-    vec![format!("{head}{detail}{tail}")]
+    if let Some(left) = room.checked_sub(text::width(&full)) {
+        if !detail.is_empty() && left >= 10 {
+            island.push_str(&format!(" {} {FAINT}·{RESET}", clip(detail, left - 3)));
+        }
+        island.push_str(&full);
+    } else if let Some(left) = room.checked_sub(text::width(&compact)) {
+        if text::width(&output) < left {
+            island.push_str(&output);
+            island.push(' ');
+        }
+        island.push_str(&compact);
+    } else if text::width(&key) <= room {
+        island.push_str(&key);
+    } else {
+        return fit(&island, width);
+    }
+    island
 }
 
 pub(in crate::tui) fn queued_row(queued: &str) -> String {

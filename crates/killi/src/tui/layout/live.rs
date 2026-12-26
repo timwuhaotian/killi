@@ -108,40 +108,32 @@ impl App {
                 let retry = self.retry.map(|(attempt, until)| {
                     (attempt, until.saturating_duration_since(Instant::now()))
                 });
-                let out = self.turn_out();
-                if self.snapshotting && retry.is_none_or(|(_, left)| left.is_zero()) {
-                    rows.extend(
-                        snapshot_rows(self.snapshot_seq, self.spinner, started.elapsed(), &out)
-                            .into_iter()
-                            .map(|row| fit(&row, width)),
-                    );
-                } else {
-                    let (action, detail) =
-                        if let Some((attempt, left)) = retry.filter(|(_, left)| !left.is_zero()) {
-                            (
-                                "retrying".to_string(),
-                                format!("in {} · attempt {attempt}", clock(left)),
-                            )
-                        } else if let Some((_, text)) = &self.thinking {
-                            ("thinking".to_string(), first_sentence(text))
-                        } else if !self.partial.trim().is_empty() {
-                            ("writing".to_string(), String::new())
-                        } else {
-                            ("working".to_string(), String::new())
-                        };
-                    rows.extend(
-                        working_rows(
-                            self.spinner,
-                            started.elapsed(),
-                            &action,
-                            &detail,
-                            &out,
-                            width,
+                let (action, detail) =
+                    if let Some((attempt, left)) = retry.filter(|(_, left)| !left.is_zero()) {
+                        (
+                            "retrying",
+                            format!("in {} · attempt {attempt}", clock(left)),
                         )
-                        .into_iter()
-                        .map(|row| fit(&row, width)),
-                    );
-                }
+                    } else if self.snapshotting {
+                        (
+                            snapshot_word(self.snapshot_seq, self.spinner),
+                            String::new(),
+                        )
+                    } else if let Some((_, text)) = &self.thinking {
+                        ("thinking", first_sentence(text))
+                    } else if !self.partial.trim().is_empty() {
+                        ("writing", String::new())
+                    } else {
+                        ("working", String::new())
+                    };
+                rows.push(working_row(
+                    self.spinner,
+                    started.elapsed(),
+                    action,
+                    &detail,
+                    &self.turn_out(),
+                    width,
+                ));
             }
             let queue = rows.len();
             for queued in &self.queued {

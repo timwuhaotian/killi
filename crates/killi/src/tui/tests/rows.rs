@@ -1,6 +1,6 @@
 use super::super::draw::screen_rows;
 use super::super::layout::status_layout;
-use super::super::rows::{diff_row, snapshot_word};
+use super::super::rows::diff_row;
 use super::*;
 
 #[test]
@@ -491,27 +491,10 @@ fn a_queued_message_says_ctrl_s_sends_it_now() {
     );
 }
 
-fn around_word(row: &str, word: &str) -> (String, String) {
-    let dots: String = unstyled(row)
-        .chars()
-        .map(|c| match c {
-            '\u{2800}'..='\u{28ff}' => '·',
-            _ => c,
-        })
-        .collect();
-    let (before, after) = dots
-        .split_once(word)
-        .unwrap_or_else(|| panic!("no {word} in {dots:?}"));
-    (
-        before.to_string(),
-        after.chars().skip(banner::embers::FIELD).collect(),
-    )
-}
-
 #[test]
 fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
     let secs = Duration::from_secs;
-    let styled = working_rows(
+    let styled = working_row(
         30,
         secs(45),
         "thinking",
@@ -519,26 +502,13 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
         "~128 out",
         118,
     );
-    let (before, after) = around_word(&styled[0], "thinking");
-    assert!(
-        before.starts_with(' ') && before.chars().skip(1).all(|c| matches!(c, ' ' | '·')),
-        "an ember strip before the word: {before:?}"
-    );
-    assert!(before.contains('·'), "embers before the word: {before:?}");
+    let island = banner::working_island(30, "thinking");
     assert_eq!(
-        after,
-        "  The internal § references · ~128 out · 45s · Esc to interrupt"
+        unstyled(styled.strip_prefix(&island).unwrap()),
+        " The internal § references · ~128 out · 45s · Esc to interrupt"
     );
 
-    let ground = SELECT.to_string();
-    assert!(styled[0].starts_with(&ground), "{:?}", styled[0]);
-    let island = styled[0].split("The internal").next().unwrap();
-    assert!(
-        island.matches(&ground).count() > 1,
-        "the ground is reapplied inside: {island:?}"
-    );
-
-    let narrow = working_rows(
+    let narrow = working_row(
         30,
         secs(45),
         "thinking",
@@ -546,11 +516,11 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
         "~128 out",
         60,
     );
-    assert!(text::width(&narrow[0]) <= 60, "{}", unstyled(&narrow[0]));
+    assert!(text::width(&narrow) <= 60, "{}", unstyled(&narrow));
     assert!(
-        unstyled(&narrow[0]).ends_with("~128 out · 45s · Esc to interrupt"),
+        unstyled(&narrow).ends_with("~128 out · 45s · Esc to interrupt"),
         "{}",
-        unstyled(&narrow[0])
+        unstyled(&narrow)
     );
 }
 
@@ -585,29 +555,46 @@ fn the_snapshot_word_advances_one_per_turn() {
 #[test]
 fn the_snapshot_rows_show_the_whole_word_at_once() {
     let secs = Duration::from_secs;
-    let rows: Vec<String> = snapshot_rows(1, 8, secs(3), "0 out")
-        .iter()
-        .map(|row| unstyled(row))
-        .collect();
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].contains("contrapposto"), "{}", rows[0]);
-    assert!(
-        !rows[0].contains("· ·"),
-        "no letter-by-letter placeholders: {}",
-        rows[0]
-    );
-    assert!(rows[0].contains("· 0 out ·"), "{}", rows[0]);
-    assert!(rows[0].ends_with("3s · Esc to interrupt"), "{}", rows[0]);
+    let row = unstyled(&working_row(
+        8,
+        secs(3),
+        snapshot_word(1, 8),
+        "",
+        "0 out",
+        60,
+    ));
+    assert!(row.contains(" contrapposto "), "{row}");
+    assert!(row.ends_with("  0 out · 3s · Esc to interrupt"), "{row}");
 }
 
 #[test]
 fn the_working_rows_leave_out_an_empty_detail() {
     let secs = Duration::from_secs;
-    let rows = working_rows(30, secs(45), "writing", "", "5 out", 118);
-    assert_eq!(rows.len(), 1);
-    let (before, after) = around_word(&rows[0], "writing");
-    assert!(before.contains('·'), "embers before the word: {before:?}");
-    assert_eq!(after, "  · 5 out · 45s · Esc to interrupt");
+    let row = working_row(0, secs(45), "writing", "", "5 out", 118);
+    let island = banner::working_island(0, "writing");
+    assert_eq!(
+        unstyled(row.strip_prefix(&island).unwrap()),
+        " 5 out · 45s · Esc to interrupt"
+    );
+}
+
+#[test]
+fn narrow_islands_keep_the_clock_and_escape_key_whole() {
+    let elapsed = Duration::from_secs(125);
+    for width in 0..=80 {
+        let row = working_row(30, elapsed, "thinking", "检查引用", "~128 out", width);
+        let plain = unstyled(&row);
+        assert!(text::width(&row) <= width, "{width}: {plain}");
+        let tail = match width {
+            0..=9 => continue,
+            10..=13 => " thinking ",
+            14..=19 => " Esc",
+            20..=37 => " 2m05s Esc",
+            38..=53 => " ~128 out  2m05s Esc",
+            _ => " ~128 out · 2m05s · Esc to interrupt",
+        };
+        assert!(plain.ends_with(tail), "{width}: {plain}");
+    }
 }
 
 #[test]
@@ -799,11 +786,18 @@ fn ask_options_wrap_instead_of_truncating() {
         .join("\n");
     assert!(plain.contains("subworkflow_call"), "{plain:?}");
     assert!(!plain.contains('…'), "{plain:?}");
-    assert_eq!(
-        text::width(&rows[0]),
-        40,
-        "the selected block runs to the window's edge"
+    let ground = SELECT.to_string();
+    let selected = rows
+        .iter()
+        .take_while(|row| row.starts_with(&ground))
+        .count();
+    assert!(selected > 1, "continuations keep the highlight: {rows:?}");
+    assert!(
+        rows[..selected]
+            .iter()
+            .all(|row| text::width(row) == 40 && row.ends_with(RESET))
     );
+    assert!(unstyled(&rows[selected]).starts_with("  2."));
 }
 
 #[test]

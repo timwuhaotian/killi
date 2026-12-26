@@ -372,7 +372,7 @@ fn before_the_download_starts_there_is_only_the_island_and_its_detail() {
         "the action word: {plain:?}"
     );
     assert!(
-        plain.chars().any(|c| matches!(c, '\u{2800}'..='\u{28ff}')),
-        "embers round the word: {plain:?}"
+        plain.chars().filter(|c| matches!(c, '▁'..='▅')).count() == 6,
+        "waves round the word: {plain:?}"
     );
 }

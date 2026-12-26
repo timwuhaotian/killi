@@ -75,11 +75,14 @@ impl App {
             width,
         ));
         if self.height >= FULL_ROWS {
-            rows.extend(
-                working_rows(40, Duration::from_secs(3), "working", "", "1.2k out", width)
-                    .into_iter()
-                    .map(|row| fit(&row, width)),
-            );
+            rows.push(working_row(
+                40,
+                Duration::from_secs(3),
+                "working",
+                "",
+                "1.2k out",
+                width,
+            ));
         }
         rows.extend(diff_rows(
             &[

@@ -5,6 +5,11 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.4 — 2026-12-26
+
+- The working island shows the full action immediately, with a soft shimmer and mirrored waves. In narrow terminals the waves give way to the timer and `Esc` hint.
+- Menus make the selected name stand out from its description. The highlight now covers the entire row, including the indentation on wrapped choices.
+
 ## 0.16.3 — 2026-12-26
 
 - `/pair` is removed, including its commands, setup flow, model capabilities and execution logic. The `advisor` tool and automatic advisor orchestration are unchanged and remain the supported way to get a second model's advice.

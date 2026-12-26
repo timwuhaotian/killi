@@ -1,9 +1,10 @@
-use super::text::{self, BOLD, DIM, FAINT, RESET, SELECT, is_light, truecolor, width};
+use super::text::{self, BOLD, DIM, FAINT, RESET, is_light, truecolor, width};
 
-pub(crate) mod embers;
 mod highlight;
+mod island;
 mod mark;
 pub use highlight::DURATION as HIGHLIGHT_DURATION;
+pub use island::{word_island, working_island};
 pub use mark::{Click, Place, mark, place};
 
 const LOGO: [&str; 6] = [
@@ -90,97 +91,6 @@ pub fn wordmark(version: &str, elapsed: Option<std::time::Duration>) -> String {
 }
 
 const WORD: &str = "killi";
-
-fn flow(frame: usize, across: f32, shift: f32, fade: f32) -> String {
-    let drift = frame as f32 * 0.02;
-    let t = (across + shift + drift) % 2.0;
-    let (r, g, b) = gradient(if t > 1.0 { 2.0 - t } else { t });
-    color(r * fade, g * fade, b * fade, truecolor())
-}
-
-fn island(inner: String) -> String {
-    let ground = SELECT.to_string();
-    format!(
-        "{ground} {} {RESET}",
-        inner.replace(RESET, &format!("{RESET}{ground}"))
-    )
-}
-
-pub fn working_island(frame: usize, word: &str) -> String {
-    island(format!(
-        "{}{}{}",
-        embers::field(frame, 0),
-        action_word(frame, word),
-        embers::field(frame, 1)
-    ))
-}
-
-pub fn steady_island(frame: usize, word: &str) -> String {
-    island(format!(
-        "{}{}{}",
-        embers::field(frame, 0),
-        steady_word(frame, word),
-        embers::field(frame, 1)
-    ))
-}
-
-pub fn word_island(frame: usize, word: &str) -> String {
-    island(steady_word(frame, word))
-}
-
-pub fn action_word(frame: usize, word: &str) -> String {
-    let chars: Vec<char> = word.chars().collect();
-    let lit = sparkles(frame, chars.len());
-    let mut out = String::new();
-    for (i, c) in chars.iter().enumerate() {
-        let appeared = (frame as f32 - 4.0 * i as f32 + 2.0) / 6.0;
-        if appeared <= 0.0 {
-            out.push_str(&format!("{DIM}·{RESET}"));
-            continue;
-        }
-        let (bold, fade) = match lit.contains(&i) {
-            true => (BOLD, 1.0),
-            false => ("", appeared.clamp(0.0, 1.0) * 0.75 + 0.25),
-        };
-        out.push_str(bold);
-        out.push_str(&flow(
-            frame,
-            i as f32 / (chars.len() - 1).max(1) as f32,
-            0.5,
-            fade,
-        ));
-        out.push(*c);
-        out.push_str(RESET);
-    }
-    out
-}
-
-pub fn steady_word(frame: usize, word: &str) -> String {
-    let chars: Vec<char> = word.chars().collect();
-    let lit = sparkles(frame, chars.len());
-    let mut out = String::new();
-    for (i, c) in chars.iter().enumerate() {
-        let bold = match lit.contains(&i) {
-            true => BOLD,
-            false => "",
-        };
-        out.push_str(bold);
-        out.push_str(&flow(
-            frame,
-            i as f32 / (chars.len() - 1).max(1) as f32,
-            0.5,
-            1.0,
-        ));
-        out.push(*c);
-        out.push_str(RESET);
-    }
-    out
-}
-
-fn sparkles(frame: usize, len: usize) -> [usize; 2] {
-    let len = len.max(1);
-    [frame % len, len - 1 - (frame / 2) % len]
-}
 
 pub fn bar(fraction: f32, cells: usize) -> String {
     let truecolor = truecolor();
@@ -304,133 +214,7 @@ mod tests {
         assert!(LOGO.iter().all(|row| width(row) == LOGO_WIDTH));
     }
 
-    fn with_dots(line: &str) -> String {
-        unstyled(line)
-            .chars()
-            .map(|c| match c {
-                '\u{2800}'..='\u{28ff}' => '·',
-                _ => c,
-            })
-            .collect()
-    }
-
-    fn strip(cells: &[char]) -> bool {
-        cells.iter().all(|c| matches!(c, ' ' | '·')) && cells.contains(&'·')
-    }
-
-    #[test]
-    fn the_islands_are_always_the_same_width_and_carry_their_ground() {
-        for frame in 0..200 {
-            assert_eq!(
-                width(&working_island(frame, "downloading")),
-                1 + 2 * embers::FIELD + 11 + 1,
-                "frame {frame}"
-            );
-            assert_eq!(
-                width(&steady_island(frame, "contrapposto")),
-                1 + 2 * embers::FIELD + 12 + 1,
-                "frame {frame}"
-            );
-        }
-        let ground = SELECT.to_string();
-        let island = working_island(30, "thinking");
-        assert!(
-            island.starts_with(&ground) && island.ends_with(RESET),
-            "{island:?}"
-        );
-        assert!(
-            island.matches(&ground).count() > 1,
-            "the ground is reapplied inside: {island:?}"
-        );
-        let field = embers::FIELD;
-        for island in [
-            with_dots(&working_island(48, "checking")),
-            with_dots(&steady_island(0, "checking")),
-        ] {
-            let cells: Vec<char> = island.chars().collect();
-            assert_eq!(cells.first(), Some(&' '), "{island:?}");
-            assert_eq!(cells.last(), Some(&' '), "{island:?}");
-            assert!(strip(&cells[1..1 + field]), "{island:?}");
-            assert!(
-                strip(&cells[1 + field + "checking".len()..1 + field + "checking".len() + field]),
-                "{island:?}"
-            );
-            assert!(island.contains("checking"), "{island:?}");
-        }
-        assert_eq!(unstyled(&word_island(0, "checking")), " checking ");
-    }
-
-    #[test]
-    fn the_words_fade_in_or_show_whole_and_keep_their_width() {
-        for frame in 0..60 {
-            assert_eq!(width(&action_word(frame, "thinking")), 8, "frame {frame}");
-            assert_eq!(
-                width(&steady_word(frame, "chiaroscuro")),
-                "chiaroscuro".len(),
-                "frame {frame}"
-            );
-        }
-        assert!(action_word(0, "thinking").contains('·'));
-        assert!(!action_word(30, "thinking").contains('·'));
-        assert!(
-            !steady_word(0, "chiaroscuro").contains('·'),
-            "the whole word shows at once"
-        );
-    }
-
-    #[test]
-    fn two_sparkles_cross_the_action_and_snapshot_words() {
-        for frame in 60..84 {
-            for styled in [
-                action_word(frame, "thinking"),
-                steady_word(frame, "thinking"),
-            ] {
-                assert_eq!(
-                    sweep_letters(&styled),
-                    lit_letters("thinking", frame),
-                    "frame {frame}: two sparkles, one where they meet"
-                );
-            }
-            assert_eq!(
-                sweep_letters(&steady_word(frame, "chiaroscuro")),
-                lit_letters("chiaroscuro", frame),
-                "frame {frame}"
-            );
-        }
-
-        let apart = (60..84)
-            .filter(|&frame| sweep_letters(&steady_word(frame, "thinking")).len() == 2)
-            .count();
-        assert!(apart > 12, "the sparkles rarely part: {apart}/24");
-    }
-
-    fn lit_letters(word: &str, frame: usize) -> Vec<char> {
-        let lit = sparkles(frame, word.chars().count());
-        word.chars()
-            .enumerate()
-            .filter(|(i, _)| lit.contains(i))
-            .map(|(_, c)| c)
-            .collect()
-    }
-
-    fn sweep_letters(styled: &str) -> Vec<char> {
-        styled
-            .match_indices(BOLD)
-            .map(|(at, _)| {
-                let mut chars = styled[at + BOLD.len()..].chars();
-                while let Some(c) = chars.next() {
-                    if c == '\x1b' {
-                        chars.by_ref().find(char::is_ascii_alphabetic);
-                    } else {
-                        return c;
-                    }
-                }
-                panic!("no letter after the highlight");
-            })
-            .collect()
-    }
-
-    fn unstyled(line: &str) -> String {
+    pub(super) fn unstyled(line: &str) -> String {
         let mut out = String::new();
         let mut chars = line.chars();
         while let Some(c) = chars.next() {
