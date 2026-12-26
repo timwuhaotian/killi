@@ -1,0 +1,211 @@
+namespace killi.config
+
+pub fn import_claude_build(settings: std.json.Value, state: std.json.Value, env: Map<str, str>, dst_dir: str) -> ImportReport fails { killi.core.Error } {
+    let env_obj = killi.core.jget(settings, "env")
+    let base_url: Option<str> = match impt_env_get(env, "ANTHROPIC_BASE_URL") {
+        .Some(u) => .Some(u),
+        .None => impt_jstr(env_obj, "ANTHROPIC_BASE_URL"),
+    }
+    let key_pair: (str, str) = match impt_env_get(env, "ANTHROPIC_API_KEY") {
+        .Some(_) => ("api_key_env", "ANTHROPIC_API_KEY"),
+        .None => match impt_jstr(env_obj, "ANTHROPIC_API_KEY") {
+            .Some(k) => ("api_key", k),
+            .None => fail killi.core.Error.invalid("claude code has no API key to import (it signs in with a subscription)"),
+        },
+    }
+    let p_entries: Vec<toml.Entry> = [toml.Entry { key: "type", value: editt_toml_str("anthropic") }]
+    match base_url {
+        .Some(u) => p_entries.push(toml.Entry { key: "base_url", value: editt_toml_str(u) }),
+        .None => {},
+    }
+    p_entries.push(toml.Entry { key: key_pair.0, value: editt_toml_str(key_pair.1) })
+    let providers = editt_toml_tbl([toml.Entry { key: "anthropic", value: editt_toml_tbl(p_entries) }])
+
+    let m_entries: Vec<toml.Entry> = []
+    let out_entries: Vec<toml.Entry> = []
+    let notes: Vec<str> = []
+    let picked: Option<str> = match impt_env_get(env, "ANTHROPIC_MODEL") {
+        .Some(m) => .Some(m),
+        .None => impt_jstr(settings, "model"),
+    }
+    let model_count: u64 = 0
+    match picked {
+        .Some(id) => {
+            let mt = editt_toml_tbl([
+                toml.Entry { key: "provider", value: editt_toml_str("anthropic") },
+                toml.Entry { key: "model", value: editt_toml_str(id) },
+            ])
+            let alias = "anthropic/${id}"
+            m_entries.push(toml.Entry { key: alias.clone(), value: mt })
+            out_entries.push(toml.Entry { key: "default_model", value: editt_toml_str(alias) })
+            model_count = 1
+            if id == "opus" || id == "sonnet" || id == "haiku" {
+                notes.push("claude's model `${id}` is an alias; set a full model id if the API refuses it")
+            }
+        },
+        .None => notes.push("claude's config names no model, so none is the default"),
+    }
+    out_entries.push(toml.Entry { key: "providers", value: providers })
+    out_entries.push(toml.Entry { key: "models", value: editt_toml_tbl(m_entries) })
+    let cfg_path = std.path.join(dst_dir, "config.toml")
+    let plural = if model_count == 1 { "" } else { "s" }
+    ImportReport {
+        config_text: editt_toml_doc(editt_toml_tbl(out_entries)),
+        mcp_text: impt_mcp_json_string(impt_mcp_from_claude_state(state)),
+        mcp_is_raw_copy: false,
+        summary: "Imported 1 provider and ${model_count} model${plural} into ${cfg_path}",
+        notes: notes,
+        skipped: [],
+        provider_count: 1,
+        model_count: model_count,
+    }
+}
+
+pub fn import_claude_from(dir: str, state_path: str, dst_dir: str, force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let settings = match impt_read_json(std.path.join(dir, "settings.json"))? {
+        .Some(s) => s,
+        .None => fail killi.core.Error.invalid("no settings.json in ${dir} to import"),
+    }
+    let state = match impt_read_json(state_path)? {
+        .Some(s) => s,
+        .None => std.json.Value.Null,
+    }
+    let env = impt_collect_live_env(["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"])
+    let rep = import_claude_build(settings, state, env, dst_dir)?
+    import_write_report(rep, dst_dir, force, .None)?
+}
+
+pub fn import_claude(force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let home = killi.core.home_dir()
+    import_claude_from(std.path.join(home, ".claude"), std.path.join(home, ".claude.json"), killi.core.killi_home(), force)?
+}
+
+pub fn import_parse_dotenv(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for raw in text.lines() {
+        let l1 = raw.trim()
+        let l2: str = if l1.starts_with("export ") { l1[7..].clone() } else { l1 }
+        let line = l2.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        match editt_find_opt(line, "=") {
+            .Some(eq) => {
+                let name = line[..eq].clone().trim()
+                if name.is_empty() { continue }
+                let value = line[eq + 1..].clone().trim()
+                let qlist: Vec<u8> = ['"', '\'']
+                for q in qlist {
+                    let qs = if q == '"' { "\"" } else { "'" }
+                    if value.len() >= 2 && value.starts_with(qs) && value.ends_with(qs) {
+                        value = value[1..value.len() - 1].clone()
+                        break
+                    }
+                }
+                out.insert(name, value)
+            },
+            .None => {},
+        }
+    }
+    out
+}
+
+fn impt_gemini_key(file_env: Map<str, str>, env: Map<str, str>) -> Option<(str, str)> {
+    for name in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
+        if impt_env_get(env, name).is_some() {
+            return .Some(("api_key_env", name.clone()))
+        }
+    }
+    for name in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
+        match file_env.lookup(name) {
+            .Some(k) => return .Some(("api_key", k.clone())),
+            .None => {},
+        }
+    }
+    .None
+}
+
+pub fn import_gemini_build(settings: std.json.Value, file_env: Map<str, str>, env: Map<str, str>, dst_dir: str) -> ImportReport fails { killi.core.Error } {
+    let base_url: Option<str> = match impt_env_get(env, "GOOGLE_GEMINI_BASE_URL") {
+        .Some(u) => .Some(u),
+        .None => file_env.lookup("GOOGLE_GEMINI_BASE_URL"),
+    }
+    let url = match base_url {
+        .Some(u) => u,
+        .None => fail killi.core.Error.invalid("gemini has no OpenAI-compatible endpoint (GOOGLE_GEMINI_BASE_URL) to import"),
+    }
+    let key_pair = match impt_gemini_key(file_env, env) {
+        .Some(k) => k,
+        .None => fail killi.core.Error.invalid("gemini has no API key to import (it signs in with Google)"),
+    }
+    let provider = editt_toml_tbl([
+        toml.Entry { key: "type", value: editt_toml_str("openai") },
+        toml.Entry { key: "base_url", value: editt_toml_str(url) },
+        toml.Entry { key: key_pair.0, value: editt_toml_str(key_pair.1) },
+    ])
+    let providers = editt_toml_tbl([toml.Entry { key: "gemini", value: provider }])
+
+    let model_field = killi.core.jget(settings, "model")
+    let from_settings: Option<str> = match model_field {
+        .Str { value: id } => if !id.is_empty() { .Some(id.clone()) } else { .None },
+        _ => impt_jstr(model_field, "name"),
+    }
+    let picked: Option<str> = match from_settings {
+        .Some(m) => .Some(m),
+        .None => match impt_env_get(env, "GEMINI_MODEL") {
+            .Some(m) => Option.Some(m),
+            .None => file_env.lookup("GEMINI_MODEL"),
+        },
+    }
+    let m_entries: Vec<toml.Entry> = []
+    let out_entries: Vec<toml.Entry> = []
+    let notes: Vec<str> = []
+    let model_count: u64 = 0
+    match picked {
+        .Some(id) => {
+            let mt = editt_toml_tbl([
+                toml.Entry { key: "provider", value: editt_toml_str("gemini") },
+                toml.Entry { key: "model", value: editt_toml_str(id) },
+            ])
+            let alias = "gemini/${id}"
+            m_entries.push(toml.Entry { key: alias.clone(), value: mt })
+            out_entries.push(toml.Entry { key: "default_model", value: editt_toml_str(alias) })
+            model_count = 1
+        },
+        .None => notes.push("gemini's config names no model, so none is the default"),
+    }
+    out_entries.push(toml.Entry { key: "providers", value: providers })
+    out_entries.push(toml.Entry { key: "models", value: editt_toml_tbl(m_entries) })
+    let cfg_path = std.path.join(dst_dir, "config.toml")
+    let plural = if model_count == 1 { "" } else { "s" }
+    ImportReport {
+        config_text: editt_toml_doc(editt_toml_tbl(out_entries)),
+        mcp_text: impt_mcp_json_string(impt_json_obj_map(killi.core.jget(settings, "mcpServers"))),
+        mcp_is_raw_copy: false,
+        summary: "Imported 1 provider and ${model_count} model${plural} into ${cfg_path}",
+        notes: notes,
+        skipped: [],
+        provider_count: 1,
+        model_count: model_count,
+    }
+}
+
+pub fn import_gemini_from(dir: str, dst_dir: str, force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let settings = match impt_read_json(std.path.join(dir, "settings.json"))? {
+        .Some(s) => s,
+        .None => fail killi.core.Error.invalid("no settings.json in ${dir} to import"),
+    }
+    let env_text = match editt_read_file_opt(std.path.join(dir, ".env"))? {
+        .Some(t) => t,
+        .None => "",
+    }
+    let file_env = import_parse_dotenv(env_text)
+    let env = impt_collect_live_env([
+        "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY",
+        "GOOGLE_API_KEY", "GEMINI_MODEL",
+    ])
+    let rep = import_gemini_build(settings, file_env, env, dst_dir)?
+    import_write_report(rep, dst_dir, force, .None)?
+}
+
+pub fn import_gemini(force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    import_gemini_from(std.path.join(killi.core.home_dir(), ".gemini"), killi.core.killi_home(), force)?
+}

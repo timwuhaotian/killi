@@ -1,0 +1,78 @@
+namespace killi.llm
+
+pub struct SseLines {
+    pub buffer: Vec<u8> = []
+    pub scan: u64 = 0
+}
+
+pub fn SseLines.push(mut s: SseLines, chunk: [u8]) {
+    for b in chunk { s.buffer.push(b) }
+}
+
+pub fn SseLines.next_line(mut s: SseLines) -> Option<Vec<u8>> {
+    let n = s.buffer.len()
+    let i = s.scan
+    while i < n {
+        if s.buffer[i] == '\n' {
+            let end = i + 1
+            let line: Vec<u8> = []
+            for k in 0..end { line.push(s.buffer[k]) }
+            std.Vec.consume(mut s.buffer, end)
+            s.scan = 0
+            return .Some(line)
+        }
+        i += 1
+    }
+    s.scan = n
+    .None
+}
+
+pub fn SseLines.rest(mut s: SseLines) -> Vec<u8> {
+    s.scan = s.buffer.len()
+    s.buffer.clone()
+}
+
+pub fn llmrt_sse_data_from_line(line: [u8]) -> Option<str> {
+    let text = std.text.from_utf8_lossy(line).trim().clone()
+    if !text.starts_with("data:") { return .None }
+    .Some(text[5..].trim().clone())
+}
+
+pub fn llmrt_ndjson_data_from_line(line: [u8]) -> Option<str> {
+    let text = std.text.from_utf8_lossy(line).trim().clone()
+    if text.is_empty() { return .None }
+    .Some(text)
+}
+
+pub fn llmrt_ensure_stream_consumed(bytes: [u8]) -> bool {
+    for b in bytes {
+        if !llmrt_is_space(b) { return false }
+    }
+    true
+}
+
+pub fn llmrt_content_type_media(raw: str) -> str {
+    let parts = raw.split(";")
+    if parts.len() == 0 { return std.text.lower(raw.trim()) }
+    std.text.lower(parts[0].trim())
+}
+
+pub fn llmrt_is_event_stream_ct(ct: Option<str>) -> bool {
+    match ct {
+        .Some(v) => {
+            let media = llmrt_content_type_media(v)
+            media == "text/event-stream"
+        }
+        .None => true
+    }
+}
+
+pub fn llmrt_is_json_ct(ct: Option<str>) -> bool {
+    match ct {
+        .Some(v) => {
+            let media = llmrt_content_type_media(v)
+            media == "application/json" || media.ends_with("+json")
+        }
+        .None => false
+    }
+}

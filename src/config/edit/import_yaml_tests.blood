@@ -1,0 +1,115 @@
+namespace killi.config
+
+test "import_yaml_rejects_unreadable_and_missing_files" {
+    provide { std.sys.SystemFs } {
+        let root = std.r#test.TempDir.new_in("/tmp", "killi-yaml-")?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let p = std.path.join(root.path(), "models.yml")
+        editt_tst_write(p, "providers:\n  a:\n    apiKey: |\n      sk-1\n")?
+        let err = editt_tst_err(try import_read_yaml(p))
+        assert(err.contains("unsupported YAML"))
+
+        let yerr = editt_tst_err(try import_parse_yaml("providers:\n  a:\n    apiKey: |\n      sk-1\n"))
+        assert(yerr.contains("unsupported YAML"))
+        assert(import_read_yaml(std.path.join(root.path(), "missing.yml"))?.is_none())
+
+        editt_tst_write(std.path.join(root.path(), "fallback.yaml"), "providers:\n  p:\n    type: openai\n")?
+        let fb = import_read_yaml(std.path.join(root.path(), "fallback.yml"))?
+        assert(fb.is_some())
+        let obj = fb ?? std.json.Value.Null
+        assert(killi.core.jstr(killi.core.jget(killi.core.jget(obj, "providers"), "p"), "type") == "openai")
+
+        let empty_p = std.path.join(root.path(), "empty.yml")
+        editt_tst_write(empty_p, "# just a comment\n\n")?
+        let ev = import_read_yaml(empty_p)?
+        assert(ev == .Some(std.json.Value.Null))
+    }
+}
+
+test "import_yaml_nested_mappings_sequences_and_flow_values" {
+    let src = "---\nproviders:\n  p:\n    base_url: https://x.example/v1 # inline comment\n    tags: [a, \"bc\", 2]\n    empty_list: []\n    empty_map: {}\n    flow: {x: 1, y: \"hi\"}\n    single: 'it''s fine'\n    num: -42\n    flt: 1.25\n    yes_b: True\n    no_b: FALSE\n    nothing: ~\n    hash_str: \"a: b # keep\"\n    anchor: &anchor live\n    bare_anchor: &bare\n    same_seq:\n    - one\n    - two\nlist:\n  - id: a\n    meta:\n      k: v\n  - id: b\nplain:\n  - plain line one\n  - plain line two\n"
+    let v = import_parse_yaml(src)?
+    let providers = killi.core.jget(v, "providers")
+    let p = killi.core.jget(providers, "p")
+    assert(killi.core.jstr(p, "base_url") == "https://x.example/v1")
+    assert(std.json.encode(killi.core.jget(p, "tags")) == "[\"a\",\"bc\",2]")
+    assert(std.json.encode(killi.core.jget(p, "empty_list")) == "[]")
+    assert(std.json.encode(killi.core.jget(p, "empty_map")) == "{}")
+    assert(killi.core.ju64(killi.core.jget(p, "flow"), "x", 0) == 1)
+    assert(killi.core.jstr(killi.core.jget(p, "flow"), "y") == "hi")
+    assert(killi.core.jstr(p, "single") == "it's fine")
+    assert(killi.core.jget(p, "num").as_i64() == .Some(-42))
+    assert(killi.core.jget(p, "flt").as_f64() == .Some(1.25))
+    assert(killi.core.jbool(p, "yes_b", false) == true)
+    assert(killi.core.jbool(p, "no_b", true) == false)
+    assert(killi.core.jget(p, "nothing") is .Null)
+    assert(killi.core.jstr(p, "hash_str") == "a: b # keep")
+    assert(killi.core.jstr(p, "anchor") == "live")
+    assert(killi.core.jget(p, "bare_anchor") is .Null)
+
+    let same_list = killi.core.jget(p, "same_seq")
+    assert(std.json.encode(same_list) == "[\"one\",\"two\"]")
+    let top_list = killi.core.jget(v, "list")
+    assert(top_list.is_array() && top_list.len() == 2)
+    let first_item = top_list.at(0) ?? std.json.Value.Null
+    assert(killi.core.jstr(first_item, "id") == "a")
+    assert(killi.core.jstr(killi.core.jget(first_item, "meta"), "k") == "v")
+    let second_item = top_list.at(1) ?? std.json.Value.Null
+    assert(killi.core.jstr(second_item, "id") == "b")
+    assert(std.json.encode(killi.core.jget(v, "plain")) == "[\"plain line one\",\"plain line two\"]")
+    assert(import_parse_yaml("# empty\n")? is .Null)
+}
+
+test "import_yaml_error_messages_and_edge_cases" {
+    let star_err = editt_tst_err(try import_parse_yaml("a: *ref\n"))
+    assert(star_err.contains("unsupported YAML scalar starting `*`"))
+
+    let tab_err = editt_tst_err(try import_parse_yaml("a:\n\tb: 1\n"))
+    assert(tab_err.contains("indents with tabs"))
+
+    let doc_err = editt_tst_err(try import_parse_yaml("a: 1\n---\nb: 2\n"))
+    assert(doc_err.contains("more than one document"))
+    let lead = import_parse_yaml("---\na: 1\n")?
+    assert(killi.core.ju64(lead, "a", 0) == 1)
+
+    let q_err = editt_tst_err(try import_parse_yaml("a: \"unclosed\n"))
+    assert(q_err.contains("bad quoted string"))
+
+    let f_err = editt_tst_err(try import_parse_yaml("a: {x}\n"))
+    assert(f_err.contains("bad flow mapping"))
+
+    let rest_err = editt_tst_err(try import_parse_yaml("a: 1\norphan words\nb: 2\n"))
+    assert(rest_err.contains("expected a `key:`"))
+    let leftover = editt_tst_err(try import_parse_yaml("just a scalar\nsecond line\n"))
+    assert(leftover.contains("could not read the YAML in"))
+    assert(editt_tst_err(try import_parse_yaml("a: [\"b,c\"]\n")).contains("bad quoted string"))
+
+    let key_err = editt_tst_err(try import_parse_yaml("a: 1\n  bad line\n"))
+    assert(!key_err.is_empty())
+
+    let numeric = import_parse_yaml("i: +12\ns1: 1.2.3\ns2: 0x10\ne1: 2e3\nf: 1E2\nplus_dot: .5\n")?
+    assert(killi.core.jget(numeric, "i").as_i64() == .Some(12))
+    assert(killi.core.jstr(numeric, "s1") == "1.2.3")
+    assert(killi.core.jstr(numeric, "s2") == "0x10")
+    assert(killi.core.jget(numeric, "e1").as_f64() == .Some(2000.0))
+    assert(killi.core.jget(numeric, "f").as_f64() == .Some(100.0))
+    assert(killi.core.jstr(numeric, "plus_dot") == ".5")
+
+    let misindented = editt_tst_err(try import_parse_yaml("a: 1\nb:\n  c: 2\nd: 3\n  e: 4\n"))
+    assert(!misindented.is_empty())
+
+    let pure_omp = import_parse_yaml("providers:\n  p:\n    models:\n    - id: x\n      contextWindow: 100\n    - id: y\n")?
+    let models = killi.core.jget(killi.core.jget(pure_omp, "providers"), "p")
+    assert(killi.core.jget(killi.core.jget(models, "models"), "id") is .Null)
+    let marr = killi.core.jget(killi.core.jget(killi.core.jget(pure_omp, "providers"), "p"), "models")
+    assert(marr.is_array() && marr.len() == 2)
+    assert(killi.core.jstr(marr.at(1) ?? std.json.Value.Null, "id") == "y")
+}
+
+test "import_source_ids_and_unknown_tool_message" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        assert(std.text.join(import_source_ids(), ",") == "kimi,pi,omp,opencode,codex,claude,gemini")
+        let msg = editt_tst_err(try import_by_id("unknown", false))
+        assert(msg == "unknown tool `unknown`; killi imports from: kimi, pi, omp, opencode, codex, claude, gemini")
+    }
+}

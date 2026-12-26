@@ -1,0 +1,380 @@
+namespace killi.config
+
+fn cfgt_str_vec2(a: str, b: str) -> Vec<str> {
+    [a.clone(), b.clone()]
+}
+
+fn cfgt_one_str(a: str) -> Vec<str> {
+    [a.clone()]
+}
+
+fn cfgt_plan_model(id: str) -> NewModel {
+    NewModel {
+        id: id.clone(),
+        context: .Some(272000),
+        images: true,
+        thinking: true,
+        tools: true,
+        efforts: ["low", "high"],
+        default_effort: .Some("low"),
+    }
+}
+
+fn cfgt_chatgpt_additions(models: Vec<NewModel>) -> Additions {
+    let provider: Map<str, toml.Value> = Map.new()
+    provider.insert("type", .Str { v: "chatgpt" })
+    Additions {
+        name: "chatgpt",
+        tag: "chatgpt",
+        provider,
+        models: models.clone(),
+        comment: "Your ChatGPT plan.",
+    }
+}
+
+test "custom provider and suggested names" {
+    for (wanted, expected) in [
+        ("example", "example"),
+        ("My Provider!", "My-Provider"),
+        ("a/b", "a-b"),
+        ("..", "custom"),
+        ("  leading and trailing  ", "leading-and-trailing"),
+        ("üñíçødé", "d"),
+        ("üñ", "custom"),
+        ("a__b--c", "a__b--c"),
+    ] {
+        assert custom_name(wanted) == expected
+    }
+    assert custom_suggested_name("https://api.example.com/v1") == "example"
+    assert custom_suggested_name("https://openrouter.ai/v1") == "openrouter"
+    assert custom_suggested_name("http://localhost:8000") == "localhost"
+    assert custom_suggested_name("https://api.z.ai/api/paas/v4") == "z"
+}
+
+test "custom additions write provider and ticked models" {
+    let (out, name, _, added) = with_models("", custom_additions("example", "openai", "https://api.example.com/v1", "sk", cfgt_str_vec2("glm-5.3", "gpt-4o")))?
+    assert name == "example"
+    assert added == ["example/glm-5.3", "example/gpt-4o"]
+    assert out.contains("type = \"openai\"")
+    assert out.contains("base_url = \"https://api.example.com/v1\"")
+    let config = parse_toml_config(out)?
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        let m = resolve_model(config, "example/gpt-4o")?
+        assert m.protocol == .OpenAi
+        assert m.base_url == "https://api.example.com/v1"
+        assert m.api_key == "sk"
+        assert config.models.get("example/gpt-4o")?.patch.thinking == .Some(false)
+        assert config.models.get("example/gpt-4o")?.patch.tool_use == .Some(true)
+    }
+
+    let (out2, _, _, added2) = with_models("", custom_additions("mine", "anthropic", "https://api.example.com", "sk", cfgt_one_str("claude-x")))?
+    assert added2 == ["mine/claude-x"]
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        let m2 = resolve_model(parse_toml_config(out2)?, "mine/claude-x")?
+        assert m2.protocol == .Anthropic
+        assert m2.base_url == "https://api.example.com"
+    }
+
+    let mine_toml = "[providers.example]\ntype = \"openai\"\nbase_url = \"https://a.example/v1\"\napi_key = \"sk\"\n"
+    let (out3, name3, _, added3) = with_models(mine_toml, custom_additions("example", "openai", "https://b.example/v1", "sk", cfgt_one_str("gpt-4o")))?
+    assert name3 == "example-2"
+    assert added3 == ["example-2/gpt-4o"]
+    assert out3.contains(mine_toml)
+}
+
+test "custom endpoint lists served models over http stub" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/models", 200, "{\"data\":[{\"id\":\"b\"},{\"id\":\"a\"},{\"id\":\"a\"}]}")
+        let ids = custom_served("openai", "https://api.example.com/", "sk")?
+        assert ids == ["a", "b"]
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 1
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/v1/models", 200, "{\"data\":[{\"id\":\"claude-x\"}]}")
+        let ids = custom_served("anthropic", "https://api.example.com", "sk")?
+        assert ids == ["claude-x"]
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/models", 401, "{}")
+        let msg = try {
+            let _ = custom_served("openai", "https://api.example.com", "sk")?
+            "ok"
+        } catch { e => e.message() }
+        assert msg.contains("HTTP 401")
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/models", 200, "{}")
+        let msg = try {
+            let _ = custom_served("openai", "https://api.example.com", "sk")?
+            "ok"
+        } catch { e => e.message() }
+        assert msg.contains("listed no models")
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/models", 200, "not json")
+        let msg = try {
+            let _ = custom_served("openai", "https://api.example.com", "sk")?
+            "ok"
+        } catch { e => e.message() }
+        assert msg.contains("isn't JSON")
+    }
+}
+
+test "anthropic preset has no url and resolves default" {
+    let (out, name, added, _) = with_additions("", anthropic_additions("sk-ant-k"))?
+    assert name == "anthropic"
+    assert added == ["anthropic/claude-sonnet-5-5"]
+    assert out.contains("type = \"anthropic\"")
+    assert !out.contains("base_url")
+
+    let mine = "default_model = \"openai/gpt\"\n\n[providers.openai]\ntype = \"openai\"\napi_key = \"sk\"\n\n[models.\"openai/gpt\"]\nprovider = \"openai\"\nmodel = \"gpt\"\n"
+    let (out2, name2, added2, repaired) = with_additions(mine, anthropic_additions("sk-ant-k"))?
+    assert name2 == "anthropic"
+    assert added2.len() == 1
+    assert repaired.is_empty()
+    assert out2.starts_with(mine)
+    let config = parse_toml_config(out2)?
+    assert config.default_model == .Some("openai/gpt")
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        let m = resolve_model(config, "anthropic/claude-sonnet-5-5")?
+        assert m.protocol == .Anthropic
+        assert m.base_url == "https://api.anthropic.com"
+        assert m.api_key == "sk-ant-k"
+    }
+}
+
+test "zai preset repair keeps neighbours and headers" {
+    let broken = "default_model = \"zai/glm-5.3\"\n\n# mine\n[providers.zai]\ntype = \"anthropic\"\nbase_url = \"https://api.z.ai/api/coding/paas/v4\"\napi_key_env = \"ZAI_KEY\"\ncustom_headers = { x-team = \"a\" }\n\n# my model\n[models.\"zai/glm-5.3\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\ndefault_effort = \"high\"\n"
+    let (out, name, added, repaired) = with_additions(broken, zai_additions("sk-new"))?
+    assert name == "zai"
+    assert added.is_empty()
+    assert repaired == ["type"]
+    assert out.contains("# mine\n[providers.zai]")
+    assert out.contains("# my model")
+    let config = parse_toml_config(out)?
+    let zai = config.providers.get("zai")?
+    assert zai.kind == "openai"
+    assert zai.api_key == .Some("sk-new")
+    assert zai.api_key_env.is_none()
+    assert zai.custom_headers.lookup("x-team") == .Some("a")
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        let m = resolve_default(config)?
+        assert m.protocol == .OpenAi
+        assert m.base_url == ZAI_BASE_URL
+    }
+
+    let (out_list, _, _, added_list) = with_models("", zai_additions_list("sk", cfgt_str_vec2("glm-5.3", "glm-5.3-flash")))?
+    assert added_list == ["zai/glm-5.3", "zai/glm-5.3-flash"]
+    assert out_list.contains("[models.\"zai/glm-5.3-flash\"]")
+    assert parse_toml_config(out_list)?.models.get("zai/glm-5.3-flash")?.max_context_size == .Some(1000000)
+}
+
+test "other provider presets point to their endpoints" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        let cases: Vec<(Additions, str, killi.core.Protocol, str)> = [
+            (gemini_additions("AIza-key"), "gemini/gemini-4-neon", killi.core.Protocol.OpenAi, GEMINI_BASE_URL),
+            (grok_additions("xai-key"), "xai/grok-4.7", killi.core.Protocol.Responses, GROK_BASE_URL),
+            (kimi_additions("k"), "kimi/k3.1-pro", killi.core.Protocol.OpenAi, KIMI_BASE_URL),
+            (mimo_additions("k"), "mimo/mimo-v2.6-pro", killi.core.Protocol.OpenAi, MIMO_BASE_URL),
+            (minimax_additions("k"), "minimax/MiniMax-M3.1-Flash", killi.core.Protocol.Anthropic, MINIMAX_BASE_URL),
+            (qwen_additions("k"), "qwen/qwen3.8-max", killi.core.Protocol.OpenAi, QWEN_BASE_URL),
+            (stepfun_additions("k"), "stepfun/step-5-preview", killi.core.Protocol.OpenAi, STEPFUN_BASE_URL),
+            (unisound_additions("k"), "unisound/u2-flash", killi.core.Protocol.OpenAi, UNISOUND_BASE_URL),
+        ]
+        for (add, alias, proto, base) in cases {
+            let (text, _, _, added) = with_models("", add)?
+            assert added.len() >= 1
+            let cfg = parse_toml_config(text)?
+            let m = resolve_model(cfg, alias)?
+            assert m.protocol == proto
+            assert m.base_url == base
+            assert !m.api_key.is_empty()
+        }
+
+        let (mtext, _, _, _) = with_models("", gemini_additions("AIza"))?
+        let mcfg = parse_toml_config(mtext)?
+        let neon = resolve_model(mcfg, "gemini/gemini-4-neon")?
+        assert neon.max_output == .Some(65536)
+        assert mcfg.models.get("gemini/gemini-4-neon")?.support_efforts.contains("xhigh")
+        assert !mcfg.models.get("gemini/gemini-4-carbon")?.support_efforts.contains("xhigh")
+
+        let (gtext, _, _, _) = with_models("", grok_additions("x"))?
+        let gm = resolve_model(parse_toml_config(gtext)?, "xai/grok-4.7")?
+        assert gm.plan.is_none()
+        assert gm.context_window == .Some(500000)
+        assert gm.capabilities.image_in
+
+        let (mutext, _, _, _) = with_models("", muse_additions("LLM|1|k"))?
+        assert mutext.contains("run_command")
+        let mcfg2 = parse_toml_config(mutext)?
+        let mmodel = resolve_model(mcfg2, "meta/muse-wonder-1.0-contributor")?
+        assert mmodel.tool_names.lookup("bash") == .Some("run_command")
+        assert mmodel.tool_names.lookup("web_search") == .Some("search_web")
+    }
+}
+
+test "signing in adds provider and models once" {
+    let (text, name, existed, added) = with_models("", cfgt_chatgpt_additions([cfgt_plan_model("gpt-a"), cfgt_plan_model("gpt-b")]))?
+    assert name == "chatgpt"
+    assert !existed
+    assert added == ["chatgpt/gpt-a", "chatgpt/gpt-b"]
+    let config = parse_toml_config(text)?
+    assert config.default_model == .Some("chatgpt/gpt-a")
+    let m = config.models.get("chatgpt/gpt-a")?
+    assert m.max_context_size == .Some(272000)
+    assert m.default_effort == .Some("low")
+    assert m.support_efforts == ["low", "high"]
+    assert m.patch.image_in == .Some(true)
+    let caps = model_config_capabilities(m)
+    assert caps.image_in && caps.thinking && caps.tool_use
+
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        assert (resolve_default(config)?).plan == .Some(.ChatGpt)
+    }
+
+    let (again, _, existed2, none) = with_models(text, cfgt_chatgpt_additions([cfgt_plan_model("gpt-a")]))?
+    assert existed2
+    assert none.is_empty()
+    assert again == text
+
+    let (more, _, _, added3) = with_models(text, cfgt_chatgpt_additions([cfgt_plan_model("gpt-a"), cfgt_plan_model("gpt-c")]))?
+    assert added3 == ["chatgpt/gpt-c"]
+    assert more.split("[providers.chatgpt]").len() == 2
+}
+
+test "default skips text only models and filter excludes from default" {
+    let mut_text_model = cfgt_plan_model("gpt-text")
+    mut_text_model.tools = false
+    let (text, _, _, _) = with_models("", cfgt_chatgpt_additions([mut_text_model, cfgt_plan_model("gpt-tools")]))?
+    assert parse_toml_config(text)?.default_model == .Some("chatgpt/gpt-tools")
+
+    let (filtered, _, _, added_f) = with_models("[models_filter.chatgpt]\nexclude = [\"gpt-a\"]\n", cfgt_chatgpt_additions([cfgt_plan_model("gpt-a")]))?
+    assert added_f == ["chatgpt/gpt-a"]
+    assert parse_toml_config(filtered)?.default_model.is_none()
+
+    let mine = "# mine\ndefault_model = \"openai/gpt-5.5\"\n\n[providers.chatgpt]\ntype = \"openai\"\napi_key = \"k\""
+    let (text2, name2, _, added2) = with_models(mine, cfgt_chatgpt_additions([cfgt_plan_model("gpt-a")]))?
+    assert text2.starts_with(mine)
+    assert name2 == "chatgpt-2"
+    assert added2 == ["chatgpt-2/gpt-a"]
+    assert parse_toml_config(text2)?.default_model == .Some("openai/gpt-5.5")
+}
+
+test "catalog refresh layers and hand edits" {
+    let original = cfgt_plan_model("gpt-a")
+    original.images = false
+    let (text, _, _, _) = with_models("", cfgt_chatgpt_additions([original]))?
+    assert !(parse_toml_config(text)?.models.get("chatgpt/gpt-a")?.patch.image_in ?? false)
+
+    let (synced, _, _, added) = with_models(text, cfgt_chatgpt_additions([cfgt_plan_model("gpt-a")]))?
+    assert added.is_empty()
+    assert parse_toml_config(synced)?.models.get("chatgpt/gpt-a")?.patch.image_in == .Some(true)
+
+    let feat = cfgt_plan_model("gpt-a")
+    feat.capabilities = killi.core.CapabilityPatch { fast: .Some(.Supported), persistent: .Some(.Unsupported) }
+    let (ftext, _, _, _) = with_models("", cfgt_chatgpt_additions([feat]))?
+    let fmodel = parse_toml_config(ftext)?.models.get("chatgpt/gpt-a")?
+    assert fmodel.catalog_patch.fast == .Some(.Supported)
+    assert fmodel.catalog_patch.persistent == .Some(.Unsupported)
+    assert model_config_capabilities(fmodel).fast == .Supported
+    assert model_config_capabilities(fmodel).persistent == .Unsupported
+    assert fmodel.patch.fast.is_none()
+    assert fmodel.patch.image_in == .Some(true)
+
+    let hand = ftext.replace("capabilities = [\"image_in\", \"thinking\", \"tool_use\"]", "capabilities = [\"image_in\", \"thinking\", \"tool_use\", \"audio_in\"]")
+    assert hand != ftext
+    let dropped = cfgt_plan_model("gpt-a")
+    dropped.tools = false
+    dropped.capabilities = killi.core.CapabilityPatch { fast: .Some(.Supported) }
+    let (synced2, _, _, _) = with_models(hand, cfgt_chatgpt_additions([dropped]))?
+    let mc = parse_toml_config(synced2)?.models.get("chatgpt/gpt-a")?.patch
+    assert mc.tool_use == .Some(true)
+
+    let dynm = cfgt_plan_model("gpt-plain")
+    dynm.tools = false
+    dynm.thinking = false
+    let (dtext, _, _, _) = with_models("", cfgt_chatgpt_additions([dynm]))?
+    let dcfg = parse_toml_config(dtext)?
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        assert !model_supports(dcfg, "chatgpt/gpt-plain", .Root)
+    }
+}
+
+test "Added report and repair note format" {
+    let a = Added {
+        path: "/h/.killi/config.toml",
+        provider: "chatgpt",
+        aliases: ["chatgpt/gpt-a"],
+        repaired: ["type"],
+        starts_on: .Some("chatgpt/gpt-a"),
+        dropped: ["chatgpt/old"],
+        notes: ["extra note"],
+    }
+    let rep = a.report()
+    assert rep.contains("Added to /h/.killi/config.toml: chatgpt/gpt-a.")
+    assert rep.contains("Repaired [providers.chatgpt]: set type.")
+    assert rep.contains("No longer served, removed: chatgpt/old.")
+    assert rep.contains("extra note")
+    assert rep.contains("killi starts on `chatgpt/gpt-a`; /model picks another.")
+
+    let empty_a = Added { path: "/p", provider: "p" }
+    assert empty_a.report().contains("Its models are already in /p.")
+    assert empty_a.repair_note().is_none()
+}
+
+test "guide prompt section and starting config" {
+    let text = "${config_template()}${config_prompt_section()}"
+    let cfg = parse_toml_config(text)?
+    assert cfg.prompt_system == .Some(killi.core.SYSTEM_PROMPT)
+    assert guidance_for(cfg) == killi.core.SYSTEM_PROMPT
+    let blank = parse_toml_config("[prompt]\nsystem = \"  \"")?
+    assert guidance_for(blank) == killi.core.SYSTEM_PROMPT
+
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([])?) } {
+        let start0 = config_starting_config()
+        assert !start0.starts_with("default_model =")
+        parse_toml_config(start0)?
+    }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("OPENAI_API_KEY", "k")])?) } {
+        let start1 = config_starting_config()
+        assert start1.contains("default_model = \"openai/gpt-5.5\"")
+        let c1 = parse_toml_config(start1)?
+        assert c1.default_model == .Some("openai/gpt-5.5")
+        let r = resolve_default(c1)?
+        assert r.alias == "openai/gpt-5.5"
+        assert r.protocol == .Responses
+    }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("ANTHROPIC_API_KEY", "k")])?) } {
+        let start2 = config_starting_config()
+        assert start2.contains("default_model = \"anthropic/claude-sonnet-5-5\"")
+        assert parse_toml_config(start2)?.default_model == .Some("anthropic/claude-sonnet-5-5")
+    }
+}
+
+test "command helpers validate names, agreement and row counts" {
+    for n in ["dw", "ddd", "d", "my-cmd_2", "K9"] { assert valid_command_name(n) }
+    for bad in ["", "-dw", "d w", "dw/killi", "dw;rm", "dw\n"] {
+        assert !valid_command_name(bad)
+    }
+    assert valid_command_name("_ok_")
+    let long = ""
+    for _ in 0..33 { long.push("d") }
+    assert !valid_command_name(long)
+    let exact32 = ""
+    for _ in 0..32 { exact32.push("d") }
+    assert valid_command_name(exact32)
+
+    assert agree(.Some(""))
+    assert agree(.Some("y"))
+    assert agree(.Some("YES"))
+    assert !agree(.None)
+    assert !agree(.Some("n"))
+    assert !agree(.Some("quit"))
+
+    assert picker_rows("12345", 5) == 1
+    assert picker_rows("123456", 5) == 2
+    assert picker_rows("123456789012", 5) == 3
+    assert picker_rows("", 5) == 1
+    assert picker_rows("    123456", 5) == 2
+}

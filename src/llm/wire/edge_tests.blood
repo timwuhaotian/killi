@@ -1,0 +1,110 @@
+namespace killi.llm
+
+test "wire constants exported" {
+    assert(IMAGE_OMITTED == "[image omitted: this model can't see images]")
+    assert(REASONING_KEYS[0] == "reasoning_content")
+    assert(REASONING_KEYS.len() == 3)
+}
+
+test "wire anthropic max token version table" {
+    let cases: Vec<(str, u64)> = [
+        ("claude-opus-5-5", 128000),
+        ("claude-opus-4-8", 128000),
+        ("claude-sonnet-4-6", 128000),
+        ("claude-opus-4-1", 32000),
+        ("claude-haiku-3", 4096),
+        ("claude-sonnet-3-5", 8192),
+        ("compatible", 64000),
+    ]
+    for c in cases {
+        let m = wire_tmodel(.Anthropic)
+        m.model = c.0.clone()
+        let b = wire_tj(encode_request(m, wire_tarr(r#"[{"role":"user","content":"hi"}]"#), [], true)?)
+        assert(b.get("max_tokens")?.as_u64() == .Some(c.1))
+    }
+}
+
+test "wire anthropic stored ordered blocks and fallback" {
+    let m = wire_tmodel(.Anthropic)
+    m.model = "claude-sonnet-4-5"
+    let stored = wire_tj(r#"{"role":"assistant","content":"Checking.It works!","reasoning_items":[{"type":"thinking","thinking":"plan","signature":"s0","killi_blocks":["thinking","text","tool_use","thinking","tool_use","text"],"killi_texts":[9,9]},{"type":"thinking","thinking":"again","signature":"s1"}],"tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":"{\"path\":\"x\"}"}},{"id":"b","type":"function","function":{"name":"read","arguments":"{\"path\":\"y\"}"}}]}"#)
+    let hist: Vec<std.json.Value> = [stored]
+    let b = wire_tj(encode_request(m, hist, [], true)?)
+    let blocks = wire_list_vec(wire_list_vec(b.get("messages")?)[0].get("content")?)
+    assert(wire_str_arr([killi.core.jstr(blocks[0], "type"), killi.core.jstr(blocks[1], "type"), killi.core.jstr(blocks[2], "type"), killi.core.jstr(blocks[3], "type"), killi.core.jstr(blocks[4], "type"), killi.core.jstr(blocks[5], "type")]) == wire_tj(r#"["thinking","text","tool_use","thinking","tool_use","text"]"#))
+    assert(killi.core.jstr(blocks[1], "text") == "Checking.")
+    assert(killi.core.jstr(blocks[3], "thinking") == "again")
+    assert(killi.core.jstr(blocks[5], "text") == "It works!")
+
+    let no_order = wire_tj(r#"{"role":"assistant","content":"answer","reasoning_items":[{"type":"thinking","thinking":"one","signature":"s0"},{"type":"thinking","thinking":"two","signature":"s1"}]}"#)
+    let b2 = wire_tj(encode_request(m, [no_order], [], true)?)
+    let bl2 = wire_list_vec(wire_list_vec(b2.get("messages")?)[0].get("content")?)
+    assert(bl2.len() == 3)
+    assert(bl2[0].get("thinking")?.as_str() == .Some("one"))
+    assert(bl2[1].get("thinking")?.as_str() == .Some("two"))
+    assert(bl2[2].get("text")?.as_str() == .Some("answer"))
+
+    let chat_items = wire_tj(r#"{"role":"assistant","reasoning_content":"plan","reasoning_items":[{"type":"reasoning.text","text":"plan"}],"content":"ok"}"#)
+    let m3 = wire_tmodel(.Anthropic)
+    m3.model = "compatible"
+    let b3 = wire_tj(encode_request(m3, [chat_items], [], true)?)
+    let bl3 = wire_list_vec(wire_list_vec(b3.get("messages")?)[0].get("content")?)
+    assert(bl3[0].get("type")?.as_str() == .Some("thinking"))
+}
+
+test "wire responses tool name mapping and summary-only reasoning" {
+    let m = wire_tmodel(.Responses)
+    m.alias = "m"
+    m.tool_names = wire_tmap([("bash", "run_command"), ("web_search", "search_web")])
+    let hist = wire_tarr(r#"[{"role":"assistant","content":"ok","reasoning_items":[{"type":"reasoning","id":"rs_bare","killi_origin":"m"},{"type":"reasoning","id":"rs_summary","killi_origin":"m","summary":[{"type":"summary_text","text":"for gateways"}]},{"type":"reasoning","id":"rs_enc","killi_origin":"m","encrypted_content":"e"}],"tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}}]}]"#)
+    let tools: Vec<killi.core.ToolSpec> = [wire_tspec("bash"), wire_tspec("web_search")]
+    let body = wire_tj(encode_request(m, hist, tools, true)?)
+    let inp = wire_list_vec(body.get("input")?)
+    assert(inp.len() == 4)
+    assert(inp[0].get("id")?.as_str() == .Some("rs_summary"))
+    assert(inp[1].get("id")?.as_str() == .Some("rs_enc"))
+    assert(inp[3].get("name")?.as_str() == .Some("run_command"))
+    let tlist = wire_list_vec(body.get("tools")?)
+    assert(tlist[0].get("name")?.as_str() == .Some("run_command"))
+    assert(tlist[1].get("name")?.as_str() == .Some("search_web"))
+}
+
+test "wire parse complete edge cases and non-stream flags" {
+    let m = wire_tmodel(.OpenAi)
+    let b = wire_tj(encode_request(m, [], [], false)?)
+    assert(b.get("stream")?.as_bool() == .Some(false))
+    assert(!wire_has(b, "stream_options"))
+
+    let no_args = r#"{"choices":[{"message":{"content":"ok","tool_calls":[{"id":"a","type":"function","function":{"name":"bash"}}]},"finish_reason":"tool_calls"}]}"#
+    let r = parse_complete_body(.OpenAi, no_args)?
+    assert(r.tool_calls[0].arguments == "{}")
+    assert(r.tool_calls[0].name == "bash")
+
+    let details = r#"{"choices":[{"message":{"content":"ok","reasoning_details":[{"type":"reasoning.text","text":"abc"}]},"finish_reason":"stop"}]}"#
+    let rd = parse_complete_body(.OpenAi, details)?
+    assert(rd.reasoning_items.len() == 1)
+    assert(rd.reasoning_items[0].get("text")?.as_str() == .Some("abc"))
+
+    let ant_empty = r#"{"type":"message","content":[],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":0}}"#
+    let ae = parse_complete_body(.Anthropic, ant_empty)?
+    assert(ae.text == "" && ae.finish_reason == .Some("stop") && ae.usage.prompt == 5 && !ae.usage.cache_reported)
+
+    let cc_arr = r#"{"content":[{"type":"text","text":"x"},{"type":"tool-call","toolCallId":"t1","toolName":"f","input":{"k":2}}],"finishReason":"tool-calls"}"#
+    let cr = parse_complete_body(.CommandCode, cc_arr)?
+    assert(cr.text == "x" && cr.tool_calls.len() == 1 && cr.tool_calls[0].arguments == r#"{"k":2}"#)
+    assert(cr.finish_reason == .Some("tool_calls"))
+}
+
+test "wire repair_call_arguments public helper" {
+    let reply = killi.core.LlmReply {
+        tool_calls: [
+            killi.core.ToolCall { id: "1", name: "w", arguments: "" },
+            killi.core.ToolCall { id: "2", name: "w", arguments: "  \n" },
+            killi.core.ToolCall { id: "3", name: "w", arguments: r#"{"path":"a.rs","content":"fn ma"# },
+        ],
+    }
+    let fixed = repair_call_arguments(reply)
+    assert(fixed.tool_calls[0].arguments == "{}")
+    assert(fixed.tool_calls[1].arguments == "{}")
+    assert(fixed.tool_calls[2].arguments == r#"{"path":"a.rs","content":"fn ma"#)
+}

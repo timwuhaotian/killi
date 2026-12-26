@@ -1,0 +1,49 @@
+namespace killi.llm
+
+pub const LLMRT_PACE_BASE_MS: u64 = 1000
+pub const LLMRT_PACE_MAX_MS: u64 = 8000
+pub const LLMRT_PACE_FLOOR_MS: u64 = 100
+
+@derive(Copy)
+pub struct Pacer {
+    pub interval_ms: u64 = 0
+    pub next_ms: u64 = 0
+    pub base_ms: u64 = LLMRT_PACE_BASE_MS
+    pub max_ms: u64 = LLMRT_PACE_MAX_MS
+}
+
+pub fn Pacer.new() -> Pacer {
+    Pacer {}
+}
+
+pub fn Pacer.scaled(base_ms: u64, max_ms: u64) -> Pacer {
+    Pacer { base_ms: base_ms, max_ms: max_ms }
+}
+
+pub fn Pacer.turn(mut p: Pacer, now_ms: u64) -> u64 {
+    if p.interval_ms == 0 { return 0 }
+    let start = if p.next_ms > now_ms { p.next_ms } else { now_ms }
+    p.next_ms = start + p.interval_ms
+    let wait = start - now_ms
+    if wait > LLMRT_LONGEST_WAIT_MS { LLMRT_LONGEST_WAIT_MS } else { wait }
+}
+
+pub fn Pacer.bump(mut p: Pacer, now_ms: u64) {
+    let interval = if p.interval_ms == 0 { p.base_ms } else {
+        let doubled = p.interval_ms * 2
+        if doubled > p.max_ms { p.max_ms } else { doubled }
+    }
+    p.interval_ms = interval
+    let next = now_ms + interval
+    p.next_ms = if p.next_ms > next { p.next_ms } else { next }
+}
+
+pub fn Pacer.relax(mut p: Pacer, now_ms: u64) {
+    let interval = p.interval_ms * 3 / 4
+    if interval < LLMRT_PACE_FLOOR_MS {
+        p.interval_ms = 0
+        p.next_ms = now_ms
+    } else {
+        p.interval_ms = interval
+    }
+}

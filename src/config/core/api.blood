@@ -1,29 +1,182 @@
 namespace killi.config
 
+pub const DEFAULT_MAX_STEPS: u64 = 200
+pub const DEFAULT_SWARM_PARALLEL: u64 = 8
+pub const DEFAULT_SUBAGENT_TIMEOUT_MINUTES: u64 = 30
+pub const DEFAULT_NOTIFY_AFTER_SECONDS: u64 = 10
+pub const DEFAULT_COMPACT_AT: u64 = 256000
+pub const DEFAULT_RECAP: bool = true
+
+pub fn config_path() -> str needs { std.sys.Env } {
+    std.path.join(killi.core.killi_home(), "config.toml")
+}
+
 pub fn load() -> killi.core.Config needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
-    killi.core.Config {}
+    let path = config_path()
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => fail killi.core.Error.invalid("no config yet at ${path}; run `killi init` to write one to edit, `killi import` to copy another agent's, or `killi login` to start on a subscription"),
+        std.Malformed { .. } => fail killi.core.Error.io("could not read ${path}"),
+    }
+    let mut_cfg = parse_toml_config(text) catch {
+        e => fail killi.core.Error.invalid("invalid config in ${path}: ${e.message()}")
+    }
+    let settings_path = std.path.join(killi.core.killi_home(), "settings.json")
+    if killi.core.read_text_opt(settings_path) is .Some(settings_text) {
+        mut_cfg.hooks = cfgc_merge_settings_hooks(mut_cfg.hooks, settings_text)
+    }
+    mut_cfg
 }
 
 pub fn load_from(path: str) -> killi.core.Config needs { std.sys.Fs } fails { killi.core.Error } {
-    let text = killi.core.read_text_opt(path) ?? ""
-    parse_toml_config(text)?
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => fail killi.core.Error.io("could not read ${path}"),
+        std.Malformed { .. } => fail killi.core.Error.io("could not read ${path}"),
+    }
+    parse_toml_config(text) catch {
+        e => fail killi.core.Error.invalid("invalid config in ${path}: ${e.message()}")
+    }
 }
 
 pub fn parse_toml_config(text: str) -> killi.core.Config fails { killi.core.Error } {
-    killi.core.Config {}
+    let value = toml.parse(text) catch {
+        toml.Error { line, col, msg, .. } => fail killi.core.Error.invalid("TOML parse error at line ${line}, column ${col}: ${msg}"),
+    }
+    cfgc_config_from_toml(value)?
 }
 
 pub fn resolve_model(cfg: killi.core.Config, alias: str) -> killi.core.ResolvedModel needs { std.sys.Env } fails { killi.core.Error } {
-    killi.core.ResolvedModel {}
+    cfgc_resolve_with(cfg, .Some(alias.clone()), true)?
 }
 
 pub fn resolve_default(cfg: killi.core.Config) -> killi.core.ResolvedModel needs { std.sys.Env } fails { killi.core.Error } {
-    killi.core.ResolvedModel {}
+    cfgc_resolve_with(cfg, .None, true)?
+}
+
+pub fn resolve_without_key(cfg: killi.core.Config, requested: Option<str>) -> killi.core.ResolvedModel needs { std.sys.Env } fails { killi.core.Error } {
+    cfgc_resolve_with(cfg, requested, false)?
+}
+
+pub fn resolve_for(cfg: killi.core.Config, requested: Option<str>, surface: Surface) -> killi.core.ResolvedModel needs { std.sys.Env } fails { killi.core.Error } {
+    let m = cfgc_resolve_with(cfg, requested, true)?
+    capabilities_validate(m.capabilities, m.alias, surface)?
+    m
+}
+
+fn cfgc_choice_path() -> str needs { std.sys.Env } {
+    std.path.join(killi.core.killi_home(), "last-model.json")
 }
 
 pub fn last_choice() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
-    .None
+    let path = cfgc_choice_path()
+    let text = match killi.core.read_text_opt(path) { .Some(t) => t, .None => return .None }
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+    match killi.core.jstr_opt(v, "model") {
+        .Some(m) => return .Some(m),
+        .None => {},
+    }
+    v.as_str()
 }
 
 pub fn save_choice(alias: str) needs { std.sys.Fs, std.sys.Env } {
+    let dir = killi.core.killi_home()
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("model", alias)
+    w.end_object()
+    let out = w.finish()
+    std.sys.Fs.write_atomic(cfgc_choice_path(), std.bytes.of_str(out)) catch { std.sys.IoError { .. } => return }
+}
+
+fn cfgc_hook_from_parts(matcher: Option<str>, command: str, timeout: Option<u64>) -> std.json.Value {
+    let ob = std.json.object()
+    match matcher {
+        .Some(m) => ob.push("matcher", std.json.Value.Str { value: m.clone() }),
+        .None => {},
+    }
+    ob.push("command", std.json.Value.Str { value: command.clone() })
+    match timeout {
+        .Some(t) => ob.push("timeout", std.json.Value.from_u64(t)),
+        .None => {},
+    }
+    ob.finish()
+}
+
+fn cfgc_append_hook_array(existing: std.json.Value, extra: Vec<std.json.Value>) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    if existing.is_array() {
+        let n = existing.len()
+        loop (i: u64 = 0) {
+            if i >= n { break }
+            let item = existing.at(i) catch { std.NotFound { .. } => std.json.Value.Null }
+            w.value(item)
+            continue(i + 1)
+        }
+    }
+    for item in extra { w.value(item) }
+    w.end_array()
+    std.json.Value.parse(w.finish()) catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+pub fn cfgc_merge_settings_hooks(existing: std.json.Value, settings_text: str) -> std.json.Value {
+    let settings = std.json.Value.parse(settings_text) catch { std.json.Bad { .. } => return existing.clone() }
+    let hooks_obj = killi.core.jget(settings, "hooks")
+    if !hooks_obj.is_object() { return existing.clone() }
+    match hooks_obj {
+        .Object { keys, values } => {
+            let n = keys.len()
+            let mut_keys: Vec<str> = []
+            let mut_vals: Vec<std.json.Value> = []
+            if existing.is_object() {
+                match existing {
+                    .Object { keys: ok, values: ov } => {
+                        for i in 0..ok.len() {
+                            mut_keys.push(ok[i].clone())
+                            mut_vals.push(ov[i].clone())
+                        }
+                    },
+                    _ => {},
+                }
+            }
+            for i in 0..n {
+                let event = keys[i].clone()
+                let groups = values[i]
+                let added: Vec<std.json.Value> = []
+                if groups.is_array() {
+                    for gi in 0..groups.len() {
+                        let group = groups.at(gi) catch { std.NotFound { .. } => std.json.Value.Null }
+                        let matcher = killi.core.jstr_opt(group, "matcher")
+                        let hooks_arr = killi.core.jget(group, "hooks")
+                        if !hooks_arr.is_array() { continue }
+                        for hi in 0..hooks_arr.len() {
+                            let hook = hooks_arr.at(hi) catch { std.NotFound { .. } => std.json.Value.Null }
+                            let command = killi.core.jstr(hook, "command")
+                            if command.trim().is_empty() { continue }
+                            if killi.core.jstr_opt(hook, "type") is .Some(t) {
+                                if t != "command" { continue }
+                            }
+                            let timeout = (hook.get("timeout") catch { std.NotFound { .. } => std.json.Value.Null }).as_u64()
+                            added.push(cfgc_hook_from_parts(matcher, command, timeout))
+                        }
+                    }
+                }
+                let found = for ki in 0..mut_keys.len() {
+                    if mut_keys[ki] == event {
+                        mut_vals[ki] = cfgc_append_hook_array(mut_vals[ki], added)
+                        break true
+                    }
+                } else { false }
+                if !found {
+                    let base = killi.core.jget(existing, event)
+                    mut_keys.push(event.clone())
+                    mut_vals.push(cfgc_append_hook_array(base, added))
+                }
+            }
+            let ob = std.json.object()
+            for i in 0..mut_keys.len() { ob.push(mut_keys[i], mut_vals[i].clone()) }
+            ob.finish()
+        },
+        _ => existing.clone(),
+    }
 }

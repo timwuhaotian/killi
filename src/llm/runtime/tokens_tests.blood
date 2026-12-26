@@ -1,0 +1,61 @@
+namespace killi.llm
+
+fn jv(text: str) -> std.json.Value {
+    std.json.Value.parse(text) ?? std.json.Value.Null
+}
+
+test "input estimate reserves an image instead of counting base64 as text" {
+    let url = "data:image/png;base64,${"A".repeat(1000000)}"
+    let image = jv("{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"${url}\"}}]}")
+    let msgs: Vec<std.json.Value> = [image]
+    let est = llmrt_estimated_input_tokens(msgs, [])
+    assert est >= LLMRT_IMAGE_TOKEN_RESERVE && est < LLMRT_IMAGE_TOKEN_RESERVE + 100
+    let c_est = context_tokens(msgs)
+    assert c_est >= LLMRT_IMAGE_TOKEN_RESERVE && c_est < LLMRT_IMAGE_TOKEN_RESERVE + 100
+}
+
+test "anthropic base64 source data reserves image tokens" {
+    let data = "A".repeat(500000)
+    let msg = jv("{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"${data}\"}}]}")
+    let mlist: Vec<std.json.Value> = [msg]
+    let est = llmrt_estimated_input_tokens(mlist, [])
+    assert est >= LLMRT_IMAGE_TOKEN_RESERVE && est < LLMRT_IMAGE_TOKEN_RESERVE + 100
+}
+
+test "estimated value byte shapes match rust constants" {
+    let n4: Vec<std.json.Value> = [jv("1234")]
+    assert llmrt_estimated_input_tokens(n4, []) == 1
+    let n5: Vec<std.json.Value> = [jv("12345")]
+    assert llmrt_estimated_input_tokens(n5, []) == 2
+    assert llmrt_estimated_input_tokens([], []) == 0
+    let tools: Vec<std.json.Value> = [jv("{\"name\":\"read\",\"description\":\"abcdefgh\"}")]
+    let empty_msgs: Vec<std.json.Value> = []
+    let with_tools = llmrt_estimated_input_tokens(empty_msgs, tools)
+    assert with_tools > llmrt_estimated_input_tokens(empty_msgs, [])
+}
+
+test "output cap reserves estimated input and never reaches zero" {
+    let model = killi.core.ResolvedModel { max_output: .Some(8000), context_window: .Some(2000) }
+    let messages: Vec<std.json.Value> = [killi.core.msg_user("x".repeat(4000))]
+    let input = llmrt_estimated_input_tokens(messages, [])
+    assert llmrt_cap_output(model, messages, [], 8000) == 2000 - input - LLMRT_OUTPUT_SAFETY_TOKENS
+    assert llmrt_cap_output(model, messages, [], 100) == 100
+    assert llmrt_cap_output(model, messages, [], 0) == 1
+    let unknown = killi.core.ResolvedModel { context_window: .None }
+    assert llmrt_cap_output(unknown, messages, [], 8000) == 8000
+    assert llmrt_cap_output(unknown, messages, [], 0) == 1
+    let tiny = killi.core.ResolvedModel { context_window: .Some(1) }
+    assert llmrt_cap_output(tiny, messages, [], 8000) == 1
+}
+
+test "estimate tokens and context tokens basics" {
+    assert estimate_tokens("abcd") == 1
+    assert estimate_tokens("") == 0
+    assert estimate_tokens("abcdefgh") == 2
+    assert context_tokens([]) == 0
+    let m1 = killi.core.msg_user("hi")
+    let ms_one: Vec<std.json.Value> = [m1.clone()]
+    let ms_two: Vec<std.json.Value> = [m1.clone(), m1]
+    assert context_tokens(ms_one) > 0
+    assert context_tokens(ms_two) > context_tokens(ms_one)
+}

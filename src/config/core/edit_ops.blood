@@ -1,0 +1,127 @@
+namespace killi.config
+
+pub fn cfgc_table_name_at(spans: Vec<CfgcTableSpan>, line: u64) -> str {
+    let out = ""
+    for s in spans {
+        if s.start <= line { out = s.name.clone() }
+    }
+    out
+}
+
+fn cfgc_is_key_field(field: str) -> bool {
+    field == "api_key" || field == "api_key_env"
+}
+
+pub fn with_provider_fields(text: str, provider: str, fields: Map<str, toml.Value>) -> (str, Vec<str>) fails { killi.core.Error } {
+    let parsed = toml.parse(text) catch {
+        toml.Error { .. } => fail killi.core.Error.invalid("invalid config"),
+    }
+    let current: Option<toml.Value> = match parsed.get("providers") {
+        .Some(pv) => pv.get(provider),
+        .None => .None,
+    }
+    let keys: Vec<str> = []
+    for k in fields.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    let changed_keys: Vec<str> = []
+    let changed_vals: Vec<toml.Value> = []
+    for field in keys {
+        let value = match fields.lookup(field) { .Some(v) => v, .None => continue }
+        let old: Option<toml.Value> = match current { .Some(c) => c.get(field), .None => .None }
+        let merged = match value {
+            .Table { .. } => match old {
+                .Some(ov) => {
+                    if ov is .Table { cfgc_toml_merge_tables(ov, value) } else { value.clone() }
+                },
+                .None => value.clone(),
+            },
+            _ => value.clone(),
+        }
+        let key_twin = false
+        if cfgc_is_key_field(field) {
+            let other = if field == "api_key" { "api_key_env" } else { "api_key" }
+            match current {
+                    .Some(c) => { if c.get(other).is_some() { key_twin = true } },
+                    .None => {},
+                }
+        }
+        let differs = match old {
+            .Some(ov) => cfgc_toml_inline(ov) != cfgc_toml_inline(merged),
+            .None => true,
+        }
+        if differs || key_twin {
+            changed_keys.push(field.clone())
+            changed_vals.push(merged)
+        }
+    }
+    if changed_keys.is_empty() { return (text.clone(), []) }
+
+    let table = "providers.${provider}"
+    let spans = cfgc_table_spans(text)
+    let header: u64 = 0
+    let found_header = for s in spans {
+        if s.name == table { header = s.start; break true }
+    } else { false }
+    if !found_header { fail killi.core.Error.invalid("no [${table}] table to write to") }
+    let lines = text.lines()
+    let out: Vec<str> = []
+    let written = Vec.filled<bool>(changed_keys.len(), false)
+    let under_header: u64 = 0
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let line = lines[n]
+        let in_table = cfgc_table_name_at(spans, n)
+        let replaced = false
+        if in_table == table {
+            if cfgc_line_key(line) is .Some(lk) {
+                let at: Option<u64> = .None
+                for ci in 0..changed_keys.len() {
+                    let ck = changed_keys[ci]
+                    if ck == lk || (cfgc_is_key_field(ck) && cfgc_is_key_field(lk)) {
+                        at = .Some(ci)
+                        break
+                    }
+                }
+                if at is .Some(ci) {
+                    if !written[ci] {
+                        out.push("${changed_keys[ci]} = ${cfgc_toml_inline(changed_vals[ci])}")
+                        written[ci] = true
+                    }
+                    replaced = true
+                }
+            }
+        } else {
+            let prefix = "${table}."
+            if in_table.starts_with(prefix) {
+                let rest = in_table[prefix.len()..in_table.len()].clone()
+                let parts = rest.split(".")
+                let sub = if parts.len() > 0 { parts[0] } else { "" }
+                for ck in changed_keys {
+                    if ck == sub {
+                        let trimmed = line.trim()
+                        if !trimmed.is_empty() && !trimmed.starts_with("#") { replaced = true }
+                        break
+                    }
+                }
+            }
+        }
+        if !replaced {
+            out.push(line.clone())
+            if n == header { under_header = out.len() }
+        }
+        continue(n + 1)
+    }
+    let insert_at = under_header
+    for ci in 0..changed_keys.len() {
+        if !written[ci] {
+            out.insert(insert_at, "${changed_keys[ci]} = ${cfgc_toml_inline(changed_vals[ci])}") catch { std.NotFound { .. } => fail killi.core.Error.invalid("insert position out of range") }
+            insert_at += 1
+        }
+    }
+    let new_text = "${std.text.join(out, "\n")}\n"
+    parse_toml_config(new_text) catch {
+        e => fail killi.core.Error.invalid("writing the provider would break the config: ${e.message()}")
+    }
+    (new_text, changed_keys)
+}
+

@@ -1,15 +1,23 @@
 namespace killi.llm
 
 pub fn send(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, on_delta: (killi.core.Delta) -> ()) -> killi.core.LlmReply needs { http.Client, std.sys.Clock } fails { killi.core.Error } {
-    killi.core.LlmReply {}
+    llmrt_send_engine(model, messages, tools, false, on_delta)?
+}
+
+pub fn send_stream(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, on_delta: (killi.core.Delta) -> ()) -> killi.core.LlmReply needs { http.Client, std.sys.Clock } fails { killi.core.Error } {
+    llmrt_send_engine(model, messages, tools, true, on_delta)?
+}
+
+pub fn send_streaming(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, on_delta: (killi.core.Delta) -> ()) -> killi.core.LlmReply needs { http.Client, std.sys.Clock } fails { killi.core.Error } {
+    send_stream(model, messages, tools, on_delta)?
 }
 
 pub fn estimate_tokens(text: str) -> u64 {
-    text.len() / 4
+    (std.text.char_count(text) + 3) / 4
 }
 
 pub fn context_tokens(messages: Vec<std.json.Value>) -> u64 {
     let total: u64 = 0
-    for m in messages { total += estimate_tokens(std.json.encode(m)) }
+    for m in messages { total += llmrt_message_tokens(m) }
     total
 }

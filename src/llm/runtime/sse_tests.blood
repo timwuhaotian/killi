@@ -1,0 +1,90 @@
+namespace killi.llm
+
+fn sse_line_text(bytes: [u8]) -> str {
+    std.text.from_utf8_lossy(bytes)
+}
+
+test "sse lines split chunks and keep unfinished tails" {
+    let lines = SseLines {}
+    assert lines.next_line() is .None
+    lines.push(b"data: one\ndata: t")
+    assert sse_line_text(lines.next_line() ?? []) == "data: one\n"
+    assert lines.next_line() is .None
+    assert sse_line_text(lines.rest()) == "data: t"
+    lines.push(b"wo\n\n")
+    assert sse_line_text(lines.next_line() ?? []) == "data: two\n"
+    assert sse_line_text(lines.next_line() ?? []) == "\n"
+    assert lines.next_line() is .None
+    assert lines.rest().is_empty()
+}
+
+test "sse lines remember how far they scanned" {
+    let lines = SseLines {}
+    let big: Vec<u8> = []
+    for _ in 0..10000 { big.push('x') }
+    lines.push(big)
+    assert lines.next_line() is .None
+    assert lines.scan == 10000
+    lines.push(b"\n")
+    let line = lines.next_line() ?? []
+    assert line.len() == 10001
+    assert lines.scan == 0
+}
+
+test "sse lines handle crlf mid line splits and many lines" {
+    let lines = SseLines {}
+    lines.push(b"data: a\r\nda")
+    lines.push(b"ta: b\r")
+    assert sse_line_text(lines.next_line() ?? []) == "data: a\r\n"
+    assert lines.next_line() is .None
+    lines.push(b"\ndata: c\n\n")
+    let got: Vec<str> = []
+    while lines.next_line() is .Some(l) { got.push(sse_line_text(l).trim().clone()) }
+    assert got.len() == 3
+    assert got[0] == "data: b"
+    assert got[1] == "data: c"
+    assert got[2] == ""
+    assert lines.next_line() is .None
+    assert lines.rest().is_empty()
+}
+
+test "sse lines push empty chunk and rest marks scanned" {
+    let lines = SseLines {}
+    lines.push([])
+    assert lines.next_line() is .None
+    assert lines.scan == 0
+    lines.push(b"partial without newline")
+    assert lines.scan == 0
+    assert lines.next_line() is .None
+    assert lines.scan == 23
+    let rest = lines.rest()
+    assert sse_line_text(rest) == "partial without newline"
+    assert lines.scan == 23
+}
+
+test "sse data extraction and stream tail checks" {
+    assert llmrt_sse_data_from_line(b"data: {\"a\":1}\n") == .Some("{\"a\":1}")
+    assert llmrt_sse_data_from_line(b"data:{\"b\":2}") == .Some("{\"b\":2}")
+    assert llmrt_sse_data_from_line(b"data: [DONE]\r\n") == .Some("[DONE]")
+    assert llmrt_sse_data_from_line(b": keep-alive comment\n") is .None
+    assert llmrt_sse_data_from_line(b"event: message\n") is .None
+    assert llmrt_sse_data_from_line(b"\n") is .None
+    assert llmrt_ndjson_data_from_line(b"  {\"type\":\"event\"} \n") == .Some("{\"type\":\"event\"}")
+    assert llmrt_ndjson_data_from_line(b"   \r\n") is .None
+    assert llmrt_ensure_stream_consumed(b" \r\n\t")
+    assert !llmrt_ensure_stream_consumed(b"data: {\"unfinished\":")
+    assert llmrt_ensure_stream_consumed([])
+}
+
+test "content type media helpers" {
+    assert llmrt_content_type_media("text/event-stream; charset=utf-8") == "text/event-stream"
+    assert llmrt_content_type_media("Application/JSON") == "application/json"
+    assert llmrt_content_type_media("") == ""
+    assert llmrt_is_event_stream_ct(.None)
+    assert llmrt_is_event_stream_ct(.Some("text/event-stream; charset=utf-8"))
+    assert !llmrt_is_event_stream_ct(.Some("text/html"))
+    assert llmrt_is_json_ct(.Some("application/json; charset=utf-8"))
+    assert llmrt_is_json_ct(.Some("application/problem+json"))
+    assert !llmrt_is_json_ct(.Some("text/html"))
+    assert !llmrt_is_json_ct(.None)
+}

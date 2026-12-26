@@ -1,0 +1,269 @@
+namespace killi.llm
+
+priv fn wire_complete_check(move reply: killi.core.LlmReply) -> killi.core.LlmReply fails { killi.core.Error } {
+    if reply.finish_reason is .Some(reason) {
+        if reason == "refusal" || reason == "content_filter" || reason == "content-filter" || reason == "safety" || reason == "sensitive" {
+            fail killi.core.Error.Refused { msg: "response terminated abnormally: ${reason}" }
+        }
+        if reason == "model_length" || reason == "model_context_window_exceeded" {
+            reply.finish_reason = .Some("length")
+        }
+    }
+    reply
+}
+
+priv fn wire_openai_complete(root: std.json.Value) -> killi.core.LlmReply fails { killi.core.Error } {
+    let reply = killi.core.LlmReply {}
+    let err = killi.core.jget(root, "error")
+    if !err.is_null() {
+        let msg = "provider error: ${wire_truncate_json(err)}"
+        fail wire_stream_error(wire_stream_code_str(err), msg, killi.core.jget(err, "code").as_u64())
+    }
+    let choices = killi.core.jget(root, "choices")
+    let choice = if choices.is_array() && choices.len() > 0 { choices.at(0) ?? std.json.Value.Null } else { std.json.Value.Null }
+    if choice.is_object() {
+        if killi.core.jstr_opt(choice, "finish_reason") is .Some(fr) { reply.finish_reason = .Some(fr) }
+    } else if killi.core.jstr_opt(root, "finish_reason") is .Some(fr) {
+        reply.finish_reason = .Some(fr)
+    }
+    let message = killi.core.jget(choice, "message")
+    let msg = if message.is_object() { message } else { choice }
+    if !msg.is_object() { return wire_complete_check(reply)? }
+
+    if killi.core.jstr_opt(msg, "refusal") is .Some(r) {
+        if !r.is_empty() { fail killi.core.Error.Refused { msg: "provider refused the request" } }
+    }
+    let content = killi.core.jget(msg, "content")
+    if content.is_str() {
+        reply.text = content.as_str() ?? ""
+    } else if content.is_array() {
+        for part in wire_list_vec(content) {
+            if killi.core.jstr_opt(part, "text") is .Some(t) { reply.text.push(t) }
+        }
+    }
+    for k in wire_reasoning_keys() {
+        if killi.core.jstr_opt(msg, k) is .Some(text) {
+            reply.reasoning = text
+            reply.reasoning_key = k.clone()
+            break
+        }
+    }
+    let details = killi.core.jget(msg, "reasoning_details")
+    if details.is_array() {
+        for d in wire_list_vec(details) { wire_merge_reasoning_detail(mut reply, d) }
+    }
+    let calls = killi.core.jget(msg, "tool_calls")
+    if calls.is_array() {
+        let out: Vec<killi.core.ToolCall> = []
+        for c in wire_list_vec(calls) {
+            let f = killi.core.jget(c, "function")
+            let fobj = if f.is_object() { f } else { c }
+            let args = match killi.core.jstr_opt(fobj, "arguments") {
+                .Some(a) => a,
+                .None => match killi.core.jstr_opt(c, "arguments") {
+                    .Some(a) => a,
+                    .None => if wire_has(c, "input") { std.json.encode(killi.core.jget(c, "input")) } else { "" },
+                },
+            }
+            let extra_v = killi.core.jget(c, "extra_content")
+            out.push(killi.core.ToolCall {
+                id: killi.core.jstr(c, "id"),
+                name: killi.core.jstr(fobj, "name"),
+                arguments: args,
+                extra_content: if extra_v.is_null() { .None } else { .Some(extra_v) },
+            })
+        }
+        reply.tool_calls = wire_repair_call_list(out)
+    }
+    let usage = killi.core.jget(root, "usage")
+    if usage.is_object() { reply.usage = wire_openai_usage(usage) }
+    match msg {
+        .Object { keys, values } => {
+            let _ = values.len()
+            loop (i: u64 = 0) {
+                if i >= keys.len() { break }
+                let k = keys[i]
+                if k != "role" && k != "content" && k != "tool_calls" && k != "refusal" && !wire_is_reasoning_key(k) {
+                    wire_note_unread(mut reply, k)
+                }
+                continue(i + 1)
+            }
+        },
+        _ => {},
+    }
+    wire_complete_check(reply)?
+}
+
+priv fn wire_anthropic_usage(usage: std.json.Value) -> killi.core.Usage {
+    let fresh = killi.core.ju64(usage, "input_tokens", 0)
+    let written = killi.core.ju64(usage, "cache_creation_input_tokens", 0)
+    let read = killi.core.ju64(usage, "cache_read_input_tokens", 0)
+    killi.core.Usage {
+        prompt: fresh + written + read,
+        cached: read,
+        cache_reported: killi.core.jget(usage, "cache_read_input_tokens").as_u64().is_some(),
+        completion: killi.core.ju64(usage, "output_tokens", 0),
+        reasoning: 0,
+    }
+}
+
+priv fn wire_anthropic_complete(root: std.json.Value) -> killi.core.LlmReply fails { killi.core.Error } {
+    let reply = killi.core.LlmReply {}
+    if killi.core.jstr(root, "type") == "error" || !killi.core.jget(root, "error").is_null() {
+        let err = if killi.core.jget(root, "error").is_object() { killi.core.jget(root, "error") } else { root }
+        let msg = "provider error: ${wire_truncate_json(err)}"
+        fail wire_stream_error(killi.core.jstr(err, "type"), msg, .None)
+    }
+    let content = killi.core.jget(root, "content")
+    if content.is_array() {
+        for block in wire_list_vec(content) {
+            let ty = killi.core.jstr(block, "type")
+            if ty == "text" {
+                reply.text.push(killi.core.jstr(block, "text"))
+            } else if ty == "thinking" {
+                let t = killi.core.jstr(block, "thinking")
+                reply.reasoning.push(t)
+                reply.reasoning_items.push(block.clone())
+            } else if ty == "redacted_thinking" {
+                reply.reasoning_items.push(block.clone())
+            } else if ty == "tool_use" {
+                let input = killi.core.jget(block, "input")
+                reply.tool_calls.push(killi.core.ToolCall {
+                    id: killi.core.jstr(block, "id"),
+                    name: killi.core.jstr(block, "name"),
+                    arguments: if input.is_null() { "{}" } else { std.json.encode(input) },
+                    extra_content: .None,
+                })
+            }
+        }
+    }
+    if killi.core.jstr_opt(root, "stop_reason") is .Some(sr) { reply.finish_reason = .Some(wire_ant_map_stop(sr)) }
+    let usage = killi.core.jget(root, "usage")
+    if usage.is_object() { reply.usage = wire_anthropic_usage(usage) }
+    reply.tool_calls = wire_repair_call_list(reply.tool_calls)
+    wire_complete_check(reply)?
+}
+
+priv fn wire_responses_complete(root: std.json.Value) -> killi.core.LlmReply fails { killi.core.Error } {
+    let reply = killi.core.LlmReply {}
+    let status = killi.core.jstr(root, "status")
+    let rerror = killi.core.jget(root, "error")
+    if status == "failed" || !rerror.is_null() {
+        let err = if rerror.is_object() { rerror } else { root }
+        let msg = "provider error: ${wire_truncate_json(err)}"
+        fail wire_stream_error(wire_stream_code_str(err), msg, killi.core.jget(err, "code").as_u64())
+    }
+    let output = killi.core.jget(root, "output")
+    if output.is_array() {
+        for item in wire_list_vec(output) {
+            let ty = killi.core.jstr(item, "type")
+            if ty == "reasoning" {
+                let summary = killi.core.jget(item, "summary")
+                if summary.is_array() {
+                    for part in wire_list_vec(summary) {
+                        let t = killi.core.jstr(part, "text")
+                        if !t.is_empty() { reply.reasoning.push(t) }
+                    }
+                }
+                reply.reasoning_items.push(item.clone())
+            } else if ty == "message" {
+                let content = killi.core.jget(item, "content")
+                if content.is_array() {
+                    for part in wire_list_vec(content) {
+                        let pty = killi.core.jstr(part, "type")
+                        if pty == "output_text" || pty == "text" { reply.text.push(killi.core.jstr(part, "text")) }
+                        else if pty == "refusal" {
+                            let r = killi.core.jstr(part, "refusal")
+                            if !r.is_empty() { fail killi.core.Error.Refused { msg: r } }
+                        }
+                    }
+                }
+            } else if ty == "function_call" {
+                reply.tool_calls.push(killi.core.ToolCall {
+                    id: killi.core.jstr(item, "call_id"),
+                    name: killi.core.jstr(item, "name"),
+                    arguments: killi.core.jstr(item, "arguments"),
+                    extra_content: .None,
+                })
+            }
+        }
+    } else if killi.core.jstr_opt(root, "output_text") is .Some(ot) {
+        reply.text = ot
+    }
+    reply.tool_calls = wire_repair_call_list(reply.tool_calls)
+    let usage = killi.core.jget(root, "usage")
+    if usage.is_object() { reply.usage = wire_resp_usage(usage) }
+    let reason_opt = killi.core.jstr_opt(killi.core.jget(root, "incomplete_details"), "reason")
+    if status == "incomplete" || reason_opt.is_some() {
+        if reason_opt is .Some(r) {
+            if r != "max_output_tokens" {
+                if r == "content_filter" { fail killi.core.Error.Refused { msg: "response incomplete: ${r}" } }
+                fail wire_fail_invalid("response incomplete: ${r}")
+            }
+        }
+        reply.finish_reason = .Some("length")
+    } else if reply.tool_calls.len() > 0 {
+        reply.finish_reason = .Some("tool_calls")
+    } else {
+        reply.finish_reason = .Some("stop")
+    }
+    wire_complete_check(reply)?
+}
+
+priv fn wire_cc_complete(root: std.json.Value) -> killi.core.LlmReply fails { killi.core.Error } {
+    let reply = killi.core.LlmReply {}
+    let ty = killi.core.jstr(root, "type")
+    if ty.starts_with("text-") || ty.starts_with("reasoning-") || ty.starts_with("tool-") || ty == "finish" || ty == "error" {
+        let _ = apply_sse_data(.CommandCode, std.json.encode(root), mut reply, wire_noop_delta)?
+        return reply
+    }
+    if killi.core.jstr_opt(root, "text") is .Some(t) { reply.text = t }
+    let content = killi.core.jget(root, "content")
+    if content.is_str() { reply.text = content.as_str() ?? "" }
+    else if content.is_array() {
+        for part in wire_list_vec(content) {
+            let pty = killi.core.jstr(part, "type")
+            if pty == "text" { reply.text.push(killi.core.jstr(part, "text")) }
+            else if pty == "reasoning" { reply.reasoning.push(killi.core.jstr(part, "text")) }
+            else if pty == "tool-call" || pty == "tool_call" {
+                reply.tool_calls.push(killi.core.ToolCall {
+                    id: killi.core.jstr(part, "toolCallId"),
+                    name: killi.core.jstr(part, "toolName"),
+                    arguments: std.json.encode(killi.core.jget(part, "input")),
+                    extra_content: .None,
+                })
+            }
+        }
+    }
+    if reply.reasoning.len() > 0 { reply.reasoning_key = "reasoning_content" }
+    reply.tool_calls = wire_repair_call_list(reply.tool_calls)
+    if killi.core.jstr_opt(root, "finishReason") is .Some(fr) { reply.finish_reason = .Some(wire_cc_map_finish(fr)) }
+    let tu = killi.core.jget(root, "totalUsage")
+    let usage = if tu.is_object() { tu } else { killi.core.jget(root, "usage") }
+    if usage.is_object() { reply.usage = wire_cc_usage(usage) }
+    wire_complete_check(reply)?
+}
+
+pub fn parse_complete_body(protocol: killi.core.Protocol, body: str) -> killi.core.LlmReply fails { killi.core.Error } {
+    let trimmed = body.trim()
+    if trimmed.is_empty() { fail killi.core.Error.json("empty response body") }
+    let as_stream = trimmed.starts_with("data:") || trimmed.contains("\ndata:") || trimmed.contains("\r\ndata:") || (protocol is .CommandCode && trimmed.starts_with("{") && trimmed.contains("\n"))
+    if as_stream {
+        let reply = killi.core.LlmReply {}
+        for line in body.lines() {
+            let t = line.trim()
+            if t.is_empty() { continue }
+            let done = apply_sse_data(protocol, t, mut reply, wire_noop_delta)?
+            if done { break }
+        }
+        return wire_complete_check(reply)?
+    }
+    let root = std.json.Value.parse(trimmed) catch { std.json.Bad { .. } => fail killi.core.Error.json("malformed response JSON: ${wire_truncate(trimmed, 200)}") }
+    if !root.is_object() { fail killi.core.Error.json("response body is not a JSON object") }
+    match protocol {
+        .OpenAi => wire_openai_complete(root)?,
+        .Anthropic => wire_anthropic_complete(root)?,
+        .Responses => wire_responses_complete(root)?,
+        .CommandCode => wire_cc_complete(root)?,
+    }
+}

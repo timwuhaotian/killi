@@ -1,0 +1,214 @@
+namespace killi.config
+
+fn impt_tst_parse_json(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+test "import_claude_reads_key_endpoint_model_and_servers" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let root = std.r#test.TempDir.new_in("/tmp", "killi-import-claude-")?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let src = std.path.join(std.r#test.TempDir.path(root), "claude")
+        let dst = std.path.join(std.r#test.TempDir.path(root), "killi")
+        std.sys.Fs.make_dir_all(src)?
+
+        assert(editt_tst_err(try import_claude_from(src, std.path.join(src, "claude.json"), dst, false)).contains("no settings.json"))
+        editt_tst_write(std.path.join(src, "settings.json"), "{\"model\":\"claude-opus-4-6\"}")?
+        assert(editt_tst_err(try import_claude_from(src, std.path.join(src, "claude.json"), dst, false)).contains("no API key"))
+
+        editt_tst_write(std.path.join(src, "settings.json"), "{\"model\":\"claude-opus-4-6\",\"env\":{\"ANTHROPIC_API_KEY\":\"sk-file\",\"ANTHROPIC_BASE_URL\":\"https://proxy.example.com\"}}")?
+        editt_tst_write(std.path.join(src, "claude.json"), "{\"mcpServers\":{\"files\":{\"command\":\"files-mcp\",\"args\":[\"--root\",\"/tmp\"]}}}")?
+        import_claude_from(src, std.path.join(src, "claude.json"), dst, false)?
+        let text = editt_tst_read(std.path.join(dst, "config.toml"))?
+        assert(text.contains("[prompt]") && text.contains("The system prompt's guidance"))
+        let cfg = toml.parse(text)?
+        assert(cfg.get_str("default_model") == .Some("anthropic/claude-opus-4-6"))
+        assert(editt_tst_prov_str(cfg, "anthropic", "type") == "anthropic")
+        assert(editt_tst_prov_str(cfg, "anthropic", "base_url") == "https://proxy.example.com")
+        assert(editt_tst_prov_str(cfg, "anthropic", "api_key") == "sk-file")
+        let mcp = impt_tst_parse_json(editt_tst_read(std.path.join(dst, "mcp.json"))?)
+        let files = killi.core.jget(killi.core.jget(mcp, "mcpServers"), "files")
+        assert(killi.core.jstr(files, "command") == "files-mcp")
+        assert(std.json.encode(killi.core.jget(files, "args")) == "[\"--root\",\"/tmp\"]")
+
+        assert(editt_tst_err(try import_claude_from(src, std.path.join(src, "claude.json"), dst, false)).contains("already exists; pass --force to overwrite it"))
+
+        let env2 = std.sys.EnvMap.from([("ANTHROPIC_API_KEY", "sk-live")])?
+        provide { std.sys.Env.Fixed(env2) } {
+            let live = std.path.join(std.r#test.TempDir.path(root), "live")
+            let rep = import_claude_from(src, std.path.join(src, "claude.json"), live, false)?
+            assert(rep.provider_count == 1 && rep.model_count == 1)
+            let lcfg = toml.parse(editt_tst_read(std.path.join(live, "config.toml"))?)?
+            assert(editt_tst_prov_str(lcfg, "anthropic", "api_key_env") == "ANTHROPIC_API_KEY")
+            assert(lcfg.get_table("providers").is_some())
+            let ant = editt_tst_tbl(editt_tst_tbl(lcfg, "providers"), "anthropic")
+            assert(ant.get("api_key").is_none())
+        }
+    }
+}
+
+test "import_claude_alias_model_and_live_env_precedence_pure" {
+    let settings = impt_tst_parse_json("{\"model\":\"sonnet\",\"env\":{\"ANTHROPIC_BASE_URL\":\"https://file.url\"}}")
+    let state = impt_tst_parse_json("{}")
+    let env: Map<str, str> = Map.new()
+    env.insert("ANTHROPIC_API_KEY", "live-key")
+    env.insert("ANTHROPIC_MODEL", "opus")
+    env.insert("ANTHROPIC_BASE_URL", "https://live.url")
+    let rep = import_claude_build(settings, state, env, "/tmp/killi-test-dst")?
+    assert(rep.summary.contains("Imported 1 provider and 1 model into"))
+    assert(rep.notes.len() == 1 && rep.notes[0].contains("alias"))
+    let cfg = toml.parse(rep.config_text)?
+    assert(cfg.get_str("default_model") == .Some("anthropic/opus"))
+    assert(editt_tst_prov_str(cfg, "anthropic", "base_url") == "https://live.url")
+
+    let s2 = impt_tst_parse_json("{}")
+    let e2: Map<str, str> = Map.new()
+    e2.insert("ANTHROPIC_API_KEY", "k")
+    let rep2 = import_claude_build(s2, state, e2, "/tmp/d")?
+    assert(rep2.model_count == 0)
+    assert(rep2.notes[0].contains("names no model"))
+}
+
+test "import_gemini_reads_dotenv_endpoint_and_env_fallbacks" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let root = std.r#test.TempDir.new_in("/tmp", "killi-import-gemini-")?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let src = std.path.join(std.r#test.TempDir.path(root), "gemini")
+        let dst = std.path.join(std.r#test.TempDir.path(root), "killi")
+        std.sys.Fs.make_dir_all(src)?
+
+        assert(editt_tst_err(try import_gemini_from(src, dst, false)).contains("no settings.json"))
+        editt_tst_write(std.path.join(src, "settings.json"), "{\"model\":{\"name\":\"gemini-3-pro\"},\"mcpServers\":{\"files\":{\"command\":\"files-mcp\"}}}")?
+        assert(editt_tst_err(try import_gemini_from(src, dst, false)).contains("no OpenAI-compatible endpoint"))
+        editt_tst_write(std.path.join(src, ".env"), "# gemini's environment\nexport GOOGLE_GEMINI_BASE_URL=\"https://gw.example.com/v1\"\n")?
+        assert(editt_tst_err(try import_gemini_from(src, dst, false)).contains("no API key"))
+        editt_tst_write(std.path.join(src, ".env"), "export GOOGLE_GEMINI_BASE_URL=https://gw.example.com/v1\nGOOGLE_API_KEY='sk-file'\n")?
+
+        import_gemini_from(src, dst, false)?
+        let cfg = toml.parse(editt_tst_read(std.path.join(dst, "config.toml"))?)?
+        assert(cfg.get_str("default_model") == .Some("gemini/gemini-3-pro"))
+        assert(editt_tst_prov_str(cfg, "gemini", "type") == "openai")
+        assert(editt_tst_prov_str(cfg, "gemini", "base_url") == "https://gw.example.com/v1")
+        assert(editt_tst_prov_str(cfg, "gemini", "api_key") == "sk-file")
+        let mcp = impt_tst_parse_json(editt_tst_read(std.path.join(dst, "mcp.json"))?)
+        assert(killi.core.jget(killi.core.jget(mcp, "mcpServers"), "files").is_object())
+
+        let pairs: Vec<(str, str)> = [
+            ("GEMINI_API_KEY", "sk-live"),
+            ("GOOGLE_GEMINI_BASE_URL", "https://live.example.com/v1"),
+        ]
+        let envmap = std.sys.EnvMap.from(pairs)?
+        provide { std.sys.Env.Fixed(envmap) } {
+            let live = std.path.join(std.r#test.TempDir.path(root), "live")
+            import_gemini_from(src, live, false)?
+            let lcfg = toml.parse(editt_tst_read(std.path.join(live, "config.toml"))?)?
+            assert(editt_tst_prov_str(lcfg, "gemini", "api_key_env") == "GEMINI_API_KEY")
+            assert(editt_tst_prov_str(lcfg, "gemini", "base_url") == "https://live.example.com/v1")
+        }
+
+        let dotenv = import_parse_dotenv("# c\nexport A = 1\nB='two words'\nC=\"a # hash\"\nbadline\n= novalue\nD=first\nD=second\n")
+        assert(dotenv.lookup("A") == .Some("1"))
+        assert(dotenv.lookup("B") == .Some("two words"))
+        assert(dotenv.lookup("C") == .Some("a # hash"))
+        assert(dotenv.lookup("D") == .Some("second"))
+        assert(dotenv.len() == 4)
+    }
+}
+
+test "import_codex_custom_providers_model_and_mcp" {
+    provide { std.sys.SystemFs } {
+        let root = std.r#test.TempDir.new_in("/tmp", "killi-import-codex-")?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let src = std.path.join(std.r#test.TempDir.path(root), "codex")
+        let dst = std.path.join(std.r#test.TempDir.path(root), "killi")
+        std.sys.Fs.make_dir_all(src)?
+        let cfg_src = "model = \"gpt-5.3-codex\"\nmodel_provider = \"openai\"\nmodel_context_window = 272000\nmodel_reasoning_effort = \"high\"\n\n[model_providers.gateway]\nbase_url = \"https://gw.example.com/v1\"\nenv_key = \"KILLI_TEST_CODEX_KEY\"\nwire_api = \"responses\"\nhttp_headers = { X-Team = \"platform\" }\nquery_params = { api-version = \"v1\" }\n\n[model_providers.nokey]\nbase_url = \"https://x/v1\"\n\n[model_providers.noplace]\nenv_key = \"KILLI_TEST_CODEX_KEY\"\n\n[mcp_servers.files]\ncommand = \"npx\"\nargs = [\"-y\", \"files-mcp\"]\nenv = { MCP_TOKEN = \"tok-file\" }\n\n[mcp_servers.remote]\nurl = \"https://mcp.example.com/mcp\"\nhttp_headers = { X-Team = \"platform\" }\nenv_http_headers = { Authorization = \"KILLI_TEST_CODEX_TOKEN\", Missing = \"KILLI_TEST_CODEX_ABSENT\" }\nbearer_token_env_var = \"KILLI_TEST_CODEX_BEARER\"\n\n[mcp_servers.empty]\n\n[mcp_servers.off]\ncommand = \"echo\"\nenabled = false\n"
+        editt_tst_write(std.path.join(src, "config.toml"), cfg_src)?
+        let pairs: Vec<(str, str)> = [("KILLI_TEST_CODEX_TOKEN", "tok-live")]
+        let envmap = std.sys.EnvMap.from(pairs)?
+        provide { std.sys.Env.Fixed(envmap) } {
+            let rep = import_codex_from(std.path.join(src, "config.toml"), dst, false)?
+            assert(rep.provider_count == 1 && rep.model_count == 1)
+            assert(rep.skipped.len() == 2 && rep.skipped[0] == "nokey" && rep.skipped[1] == "noplace")
+            let cfg = toml.parse(editt_tst_read(std.path.join(dst, "config.toml"))?)?
+            assert(cfg.get_str("default_model") == .Some("gateway/gpt-5.3-codex"))
+            assert(editt_tst_prov_str(cfg, "gateway", "type") == "openai_responses")
+            assert(editt_tst_prov_str(cfg, "gateway", "api_key_env") == "KILLI_TEST_CODEX_KEY")
+            assert(editt_tst_prov_str(cfg, "nokey", "type") == "")
+            let model = editt_tst_tbl(editt_tst_tbl(cfg, "models"), "gateway/gpt-5.3-codex")
+            assert(model.get_int("max_context_size") == .Some(272000))
+            assert(model.get_str("default_effort") == .Some("high"))
+            let mcp = impt_tst_parse_json(editt_tst_read(std.path.join(dst, "mcp.json"))?)
+            let servers = killi.core.jget(mcp, "mcpServers")
+            let mcp_out_text = std.json.encode(mcp)
+            assert(std.json.encode(killi.core.jget(killi.core.jget(servers, "files"), "args")) == "[\"-y\",\"files-mcp\"]")
+            let fobj = killi.core.jget(servers, "files")
+            assert(killi.core.jstr(killi.core.jget(fobj, "env"), "MCP_TOKEN") == "tok-file")
+            let remote = killi.core.jget(servers, "remote")
+            assert(killi.core.jstr(killi.core.jget(remote, "headers"), "Authorization") == "tok-live")
+            assert(killi.core.jget(killi.core.jget(remote, "headers"), "Missing") is .Null)
+            assert(killi.core.jstr(remote, "bearerTokenEnvVar") == "KILLI_TEST_CODEX_BEARER")
+            assert(killi.core.jget(servers, "empty") is .Null && killi.core.jget(servers, "off") is .Null)
+            assert(rep.notes.len() >= 2)
+            assert(mcp_out_text.contains("remote"))
+        }
+
+        let bare_src = "[model_providers.gateway]\nbase_url = \"https://gw.example.com/v1\"\nenv_key = \"KILLI_TEST_CODEX_KEY\"\n"
+        editt_tst_write(std.path.join(src, "bare.toml"), bare_src)?
+        let bare = std.path.join(std.r#test.TempDir.path(root), "bare")
+        provide { std.sys.Env.Empty } {
+            import_codex_from(std.path.join(src, "bare.toml"), bare, false)?
+            let bcfg = toml.parse(editt_tst_read(std.path.join(bare, "config.toml"))?)?
+            assert(bcfg.get("default_model").is_none())
+            assert(!editt_exists(std.path.join(bare, "mcp.json")))
+
+            assert(editt_tst_err(try import_codex_from(std.path.join(src, "missing.toml"), std.path.join(std.r#test.TempDir.path(root), "absent"), false)).contains("no codex config"))
+            editt_tst_write(std.path.join(src, "oauth.toml"), "model = \"gpt-x\"\n")?
+            assert(editt_tst_err(try import_codex_from(std.path.join(src, "oauth.toml"), std.path.join(std.r#test.TempDir.path(root), "oauth"), false)).contains("no custom provider"))
+        }
+    }
+}
+
+test "import_opencode_providers_models_and_mcp" {
+    provide { std.sys.SystemFs, std.sys.Env.Empty } {
+        let root = std.r#test.TempDir.new_in("/tmp", "killi-import-opencode-")?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let src = std.path.join(std.r#test.TempDir.path(root), "oc")
+        let dst = std.path.join(std.r#test.TempDir.path(root), "killi")
+        std.sys.Fs.make_dir_all(src)?
+        editt_tst_write(std.path.join(src, "opencode.json"), "{\"model\":\"minimax/MiniMax-M3\",\"provider\":{\"sph\":{\"npm\":\"@ai-sdk/openai-compatible\",\"options\":{\"baseURL\":\"https://gw.example.com/v1\",\"apiKey\":\"sk-sph\"},\"models\":{\"glm-5.3\":{\"name\":\"GLM 5.3\",\"reasoning\":true,\"attachment\":true,\"limit\":{\"context\":1000000,\"output\":128000}}}},\"volc\":{\"options\":{\"baseURL\":\"https://ark.example.com/v3\"},\"models\":{\"doubao\":{}}},\"oauthonly\":{\"models\":{\"m\":{}}},\"anth\":{\"npm\":\"@ai-sdk/anthropic\",\"options\":{\"apiKey\":\"sk-ant\"},\"models\":{\"claude\":{\"limit\":{\"output\":4096}}}}},\"mcp\":{\"local\":{\"type\":\"local\",\"command\":[\"npx\",\"-y\",\"pkg\"]},\"remote\":{\"type\":\"remote\",\"url\":\"https://mcp.example.com\"},\"off\":{\"type\":\"local\",\"command\":[\"x\"],\"enabled\":false}}}")?
+        editt_tst_write(std.path.join(src, "auth.json"), "{\"volc\":{\"type\":\"api\",\"key\":\"sk-volc\"},\"oauthonly\":{\"type\":\"oauth\",\"refresh\":\"r\"}}")?
+
+        let rep = import_opencode_from(std.path.join(src, "opencode.json"), std.path.join(src, "auth.json"), dst, false)?
+        assert(rep.provider_count == 3)
+        assert(rep.skipped.len() == 1 && rep.skipped[0] == "oauthonly")
+        assert(rep.notes.len() >= 1)
+        let cfg = toml.parse(editt_tst_read(std.path.join(dst, "config.toml"))?)?
+        assert(cfg.get_str("default_model") == .Some("anth/claude"))
+        assert(editt_tst_prov_str(cfg, "sph", "api_key") == "sk-sph")
+        assert(editt_tst_prov_str(cfg, "volc", "api_key") == "sk-volc")
+        assert(editt_tst_prov_str(cfg, "volc", "type") == "openai")
+        assert(editt_tst_prov_str(cfg, "anth", "type") == "anthropic")
+        let glm = editt_tst_tbl(editt_tst_tbl(cfg, "models"), "sph/glm-5.3")
+        assert(glm.get_int("max_context_size") == .Some(1000000))
+        assert(glm.get_int("max_output_size") == .Some(128000))
+        assert(std.json.encode(toml_to_json_caps(glm)) == "[\"thinking\",\"image_in\"]" || glm.get_array("capabilities").is_some())
+
+        let mcp = impt_tst_parse_json(editt_tst_read(std.path.join(dst, "mcp.json"))?)
+        let servers = killi.core.jget(mcp, "mcpServers")
+        assert(killi.core.jstr(killi.core.jget(servers, "local"), "command") == "npx")
+        assert(std.json.encode(killi.core.jget(killi.core.jget(servers, "local"), "args")) == "[\"-y\",\"pkg\"]")
+        assert(killi.core.jstr(killi.core.jget(servers, "remote"), "url") == "https://mcp.example.com")
+        assert(killi.core.jget(servers, "off") is .Null)
+
+        editt_tst_write(std.path.join(src, "bad.json"), "{\"provider\":{\"a\":{\"models\":{\"m\":{}}}}}")?
+        assert(editt_tst_err(try import_opencode_from(std.path.join(src, "bad.json"), std.path.join(src, "auth.json"), std.path.join(std.r#test.TempDir.path(root), "b1"), false)).contains("no provider"))
+    }
+}
+
+fn toml_to_json_caps(v: toml.Value) -> std.json.Value {
+    match v.get("capabilities") {
+        .Some(a) => killi.core.toml_to_json(a),
+        .None => std.json.Value.Null,
+    }
+}

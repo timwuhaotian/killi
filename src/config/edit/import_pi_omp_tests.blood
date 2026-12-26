@@ -1,0 +1,105 @@
+namespace killi.config
+
+fn editt_tst_tbl_len(v: toml.Value) -> u64 {
+    match v {
+        .Table { entries } => entries.len(),
+        _ => 0,
+    }
+}
+
+test "importing_pi_carries_over_providers_models_and_default" {
+    provide { std.sys.SystemFs } {
+        let root = std.r#test.TempDir.new_in("/tmp", "killi-import-pi-")?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let src = std.path.join(std.r#test.TempDir.path(root), "pi")
+        let dst = std.path.join(std.r#test.TempDir.path(root), "killi")
+        std.sys.Fs.make_dir_all(src)?
+
+        editt_tst_write(std.path.join(src, "models.json"), "{\"providers\":{\"sph\":{\"baseUrl\":\"https://gw.example.com/v1\",\"api\":\"openai-completions\",\"apiKey\":\"sk-sph\",\"models\":[{\"id\":\"glm-5.3\",\"reasoning\":true,\"input\":[\"text\",\"image\"],\"contextWindow\":1000000,\"maxTokens\":128000}]},\"minimax\":{\"apiKey\":\"sk-mm\"},\"nokey\":{\"baseUrl\":\"https://x/v1\",\"models\":[{\"id\":\"m\"}]}}}")?
+        editt_tst_write(std.path.join(src, "models-store.json"), "{\"minimax\":{\"models\":[{\"id\":\"MiniMax-M3\",\"api\":\"anthropic-messages\",\"baseUrl\":\"https://api.minimaxi.com/anthropic\",\"reasoning\":true,\"contextWindow\":196608,\"maxTokens\":32768},{\"id\":\"MiniMax-M3-Flash\",\"baseUrl\":\"https://api.minimaxi.com/anthropic\"}]}}")?
+        editt_tst_write(std.path.join(src, "settings.json"), "{\"defaultProvider\":\"minimax\",\"defaultModel\":\"MiniMax-M3\",\"defaultThinkingLevel\":\"high\"}")?
+        let mcp_raw = "{\"mcpServers\":{\"x\":{\"command\":\"echo\"}}}\n"
+        editt_tst_write(std.path.join(src, "mcp.json"), mcp_raw)?
+
+        import_pi_from(src, dst, false)?
+        let text = editt_tst_read(std.path.join(dst, "config.toml"))?
+        let cfg = toml.parse(text)?
+        assert(cfg.get_str("default_model") == .Some("minimax/MiniMax-M3"))
+        assert(editt_tst_model_str(cfg, "minimax/MiniMax-M3", "default_effort") == "high")
+        assert(editt_tst_tbl_len(editt_tst_tbl(cfg, "providers")) == 2)
+        assert(editt_tst_prov_str(cfg, "sph", "api_key") == "sk-sph")
+        assert(editt_tst_prov_str(cfg, "sph", "base_url") == "https://gw.example.com/v1")
+        assert(editt_tst_prov_str(cfg, "minimax", "type") == "anthropic")
+        assert(editt_tst_prov_str(cfg, "minimax", "base_url") == "https://api.minimaxi.com/anthropic")
+        let glm = editt_tst_tbl(editt_tst_tbl(cfg, "models"), "sph/glm-5.3")
+        assert(glm.get_int("max_context_size") == .Some(1000000))
+        assert(glm.get_int("max_output_size") == .Some(128000))
+        match glm.get("capabilities") {
+            .Some(c) => assert(std.json.encode(killi.core.toml_to_json(c)) == "[\"thinking\",\"image_in\"]"),
+            .None => assert(false),
+        }
+        let flash = editt_tst_tbl(editt_tst_tbl(cfg, "models"), "minimax/MiniMax-M3-Flash")
+        assert(flash.get("protocol").is_none())
+        assert(editt_tst_model_str(cfg, "minimax/MiniMax-M3", "model") == "MiniMax-M3")
+        assert(editt_tst_read(std.path.join(dst, "mcp.json"))? == mcp_raw)
+        assert(text.contains("[prompt]"))
+
+        assert(editt_tst_err(try import_pi_from(std.path.join(std.r#test.TempDir.path(root), "absent"), std.path.join(std.r#test.TempDir.path(root), "d2"), false)).contains("no models.json"))
+        editt_tst_write(std.path.join(src, "only-nokey.json"), "{\"providers\":{\"n\":{\"models\":[{\"id\":\"m\"}]}}}")?
+        let bad_shape = impt_tst_parse_json("{\"providers\":{\"k\":{\"apiKey\":\"sk\"}}}")
+        assert(editt_tst_err(try import_pi_build(bad_shape, std.json.Value.Null, Option.None, Option.None, dst)).contains("no provider with an API key"))
+    }
+}
+
+test "import_pi_pure_error_and_default_fallback" {
+    let cfg1 = impt_tst_parse_json("{\"providers\":{\"k\":{\"apiKey\":\"sk\",\"models\":[{\"id\":\"m1\"}]}}}")
+    let rep = import_pi_build(cfg1, std.json.Value.Null, Option.Some("missing/alias"), Option.Some("low"), "/tmp/pi")?
+    assert(rep.mcp_is_raw_copy)
+    let t = toml.parse(rep.config_text)?
+    assert(t.get_str("default_model") == .Some("k/m1"))
+    assert(rep.notes.len() >= 1 && rep.notes[0].contains("wasn't imported"))
+    let cfg2 = impt_tst_parse_json("{\"providers\":{}}")
+    assert(editt_tst_err(try import_pi_build(cfg2, std.json.Value.Null, Option.None, Option.None, "/tmp/pi")).contains("no provider with an API key"))
+}
+
+test "importing_omp_carries_models_default_role_and_env_keys" {
+    provide { std.sys.SystemFs } {
+        let root = std.r#test.TempDir.new_in("/tmp", "killi-import-omp-")?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let src = std.path.join(std.r#test.TempDir.path(root), "omp")
+        let dst = std.path.join(std.r#test.TempDir.path(root), "killi")
+        std.sys.Fs.make_dir_all(src)?
+        editt_tst_write(std.path.join(src, "models.yml"), "# omp's models\nproviders:\n  gateway:\n    baseUrl: https://gw.example.com/v1 # the team gateway\n    api: openai-completions\n    apiKey: sk-gateway\n    headers:\n      X-Team: platform\n    models:\n      - id: glm-5.3\n        name: GLM 5.3\n        reasoning: true\n        input: [text, image]\n        cost:\n          input: 0\n          output: 0\n        contextWindow: 1000000\n        maxTokens: 128000\n      - id: fast-chat\n        contextWindow: 128000\n  envkey:\n    baseUrl: https://api.example.com/anthropic\n    apiKey: KILLI_TEST_OMP_KEY\n    models:\n    - id: claude-x\n      api: anthropic-messages\n      reasoning: true\n      maxTokens: 8192\n  cmdkey:\n    baseUrl: https://cmd.example.com/v1\n    apiKey: !op read op://vault/item/key\n    models:\n      - id: m\n  nokey:\n    baseUrl: https://x/v1\n    models:\n      - id: m\n")?
+        editt_tst_write(std.path.join(src, "config.yml"), "modelRoles:\n  default: envkey/claude-x:high, gateway/glm-5.3\n")?
+        let mcp_raw = "{\"mcpServers\":{\"x\":{\"command\":\"echo\"}}}"
+        editt_tst_write(std.path.join(src, "mcp.json"), mcp_raw)?
+
+        let envmap = std.sys.EnvMap.from([("KILLI_TEST_OMP_KEY", "sk-env")])?
+        provide { std.sys.Env.Fixed(envmap) } {
+            import_omp_from(src, dst, false)?
+            let text = editt_tst_read(std.path.join(dst, "config.toml"))?
+            let cfg = toml.parse(text)?
+            assert(cfg.get_str("default_model") == .Some("envkey/claude-x"))
+            assert(editt_tst_model_str(cfg, "envkey/claude-x", "default_effort") == "high")
+            assert(editt_tst_tbl_len(editt_tst_tbl(cfg, "providers")) == 2)
+            assert(editt_tst_prov_str(cfg, "gateway", "api_key") == "sk-gateway")
+            assert(editt_tst_prov_str(cfg, "gateway", "base_url") == "https://gw.example.com/v1")
+            assert(editt_tst_prov_str(cfg, "envkey", "api_key_env") == "KILLI_TEST_OMP_KEY")
+            assert(editt_tst_prov_str(cfg, "envkey", "type") == "anthropic")
+            let gh = editt_tst_tbl(editt_tst_tbl(cfg, "providers"), "gateway")
+            assert(editt_tst_tbl(gh, "custom_headers").get_str("X-Team") == .Some("platform"))
+            let glm = editt_tst_tbl(editt_tst_tbl(cfg, "models"), "gateway/glm-5.3")
+            assert(glm.get_int("max_context_size") == .Some(1000000))
+            assert(glm.get_int("max_output_size") == .Some(128000))
+            assert(editt_tst_tbl(editt_tst_tbl(cfg, "models"), "gateway/fast-chat").get_int("max_context_size") == .Some(128000))
+            assert(editt_tst_read(std.path.join(dst, "mcp.json"))? == mcp_raw)
+        }
+
+        let fb_cfg = impt_tst_parse_json("{\"providers\":{\"p\":{\"apiKey\":\"sk\",\"models\":[{\"id\":\"m\"},{\"id\":\"n\"}]}}}")
+        let fb_settings = impt_tst_parse_json("{\"modelRoles\":{\"default\":\"@special\"},\"defaultProvider\":\"p\",\"defaultModel\":\"n\",\"defaultThinkingLevel\":\"medium\"}")
+        let fb_rep = import_omp_build(fb_cfg, std.json.Value.Null, fb_settings, Map.new(), "/tmp/o")?
+        let fb_t = toml.parse(fb_rep.config_text)?
+        assert(fb_t.get_str("default_model") == .Some("p/n"))
+        assert(editt_tst_model_str(fb_t, "p/n", "default_effort") == "medium")
+    }
+}

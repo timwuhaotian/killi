@@ -1,0 +1,302 @@
+namespace killi.config
+
+pub fn editt_tst_err<T>(r: Result<T, killi.core.Error>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => killi.core.Error.message(e.clone()),
+    }
+}
+
+pub fn editt_tst_prov_str(t: toml.Value, prov: str, field: str) -> str {
+    let providers = t.get_table("providers") ?? toml.Value.Table { entries: [] }
+    let p = providers.get_table(prov) ?? toml.Value.Table { entries: [] }
+    p.get_str(field) ?? ""
+}
+
+pub fn editt_tst_tbl(t: toml.Value, key: str) -> toml.Value {
+    t.get_table(key) ?? toml.Value.Table { entries: [] }
+}
+
+pub fn editt_tst_model_str(t: toml.Value, alias: str, field: str) -> str {
+    let models = t.get_table("models") ?? toml.Value.Table { entries: [] }
+    let m = models.get_table(alias) ?? toml.Value.Table { entries: [] }
+    m.get_str(field) ?? ""
+}
+
+pub fn editt_tst_tmp() -> std.r#test.TempDir needs { std.sys.Fs } fails { killi.core.Error } {
+    std.r#test.TempDir.new_in("/tmp", "killi-cedit-") catch {
+        std.sys.IoError { .. } => fail killi.core.Error.io("could not create temp dir"),
+    }
+}
+
+pub fn editt_tst_write(path: str, text: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    editt_write_file(path, text)?
+}
+
+pub fn editt_tst_read(path: str) -> str needs { std.sys.Fs } fails { killi.core.Error } {
+    editt_read_file(path)?
+}
+
+test "edit_swarm_settings_are_replaced_in_place_and_kept_apart" {
+    provide { std.sys.SystemFs } {
+        let dir = editt_tst_tmp()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(std.r#test.TempDir.path(dir), "config.toml")
+        editt_tst_write(path, "# my config\n\n[agent]\nswarm = true\npeers = false # keep\n")?
+
+        edit_set_swarm(path, false)?
+        let text = editt_tst_read(path)?
+        assert(text.contains("# my config"))
+        assert(text.contains("swarm = false"))
+        assert(text.contains("peers = false # keep"))
+        let cfg = toml.parse(text)?
+        assert(editt_tst_tbl(cfg, "agent").get_bool("swarm") == .Some(false))
+
+        edit_set_swarm_parallel(path, 16)?
+        let text2 = editt_tst_read(path)?
+        let cfg2 = toml.parse(text2)?
+        assert(editt_tst_tbl(cfg2, "agent").get_int("swarm_parallel") == .Some(16))
+        assert(editt_tst_tbl(cfg2, "agent").get_bool("swarm") == .Some(false))
+
+        edit_set_swarm(path, true)?
+        let text3 = editt_tst_read(path)?
+        assert(text3.contains("swarm_parallel = 16"))
+        assert(text3.contains("swarm = true"))
+
+        let bare = std.path.join(std.r#test.TempDir.path(dir), "bare.toml")
+        editt_tst_write(bare, "default_model = \"test/model\"\n")?
+        edit_set_swarm(bare, false)?
+        assert(editt_tst_read(bare)?.contains("[agent]\nswarm = false"))
+
+        assert(edit_swarm_parallel_text("", 0)?.contains("swarm_parallel = 1"))
+        let dotted = edit_swarm_text("agent.swarm = true\n", false)?
+        assert(!dotted.contains("agent.swarm"))
+        assert(dotted.contains("[agent]\nswarm = false"))
+    }
+}
+
+test "edit_removing_models_drops_only_that_providers_stale_ones" {
+    provide { std.sys.SystemFs } {
+        let dir = editt_tst_tmp()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(std.r#test.TempDir.path(dir), "config.toml")
+        let src = "# my config\ndefault_model = \"zai/glm-5.3\"\n\n[providers.zai]\ntype = \"openai\"\napi_key = \"k\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n# keep\n[models.\"zai/glm-5.3\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\n\n# stale\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n\n# served\n[models.\"go/kept\"]\nprovider = \"go\"\nmodel = \"kept\"\n"
+        editt_tst_write(path, src)?
+        let dropped = edit_remove_models(path, "go", ["go/kept"])?
+        assert(dropped.len() == 1 && dropped[0] == "go/gone")
+        let text = editt_tst_read(path)?
+        let cfg = toml.parse(text)?
+        let models = editt_tst_tbl(cfg, "models")
+        assert(models.get("go/kept").is_some())
+        assert(models.get("go/gone").is_none())
+        assert(models.get("zai/glm-5.3").is_some())
+        assert(text.contains("# keep"))
+        assert(text.contains("\n\n# served\n[models.\"go/kept\"]"))
+
+        let again = edit_remove_models(path, "go", ["go/kept"])?
+        assert(again.len() == 0)
+        assert(editt_tst_read(path)? == text)
+    }
+}
+
+test "edit_syncing_keeps_custom_aliases_for_served_model_ids" {
+    let src = "default_model = \"zai/fast\"\n\n[providers.zai]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"zai/fast\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\nmax_context_size = 123456\n\n[models.\"zai/hidden\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\n\n[models.\"zai/old\"]\nprovider = \"zai\"\nmodel = \"glm-4.5\"\n\n[models_filter.zai]\nexclude = [\"zai/hidden\"]\n"
+    let keep = edit_kept_models_text(src, "zai", ["glm-5.3"])?
+    assert(keep.len() == 1 && keep[0] == "zai/fast")
+    let (out, dropped) = edit_remove_models_text(src, "zai", keep)?
+    assert(dropped.len() == 2 && dropped[0] == "zai/hidden" && dropped[1] == "zai/old")
+    let cfg = toml.parse(out)?
+    assert(cfg.get_str("default_model") == .Some("zai/fast"))
+    let models_tbl = editt_tst_tbl(cfg, "models")
+    let fast = editt_tst_tbl(models_tbl, "zai/fast")
+    assert(fast.get_int("max_context_size") == .Some(123456))
+
+    let src2 = "${src}\n[models_filter.other]\ninclude = [\"glm*\"]\n"
+    assert(edit_kept_models_text(src2, "zai", ["glm-5.3"])?.len() == 1)
+
+    let c = killi.core.Config { models: cfg_models_sample() }
+    let ck = edit_kept_models(c, "zai", ["glm-5.3"])
+    assert(ck.len() == 1 && ck[0] == "zai/fast")
+}
+
+fn cfg_models_sample() -> Map<str, killi.core.ModelConfig> {
+    let m: Map<str, killi.core.ModelConfig> = Map.new()
+    m.insert("zai/fast", killi.core.ModelConfig { provider: "zai", model: "glm-5.3" })
+    m.insert("zai/other", killi.core.ModelConfig { provider: "zai", model: "glm-4" })
+    m.insert("go/x", killi.core.ModelConfig { provider: "go", model: "glm-5.3" })
+    m
+}
+
+test "edit_removing_default_model_moves_to_kept_and_refuses_last" {
+    let src = "default_model = \"go/gone\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n\n[models.\"go/kept\"]\nprovider = \"go\"\nmodel = \"kept\"\n"
+    let (out, dropped) = edit_remove_models_text(src, "go", ["go/kept"])?
+    assert(dropped.len() == 1)
+    assert(toml.parse(out)?.get_str("default_model") == .Some("go/kept"))
+
+    let only = "default_model = \"go/gone\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n"
+    let msg = editt_tst_err(try edit_remove_models_text(only, "go", []))
+    assert(msg.contains("default_model"))
+    assert(msg.contains("would leave default_model"))
+}
+
+test "edit_default_backup_advisor_model_edits" {
+    let src = "# my config\ndefault_model = \"test/first\"\n\n[models.\"test/first\"]\nprovider = \"test\"\nmodel = \"first\"\n"
+    let out1 = edit_backup_model_text(src, Option.Some("test/second"))?
+    assert(out1.contains("# my config"))
+    assert(toml.parse(out1)?.get_str("backup_model") == .Some("test/second"))
+    let out2 = edit_backup_model_text(out1, Option.Some("test/first"))?
+    assert(editt_count_sub(out2, "backup_model") == 1)
+    assert(toml.parse(out2)?.get_str("backup_model") == .Some("test/first"))
+    let out3 = edit_backup_model_text(out2, Option.None)?
+    assert(!out3.contains("backup_model"))
+
+    let t1 = edit_default_model_text("default_model = \"test/first\"\n\n[models.\"test/first\"]\nprovider = \"test\"\nmodel = \"first\"\n", "test/second")?
+    assert(t1 == "default_model = \"test/second\"\n\n[models.\"test/first\"]\nprovider = \"test\"\nmodel = \"first\"\n")
+    let t2 = edit_default_model_text("[models.\"test/first\"]\nprovider = \"test\"\nmodel = \"first\"\n", "test/first")?
+    assert(t2.starts_with("default_model = \"test/first\"\n"))
+
+    let adv = edit_advisor_model_text("advisor_model = \"a/b\"\n", Option.Some("a/c"))?
+    assert(adv == "advisor_model = \"a/c\"\n")
+}
+
+pub fn editt_count_sub(haystack: str, needle: str) -> u64 {
+    haystack.split(needle).len() - 1
+}
+
+test "edit_model_effort_and_multiline_model_field" {
+    let src = "# my config\n\n[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"test/model\"]  # my model\nprovider = \"test\"\nmodel = \"model\"\ndefault_effort = \"high\"\n\n[models.\"test/other\"]\nprovider = \"test\"\nmodel = \"other\"\ndefault_effort = \"low\"\n"
+    let out = edit_model_effort_text(src, "test/model", "medium")?
+    assert(out.contains("[models.\"test/model\"]  # my model\nprovider = \"test\"\nmodel = \"model\"\ndefault_effort = \"medium\""))
+    assert(out.contains("default_effort = \"low\""))
+
+    let single_q = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.'test/model']\nprovider = \"test\"\nmodel = \"model\"\n"
+    let out2 = edit_model_effort_text(single_q, "test/model", "off")?
+    assert(out2.contains("[models.'test/model']\ndefault_effort = \"off\""))
+
+    let missing_msg = editt_tst_err(try edit_model_effort_text(src, "test/absent", "low"))
+    assert(missing_msg.contains("no [models.\"test/absent\"] table"))
+
+    let multi = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n[models.\"test/m\"]\nprovider = \"test\"\nmodel = \"m\"\ncapabilities = [\n  \"image_in\",\n  \"tool_use\",\n]\ndefault_effort = \"high\"\n"
+    let vals = toml.Value.Array { items: [toml.Value.Str { v: "thinking" }] }
+    let updated = edit_with_model_field(multi, "test/m", "capabilities", vals)?
+    assert(updated.contains("capabilities = [\"thinking\"]"))
+    assert(updated.contains("default_effort = \"high\""))
+    assert(!updated.contains("\"tool_use\","))
+    assert(edit_with_model_field(updated, "test/nope", "capabilities", vals)? == updated)
+    let notrail = edit_with_model_field("default_model = \"x\"\n", "test/m", "x", toml.Value.Int { v: 1 })?
+    assert(notrail == "default_model = \"x\"\n")
+}
+
+test "edit_advisor_removed_with_its_model_and_signout_key" {
+    let src = "# my config\nbackup_model = \"go/kept\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"go/kept\"]\nprovider = \"go\"\nmodel = \"kept\"\n\n[models.\"go/strong\"]\nprovider = \"go\"\nmodel = \"strong\"\n"
+    let t1 = edit_advisor_model_text(src, Option.Some("go/strong"))?
+    let t2 = edit_advisor_model_text(t1, Option.Some("go/strong"))?
+    assert(editt_count_sub(t2, "advisor_model") == 1)
+    let (out, dropped) = edit_remove_models_text(t2, "go", ["go/kept"])?
+    assert(dropped.len() == 1 && dropped[0] == "go/strong")
+    let cfg = toml.parse(out)?
+    assert(cfg.get("advisor_model").is_none())
+    assert(cfg.get_str("backup_model") == .Some("go/kept"))
+    assert(out.contains("# my config"))
+
+    let ksrc = "# mine\n[providers.go]\ntype = \"openai\"\napi_key = \"secret\"\nbase_url = \"u\"\n\n[providers.other]\ntype = \"openai\"\napi_key = \"keep\"\n"
+    let (kout, removed) = edit_remove_provider_key_text(ksrc, "go")?
+    assert(removed)
+    assert(!kout.contains("secret") && kout.contains("keep") && kout.contains("base_url = \"u\"") && kout.contains("# mine"))
+    let (kout2, again) = edit_remove_provider_key_text(kout, "go")?
+    assert(!again && kout2 == kout)
+
+    provide { std.sys.SystemFs } {
+        let dir = editt_tst_tmp()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let p = std.path.join(std.r#test.TempDir.path(dir), "c.toml")
+        editt_tst_write(p, ksrc)?
+        assert(edit_remove_provider_key(p, "go")?)
+        assert(!edit_remove_provider_key(p, "go")?)
+    }
+}
+
+fn editt_tst_map_to_toml(m: Map<str, toml.Value>) -> Vec<toml.Entry> {
+    let out: Vec<toml.Entry> = []
+    for k in m.keys() {
+        match m.lookup(k) {
+            .Some(v) => out.push(toml.Entry { key: k.clone(), value: v }),
+            .None => {},
+        }
+    }
+    out
+}
+
+test "edit_with_provider_fields_in_place_merge_and_key_twin" {
+    let text = "# top\n[providers.p]  # mine\ntype = \"openai\"\ntool_names.bash = \"old\"\ntool_names.keep = \"mine\"\napi_key_env = \"P_KEY\"\n\n# next\n[providers.q]\ntype = \"openai\"\napi_key = \"q\"\n"
+    let fields = editt_tst_map_to_toml(editt_tst_fields_map([
+        ("type", toml.Value.Str { v: "openai_responses" }),
+        ("tool_names", toml.Value.Table { entries: [toml.Entry { key: "bash", value: toml.Value.Str { v: "run_command" } }] }),
+        ("api_key", toml.Value.Str { v: "new" }),
+    ]))
+    let (out, changed) = edit_with_provider_fields(text, "p", fields)?
+    assert(changed.len() == 3 && changed[0] == "api_key" && changed[1] == "tool_names" && changed[2] == "type")
+    assert(out == "# top\n[providers.p]  # mine\ntype = \"openai_responses\"\ntool_names = { bash = \"run_command\", keep = \"mine\" }\napi_key = \"new\"\n\n# next\n[providers.q]\ntype = \"openai\"\napi_key = \"q\"\n")
+    let (again, none) = edit_with_provider_fields(out, "p", fields)?
+    assert(again == out && none.len() == 0)
+
+    let text2 = "[providers.p]\ntype = \"openai\"\napi_key = \"same\"\napi_key_env = \"P_KEY\"\n"
+    let f2 = editt_tst_map_to_toml(editt_tst_fields_map([
+        ("api_key", toml.Value.Str { v: "same" }),
+        ("session_header", toml.Value.Str { v: "x-session" }),
+    ]))
+    let (out2, ch2) = edit_with_provider_fields(text2, "p", f2)?
+    assert(ch2.len() == 2 && ch2[0] == "api_key" && ch2[1] == "session_header")
+    assert(out2 == "[providers.p]\nsession_header = \"x-session\"\ntype = \"openai\"\napi_key = \"same\"\n")
+
+    let msg = editt_tst_err(try edit_with_provider_fields("providers.p.type = \"openai\"\n", "p", fields))
+    assert(msg.contains("no [providers.p] table"))
+}
+
+fn editt_tst_fields_map(pairs: Vec<(str, toml.Value)>) -> Map<str, toml.Value> {
+    let m: Map<str, toml.Value> = Map.new()
+    for p in pairs { m.insert(p.0.clone(), p.1.clone()) }
+    m
+}
+
+test "edit_with_provider_fields_neighbours_multiline_prompt_and_subtables" {
+    let prompt_block = "system = '''\nYou are kil.\n[models.deep]\n[ providers.other ]\napi_key = \"not a table\"\n'''"
+    let text = "# my config\ndefault_model = \"test/model\"\nproviders.other.type = \"openai\"\nproviders.other.api_key = \"keep\"\n\n[ providers.test ]  # spaces and a comment\ntype = \"openai\"\napi_key_env = \"KILLI_TEST_ABSENT_KEY\"\n\n[models.\"test/model\"]  # my model\nprovider = \"test\"\nmodel = \"model\"\n\n[prompt]\n${prompt_block}\n\n[providers.second]\ntype = \"openai\"\napi_key = \"keep2\"\nbase_url = \"https://second.example\"\n"
+    let fields: Vec<toml.Entry> = [toml.Entry { key: "api_key", value: toml.Value.Str { v: "sk-pasted" } }]
+    let (edited, changed) = edit_with_provider_fields(text, "test", fields)?
+    assert(changed.len() == 1 && changed[0] == "api_key")
+    let cfg = toml.parse(edited)?
+    assert(editt_tst_prov_str(cfg, "test", "api_key") == "sk-pasted")
+    assert(editt_tst_prov_str(cfg, "test", "api_key_env") == "")
+    assert(editt_tst_prov_str(cfg, "other", "api_key") == "keep")
+    assert(editt_tst_prov_str(cfg, "second", "api_key") == "keep2")
+    assert(edited.contains("[ providers.test ]  # spaces and a comment\ntype = \"openai\"\napi_key = \"sk-pasted\""))
+    assert(!edited.contains("api_key_env"))
+    assert(edited.contains("[prompt]\n${prompt_block}"))
+    assert(edited.contains("[models.\"test/model\"]  # my model"))
+
+    let (nochange, _) = edit_with_provider_fields(edited, "test", fields)?
+    assert(nochange == edited)
+
+    let sub = "[providers.p]\ntype = \"openai\"\n[providers.p.tool_names]\nb = \"2\"\n# keep comment\n"
+    let sub_fields: Vec<toml.Entry> = [toml.Entry { key: "tool_names", value: toml.Value.Table { entries: [toml.Entry { key: "a", value: toml.Value.Str { v: "9" } }] } }]
+    let (sub_out, _) = edit_with_provider_fields(sub, "p", sub_fields)?
+    assert(editt_tst_tbl(editt_tst_tbl(editt_tst_tbl(toml.parse(sub_out)?, "providers"), "p"), "tool_names").get_str("b") == .Some("2"))
+    assert(sub_out.contains("tool_names = { a = \"9\", b = \"2\" }"))
+    assert(sub_out.contains("# keep comment"))
+    assert(!sub_out.contains("[providers.p.tool_names]"))
+    let _ = toml.parse(sub_out)?
+}
+
+test "edit_upsert_and_remove_model_alias" {
+    let base = "default_model = \"p/a\"\n\n[providers.p]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"p/a\"]\nprovider = \"p\"\nmodel = \"a\"\n"
+    let added = edit_upsert_model_text(base, "p/b", "p", "b-1")?
+    assert(added.contains("[models.\"p/b\"]"))
+    assert(editt_tst_model_str(toml.parse(added)?, "p/b", "model") == "b-1")
+    let updated = edit_upsert_model_text(added, "p/b", "p", "b-2")?
+    assert(editt_tst_model_str(toml.parse(updated)?, "p/b", "model") == "b-2")
+    assert(editt_count_sub(updated, "[models.\"p/b\"]") == 1)
+    let removed = edit_remove_model_alias_text(updated, "p/b")?
+    assert(!removed.contains("[models.\"p/b\"]"))
+    assert(editt_tst_tbl(toml.parse(removed)?, "models").get("p/a").is_some())
+}

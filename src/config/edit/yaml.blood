@@ -1,0 +1,276 @@
+namespace killi.config
+
+struct ImptyLine {
+    indent: u64,
+    line_no: u64,
+    text: str,
+}
+
+pub fn import_parse_yaml(text: str) -> std.json.Value fails { killi.core.Error } {
+    impty_parse_labeled(text, "config.yaml")?
+}
+
+pub fn import_parse_yaml_labeled(text: str, label: str) -> std.json.Value fails { killi.core.Error } {
+    impty_parse_labeled(text, label)?
+}
+
+fn impty_parse_labeled(text: str, label: str) -> std.json.Value fails { killi.core.Error } {
+    let lines: Vec<ImptyLine> = []
+    let raws = text.lines()
+    loop (at: u64 = 0) {
+        if at >= raws.len() { break }
+        let line_no = at + 1
+        let line = impty_strip_comment(raws[at].trim_end())
+        if line.trim().is_empty() { continue(at + 1) }
+        if line.trim() == "---" {
+            if lines.len() == 0 { continue(at + 1) }
+            fail killi.core.Error.invalid("YAML in ${label} has more than one document (line ${line_no})")
+        }
+        let b: [u8] = line
+        let spaces: u64 = 0
+        while spaces < b.len && b[spaces] == ' ' { spaces += 1 }
+        if spaces >= b.len || editt_find_opt(line, "\t").is_some() {
+            fail killi.core.Error.invalid("YAML in ${label} indents with tabs (line ${line_no})")
+        }
+        lines.push(ImptyLine { indent: spaces, line_no: line_no, text: line[spaces..].clone().trim_end() })
+        continue(at + 1)
+    }
+    if lines.len() == 0 { return std.json.Value.Null }
+    let first_line_no = lines[0].line_no
+    let pair = impty_yaml_block(lines, 0, lines[0].indent) catch {
+        e => fail killi.core.Error.invalid("${killi.core.Error.message(e)} in ${label}"),
+    }
+    let value = pair.0
+    let used = pair.1
+    if used != lines.len() {
+        fail killi.core.Error.invalid("could not read the YAML in ${label} past line ${first_line_no}")
+    }
+    value
+}
+
+pub fn import_read_yaml(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { killi.core.Error } {
+    let present = if editt_exists(path) { path.clone() } else { impty_with_yaml_ext(path) }
+    match editt_read_file_opt(present)? {
+        .Some(text) => .Some(impty_parse_labeled(text, present)?),
+        .None => .None,
+    }
+}
+
+fn impty_with_yaml_ext(path: str) -> str {
+    let b: [u8] = path
+    let name_start: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= b.len { break }
+        if b[i] == '/' { name_start = i + 1 }
+        continue(i + 1)
+    }
+    let dot: Option<u64> = .None
+    loop (j: u64 = name_start + 1) {
+        if j >= b.len { break }
+        if b[j] == '.' { dot = .Some(j) }
+        continue(j + 1)
+    }
+    match dot {
+        .Some(d) => "${path[..d]}.yaml",
+        .None => "${path}.yaml",
+    }
+}
+
+fn impty_strip_comment(line: str) -> str {
+    let b: [u8] = line
+    let len = b.len
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < len {
+        let c = b[i]
+        if quote == '"' && c == '\\' {
+            i += 1
+        } else if (quote == '"' && c == '"') || (quote == '\'' && c == '\'') {
+            quote = 0
+        } else if quote == 0 {
+            if c == '"' || c == '\'' {
+                quote = c
+            } else if c == '#' && (i == 0 || b[i - 1] == ' ') {
+                return line[..i].clone()
+            }
+        }
+        i += 1
+    }
+    line.clone()
+}
+
+fn impty_yaml_block(lines: Vec<ImptyLine>, start: u64, indent: u64) -> (std.json.Value, u64) fails { killi.core.Error } {
+    let text = lines[start].text
+    if text.starts_with("- ") || text == "-" {
+        return impty_yaml_sequence(lines, start, indent)?
+    }
+    if impty_yaml_key(text).is_some() {
+        return impty_yaml_mapping(lines, start, indent)?
+    }
+    (impty_yaml_scalar(text)?, start + 1)
+}
+
+fn impty_yaml_mapping(lines: Vec<ImptyLine>, start: u64, indent: u64) -> (std.json.Value, u64) fails { killi.core.Error } {
+    let map: Map<str, std.json.Value> = Map.new()
+    let i = start
+    while i < lines.len() && lines[i].indent == indent {
+        let kv = match impty_yaml_key(lines[i].text) {
+            .Some(k) => k,
+            .None => fail killi.core.Error.invalid("expected a `key:` at line ${lines[i].line_no}"),
+        }
+        i += 1
+        let value = if kv.1.is_empty() {
+            let pair = impty_yaml_nested(lines, i, indent)?
+            i = pair.1
+            pair.0
+        } else {
+            impty_yaml_scalar(kv.1)?
+        }
+        map.insert(kv.0, value)
+    }
+    (editt_jmap_to_obj(map), i)
+}
+
+fn impty_yaml_nested(lines: Vec<ImptyLine>, i: u64, indent: u64) -> (std.json.Value, u64) fails { killi.core.Error } {
+    if i >= lines.len() { return (std.json.Value.Null, i) }
+    let next = lines[i].indent
+    let text = lines[i].text
+    if next > indent {
+        return impty_yaml_block(lines, i, next)?
+    } else if next == indent && (text.starts_with("- ") || text == "-") {
+        return impty_yaml_sequence(lines, i, indent)?
+    }
+    (std.json.Value.Null, i)
+}
+
+fn impty_yaml_sequence(lines: Vec<ImptyLine>, start: u64, indent: u64) -> (std.json.Value, u64) fails { killi.core.Error } {
+    let items: Vec<std.json.Value> = []
+    let i = start
+    while i < lines.len() && lines[i].indent == indent && (lines[i].text.starts_with("- ") || lines[i].text == "-") {
+        let line_no = lines[i].line_no
+        let text = lines[i].text
+        let inner = indent + 2
+        i += 1
+        let head = text[1..].clone().trim_start()
+        if head.is_empty() {
+            let pair = impty_yaml_nested(lines, i, indent)?
+            items.push(pair.0)
+            i = pair.1
+        } else if impty_yaml_key(head).is_some() {
+            let block: Vec<ImptyLine> = [ImptyLine { indent: inner, line_no: line_no, text: head }]
+            while i < lines.len() && lines[i].indent >= inner {
+                block.push(ImptyLine { indent: lines[i].indent, line_no: lines[i].line_no, text: lines[i].text.clone() })
+                i += 1
+            }
+            let pair = impty_yaml_mapping(block, 0, inner)?
+            items.push(pair.0)
+        } else {
+            items.push(impty_yaml_scalar(head)?)
+        }
+    }
+    (editt_json_array(items), i)
+}
+
+fn impty_yaml_key(line: str) -> Option<(str, str)> {
+    if line.starts_with("[") || line.starts_with("{") || line.starts_with("\"") || line.starts_with("'") {
+        return .None
+    }
+    let b: [u8] = line
+    let len = b.len
+    let i: u64 = 0
+    while i < len {
+        if b[i] == ':' && (i + 1 == len || b[i + 1] == ' ') {
+            let key = line[..i]
+            if key.is_empty() || impty_key_bad_chars(key) { return .None }
+            return .Some((key.clone(), line[i + 1..].clone().trim_start()))
+        }
+        i += 1
+    }
+    .None
+}
+
+fn impty_key_bad_chars(key: str) -> bool {
+    let b: [u8] = key
+    for c in b {
+        if c == ' ' || c == ',' || c == '[' || c == ']' || c == '{' || c == '}' { return true }
+    }
+    false
+}
+
+fn impty_parse_i64_opt(s: str) -> Option<i64> {
+    let n = std.text.parse_i64(s) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(n)
+}
+
+fn impty_parse_f64_opt(s: str) -> Option<f64> {
+    let n = std.num.parse_f64(s) catch { std.Malformed { .. } => return .None }
+    .Some(n)
+}
+
+fn impty_yaml_scalar(text: str) -> std.json.Value fails { killi.core.Error } {
+    let t0 = text.trim()
+    let t: str = if t0.starts_with("&") {
+        let after = t0[1..]
+        match editt_find_opt(after, " ") {
+            .Some(at) => after[at + 1..].clone().trim_start(),
+            .None => "",
+        }
+    } else { t0.clone() }
+    if t.is_empty() { return std.json.Value.Null }
+    let first = t.byte(0)
+    if first == '*' || first == '|' || first == '>' {
+        let cstr = t[..1].clone()
+        fail killi.core.Error.invalid("unsupported YAML scalar starting `${cstr}`")
+    }
+    if first == '"' {
+        return std.json.Value.parse(t) catch {
+            std.json.Bad { .. } => fail killi.core.Error.invalid("bad quoted string `${t}`"),
+        }
+    }
+    if first == '\'' && t.len() >= 2 && t.ends_with("'") {
+        let inner_s = t[1..t.len() - 1].clone()
+        return std.json.Value.Str { value: inner_s.replace("''", "'") }
+    }
+    if first == '[' && t.ends_with("]") {
+        let inner = t[1..t.len() - 1].clone().trim()
+        if inner.is_empty() { return editt_json_array([]) }
+        let vals: Vec<std.json.Value> = []
+        for part in inner.split(",") {
+            vals.push(impty_yaml_scalar(part)?)
+        }
+        return editt_json_array(vals)
+    }
+    if first == '{' && t.ends_with("}") {
+        let inner = t[1..t.len() - 1].clone().trim()
+        let map: Map<str, std.json.Value> = Map.new()
+        if !inner.is_empty() {
+            for entry in inner.split(",") {
+                let colon = match editt_find_opt(entry, ":") {
+                    .Some(c) => c,
+                    .None => fail killi.core.Error.invalid("bad flow mapping `${t}`"),
+                }
+                let kv = impty_yaml_scalar(entry[..colon])?
+                let ks = match kv { .Str { value: s } => s.clone(), _ => std.json.encode(kv) }
+                let vv = impty_yaml_scalar(entry[colon + 1..])?
+                map.insert(ks, vv)
+            }
+        }
+        return editt_jmap_to_obj(map)
+    }
+    if t == "null" || t == "Null" || t == "NULL" || t == "~" { return std.json.Value.Null }
+    if t == "true" || t == "True" || t == "TRUE" { return std.json.Value.Bool { value: true } }
+    if t == "false" || t == "False" || t == "FALSE" { return std.json.Value.Bool { value: false } }
+    match impty_parse_i64_opt(t) {
+        .Some(n) => return std.json.Value.from_i64(n),
+        .None => {},
+    }
+    if t.contains(".") || t.contains("e") || t.contains("E") {
+        if !t.starts_with("+") && !t.starts_with(".") {
+            match impty_parse_f64_opt(t) {
+                .Some(f) => return std.json.Value.from_f64(f),
+                .None => {},
+            }
+        }
+    }
+    std.json.Value.Str { value: t }
+}

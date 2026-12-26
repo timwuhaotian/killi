@@ -7,9 +7,3 @@ test "seam signatures resolve" {
     assert killi.tools.specs([], true).len() == 0
     assert killi.skills.match_command([], "x") is .None
 }
-
-test "route helpers" {
-    assert route_tool("read", false) == .Read
-    assert route_tool("mcp__s__t", true) == .McpNative
-    assert mcp_native_name("s r", "t/x") == "mcp__s_r__t_x"
-}

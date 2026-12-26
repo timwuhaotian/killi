@@ -1,0 +1,163 @@
+namespace killi.llm
+
+test "wire responses sse assembles calls usage reasoning and origin" {
+    let m = wire_tmodel(.Responses)
+    m.alias = "m"
+    let events = [
+        r#"{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"grep"}}"#,
+        r#"{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"pattern\":"}"#,
+        r#"{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","arguments":"{\"pattern\":\"x\"}"}}"#,
+        r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","encrypted_content":"e"}}"#,
+        r#"{"type":"response.completed","response":{"usage":{"input_tokens":50,"input_tokens_details":{"cached_tokens":40},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":2}}}}"#,
+    ]
+    let r = killi.core.LlmReply {}
+    let finished = false
+    for ev in events {
+        let f = apply_sse_for_model(m, ev, mut r, wire_noop_delta)?
+        if f { finished = true }
+    }
+    assert(finished)
+    assert(r.tool_calls.len() == 1)
+    assert(r.tool_calls[0].id == "c1")
+    assert(r.tool_calls[0].arguments == r#"{"pattern":"x"}"#)
+    assert(r.reasoning_items.len() == 1)
+    assert(r.reasoning_items[0].get("killi_origin")?.as_str() == .Some("m"))
+    assert(r.finish_reason == .Some("tool_calls"))
+    assert(r.usage.prompt == 50 && r.usage.cached == 40 && r.usage.cache_reported && r.usage.completion == 7 && r.usage.reasoning == 2)
+    assert(r.reasoning_key == "")
+}
+
+test "wire responses sse cached flag variants and default args" {
+    let u1 = wire_t_sse_all(.Responses, [r#"{"type":"response.completed","response":{"usage":{"input_tokens":50,"output_tokens":7}}}"#])?
+    assert(!u1.usage.cache_reported && u1.usage.cached == 0 && u1.usage.prompt == 50)
+    let u2 = wire_t_sse_all(.Responses, [r#"{"type":"response.completed","response":{"usage":{"input_tokens_details":{"cached_tokens":0}}}}"#])?
+    assert(u2.usage.cache_reported && u2.usage.cached == 0)
+    let u3 = wire_t_sse_all(.Responses, [r#"{"type":"response.completed","response":{}}"#])?
+    assert(!u3.usage.cache_reported)
+
+    let r = wire_t_sse_all(.Responses, [
+        r#"{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"read"}}"#,
+        r#"{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"c1","name":"read"}}"#,
+        r#"{"type":"response.completed","response":{"usage":{}}}"#,
+    ])?
+    assert(r.tool_calls[0].arguments == "{}")
+}
+
+test "wire responses sse refusals incomplete and failures" {
+    let r1 = killi.core.LlmReply {}
+    assert(wire_t_refused(try apply_sse_data(.Responses, r#"{"type":"response.refusal.delta","delta":"cannot help"}"#, mut r1, wire_noop_delta)))
+
+    let r2 = killi.core.LlmReply {}
+    assert(wire_t_refused(try apply_sse_data(.Responses, r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"content_filter"}}}"#, mut r2, wire_noop_delta)))
+    let r3 = killi.core.LlmReply {}
+    assert((try apply_sse_data(.Responses, r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"internal_error"}}}"#, mut r3, wire_noop_delta)).is_err())
+
+    let ok = wire_t_sse_all(.Responses, [r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#])?
+    assert(ok.finish_reason == .Some("length"))
+
+    for ev in [
+        r#"{"type":"response.failed","response":{"error":{"code":"context_length_exceeded","message":"no"}}}"#,
+        r#"{"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"limit"}}}"#,
+        r#"{"type":"error","error":{"code":"rate_limit_exceeded","message":"slow"}}"#,
+    ] {
+        let rx = killi.core.LlmReply {}
+        assert((try apply_sse_data(.Responses, ev, mut rx, wire_noop_delta)).is_err())
+    }
+}
+
+test "wire responses sse output text and summary deltas" {
+    let r = wire_t_sse_all(.Responses, [
+        r#"{"type":"response.reasoning_summary_text.delta","delta":"sum "}"#,
+        r#"{"type":"response.reasoning_summary_text.delta","delta":"more"}"#,
+        r#"{"type":"response.output_text.delta","delta":"Hello"}"#,
+        r#"{"type":"response.output_text.delta","delta":" world"}"#,
+        r#"{"type":"response.completed","response":{"usage":{}}}"#,
+    ])?
+    assert(r.reasoning == "sum more")
+    assert(r.text == "Hello world")
+    assert(r.finish_reason == .Some("stop"))
+}
+
+test "wire commandcode sse full stream assembly and usage" {
+    let r = wire_t_sse_all(.CommandCode, [
+        r#"{"type":"start"}"#,
+        r#"{"type":"reasoning-start","id":"reasoning-0"}"#,
+        r#"{"type":"reasoning-delta","id":"reasoning-0","text":"hmm"}"#,
+        r#"{"type":"reasoning-end","id":"reasoning-0"}"#,
+        r#"{"type":"text-start","id":"txt-0"}"#,
+        r#"{"type":"text-delta","id":"txt-0","text":"reading "}"#,
+        r#"{"type":"tool-input-start","id":"c1","toolName":"read"}"#,
+        r#"{"type":"tool-input-delta","id":"c1","delta":"{\"path\":"}"#,
+        r#"{"type":"tool-input-end","id":"c1"}"#,
+        r#"{"type":"tool-call","toolCallId":"c1","toolName":"read","input":{"path":"a"}}"#,
+        r#"{"type":"text-end","id":"txt-0"}"#,
+        r#"{"type":"finish","finishReason":"tool-calls","totalUsage":{"inputTokens":50,"inputTokenDetails":{"cacheReadTokens":5},"outputTokens":7,"outputTokenDetails":{"reasoningTokens":2}}}"#,
+    ])?
+    assert(r.text == "reading ")
+    assert(r.reasoning == "hmm")
+    assert(r.reasoning_key == "reasoning_content")
+    assert(r.tool_calls.len() == 1)
+    assert(r.tool_calls[0].arguments == r#"{"path":"a"}"#)
+    assert(r.finish_reason == .Some("tool_calls"))
+    assert(r.usage.prompt == 50 && r.usage.cached == 5 && r.usage.completion == 7 && r.usage.reasoning == 2)
+    assert(r.usage.cache_reported)
+}
+
+test "wire commandcode sse tool-call reconciliation and finish-step continuation" {
+    let r = killi.core.LlmReply {}
+    let d1 = apply_sse_data(.CommandCode, r#"{"type":"tool-input-delta","id":"c1","delta":""}"#, mut r, wire_noop_delta)?
+    assert(!d1)
+    let _ = apply_sse_data(.CommandCode, r#"{"type":"tool-call","toolCallId":"c2","toolName":"read","input":{"a":1}}"#, mut r, wire_noop_delta)?
+    assert(r.tool_calls[0].arguments == r#"{"a":1}"#)
+    let extra = apply_sse_data(.CommandCode, r#"{"type":"tool-call","toolCallId":"c2","toolName":"read","input":{"a":1,"b":2}}"#, mut r, wire_noop_delta)?
+    assert(!extra)
+    assert(r.tool_calls[0].arguments == r#"{"a":1}"#)
+    let r_part = killi.core.LlmReply {}
+    let _ = apply_sse_data(.CommandCode, r#"{"type":"tool-input-delta","id":"c3","delta":"{\"a\":"}"#, mut r_part, wire_noop_delta)?
+    let _ = apply_sse_data(.CommandCode, r#"{"type":"tool-call","toolCallId":"c3","toolName":"read","input":{"a":9}}"#, mut r_part, wire_noop_delta)?
+    assert(r_part.tool_calls[0].arguments == r#"{"a":9}"#)
+
+    let r2 = killi.core.LlmReply {}
+    let step_done = apply_sse_data(.CommandCode, r#"{"type":"finish-step","finishReason":"stop","usage":{"inputTokens":3,"outputTokens":1}}"#, mut r2, wire_noop_delta)?
+    assert(!step_done)
+    assert(r2.usage.prompt == 3)
+    let fin_done = apply_sse_data(.CommandCode, r#"{"type":"finish","finishReason":"end","totalUsage":{"inputTokens":10,"outputTokens":4}}"#, mut r2, wire_noop_delta)?
+    assert(fin_done)
+    assert(r2.finish_reason == .Some("stop") && r2.usage.prompt == 10)
+
+    let r3 = killi.core.LlmReply {}
+    assert(apply_sse_data(.CommandCode, r#"{"type":"finish","finishReason":"content-filter"}"#, mut r3, wire_noop_delta)? == true)
+    assert(r3.finish_reason == .Some("content-filter"))
+
+    let err_r = killi.core.LlmReply {}
+    assert((try apply_sse_data(.CommandCode, r#"{"type":"error","message":"premium_credits_exhausted"}"#, mut err_r, wire_noop_delta)).is_err())
+    let abort_r = killi.core.LlmReply {}
+    assert((try apply_sse_data(.CommandCode, r#"{"type":"abort"}"#, mut abort_r, wire_noop_delta)).is_err())
+}
+
+test "wire sse tool name mapping helper for runtime" {
+    let m = wire_tmodel(.Anthropic)
+    m.tool_names = wire_tmap([("web_search", "search_web")])
+    let r = killi.core.LlmReply {}
+    for ev in [
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c2","name":"search_web"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+        r#"{"type":"message_stop"}"#,
+    ] {
+        let _ = apply_sse_for_model(m, ev, mut r, wire_noop_delta)?
+    }
+    assert(r.tool_calls[0].name == "web_search")
+
+    let o = wire_tmodel(.OpenAi)
+    o.tool_names = wire_tmap([("bash", "run_command")])
+    let ro = killi.core.LlmReply {}
+    for ev in [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"run_command","arguments":"{}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        "[DONE]",
+    ] {
+        let _ = apply_sse_for_model(o, ev, mut ro, wire_noop_delta)?
+    }
+    assert(ro.tool_calls[0].name == "bash")
+}

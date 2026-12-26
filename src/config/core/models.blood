@@ -1,0 +1,335 @@
+namespace killi.config
+
+pub struct NewModel {
+    pub id: str = ""
+    pub protocol: Option<str> = .None
+    pub base_url: Option<str> = .None
+    pub context: Option<u64> = .None
+    pub output: Option<u64> = .None
+    pub images: bool = false
+    pub thinking: bool = false
+    pub tools: bool = false
+    pub more_capabilities: Vec<str> = []
+    pub capabilities: killi.core.CapabilityPatch = killi.core.CapabilityPatch {}
+    pub display: Option<str> = .None
+    pub default_effort: Option<str> = .None
+    pub efforts: Vec<str> = []
+}
+
+pub struct Additions {
+    pub name: str = ""
+    pub tag: str = ""
+    pub provider: Map<str, toml.Value> = Map.new()
+    pub models: Vec<NewModel> = []
+    pub comment: str = ""
+}
+
+pub struct Added {
+    pub path: str = ""
+    pub provider: str = ""
+    pub aliases: Vec<str> = []
+    pub repaired: Vec<str> = []
+    pub starts_on: Option<str> = .None
+    pub dropped: Vec<str> = []
+    pub notes: Vec<str> = []
+}
+
+pub fn Added.repair_note(a: Added) -> Option<str> {
+    if a.repaired.is_empty() { return .None }
+    .Some("Repaired [providers.${a.provider}]: set ${std.text.join(a.repaired, ", ")}.")
+}
+
+pub fn Added.report(a: Added) -> str {
+    let out = if a.aliases.is_empty() {
+        "Its models are already in ${a.path}."
+    } else {
+        "Added to ${a.path}: ${std.text.join(a.aliases, ", ")}."
+    }
+    if Added.repair_note(a) is .Some(note) { out.push("\n${note}") }
+    if !a.dropped.is_empty() {
+        out.push("\nNo longer served, removed: ${std.text.join(a.dropped, ", ")}.")
+    }
+    for note in a.notes { out.push("\n${note.clone()}") }
+    if !a.aliases.is_empty() {
+        if a.starts_on is .Some(default) {
+            if capc_has_name(a.aliases, default) {
+                out.push("\nkilli starts on `${default}`; /model picks another.")
+            } else {
+                out.push("\nPick a tool-capable model with /model.")
+            }
+        } else {
+            out.push("\nPick a tool-capable model with /model.")
+        }
+    }
+    out
+}
+
+pub fn kept_models(cfg: killi.core.Config, provider: str, served: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let keys: Vec<str> = []
+    for k in cfg.models.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    for alias in keys {
+        let model = match cfg.models.lookup(alias) { .Some(m) => m, .None => continue }
+        if model.provider == provider && capc_has_name(served, model.model) && model_allowed(cfg, alias) {
+            out.push(alias.clone())
+        }
+    }
+    out
+}
+
+fn cfgc_catalog_patch(m: NewModel) -> killi.core.CapabilityPatch {
+    let always = capc_has_name(m.more_capabilities, "always_thinking")
+    let base = killi.core.CapabilityPatch {
+        tool_use: .Some(m.tools),
+        image_in: .Some(m.images),
+        thinking: .Some(m.thinking),
+        always_thinking: .Some(always),
+    }
+    cap_patch_overlay(base, m.capabilities)
+}
+
+fn cfgc_capability_names(caps: killi.core.Capabilities, more: Vec<str>) -> Vec<str> {
+    let names: Vec<str> = []
+    if caps.image_in { names.push("image_in") }
+    if caps.thinking { names.push("thinking") }
+    if caps.tool_use { names.push("tool_use") }
+    for n in more { names.push(n.clone()) }
+    if !caps.tool_use { names.push("tool_use_unsupported") }
+    if !caps.thinking { names.push("thinking_unsupported") }
+    if caps.always_thinking && !capc_has_name(names, "always_thinking") { names.push("always_thinking") }
+    names
+}
+
+fn cfgc_catalog_cap_names(m: NewModel) -> Vec<str> {
+    let dynamic = cfgc_catalog_patch(m)
+    let base = killi.core.Capabilities {}
+    let caps = base.patch(dynamic)
+    let names = cfgc_capability_names(caps, m.more_capabilities)
+    if dynamic.fast is .Some(fs) {
+        let suffix = match fs { .Supported => "supported", .Unsupported => "unsupported", .Unknown => "unknown" }
+        names.push("fast_${suffix}")
+    }
+    if dynamic.persistent is .Some(ps) {
+        let suffix = match ps { .Supported => "supported", .Unsupported => "unsupported", .Unknown => "unknown" }
+        names.push("persistent_${suffix}")
+    }
+    names
+}
+
+fn cfgc_user_cap_names(catalog_names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in catalog_names {
+        let patch = cap_patch_from_names([name.clone()])
+        if patch.fast.is_none() && patch.persistent.is_none() { out.push(name.clone()) }
+    }
+    out
+}
+
+fn cfgc_names_to_array(names: Vec<str>) -> toml.Value {
+    let items: Vec<toml.Value> = []
+    for s in names { items.push(.Str { v: s.clone() }) }
+    .Array { items }
+}
+
+fn cfgc_catalog_cap_value(m: NewModel) -> toml.Value {
+    cfgc_names_to_array(cfgc_catalog_cap_names(m))
+}
+
+fn cfgc_user_cap_value(m: NewModel) -> toml.Value {
+    cfgc_names_to_array(cfgc_user_cap_names(cfgc_catalog_cap_names(m)))
+}
+
+fn cfgc_model_cap_names_from_toml(v: toml.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        .Array { items } => {
+            for item in items {
+                match item {
+                    .Str { v: s } => out.push(s.clone()),
+                    _ => {},
+                }
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+fn cfgc_find_our_provider(cfg: killi.core.Config, tag: str) -> Option<str> {
+    if tag.is_empty() { return .None }
+    let names: Vec<str> = []
+    for k in cfg.providers.keys_view() { names.push(k.clone()) }
+    names.sort()
+    for name in names {
+        if cfg.providers.lookup(name) is .Some(p) {
+            if cfgc_additions_ours(tag, p) { return .Some(name.clone()) }
+        }
+    }
+    .None
+}
+
+fn cfgc_provider_block_toml(name: str, provider: Map<str, toml.Value>) -> str {
+    let out = "[providers.${cfgc_toml_key(name)}]\n"
+    let keys: Vec<str> = []
+    for k in provider.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    for k in keys {
+        if provider.lookup(k) is .Some(v) {
+            out.push("${cfgc_toml_key(k)} = ${cfgc_toml_inline(v)}\n")
+        }
+    }
+    out
+}
+
+fn cfgc_models_block_toml(entries: Vec<(str, Vec<(str, toml.Value)>)>) -> str {
+    let blocks: Vec<str> = []
+    for (alias, fields) in entries {
+        let lines: Vec<str> = []
+        for (k, v) in fields {
+            lines.push("${cfgc_toml_key(k)} = ${cfgc_toml_inline(v)}")
+        }
+        blocks.push("[models.${cfgc_toml_key(alias)}]\n${std.text.join(lines, "\n")}\n")
+    }
+    std.text.join(blocks, "\n")
+}
+
+fn cfgc_model_entry_fields(provider_name: str, m: NewModel) -> Vec<(str, toml.Value)> {
+    let fields: Vec<(str, toml.Value)> = []
+    fields.push(("provider", .Str { v: provider_name.clone() }))
+    fields.push(("model", .Str { v: m.id.clone() }))
+    if m.protocol is .Some(p) { fields.push(("protocol", .Str { v: p.clone() })) }
+    if m.base_url is .Some(u) { fields.push(("base_url", .Str { v: u.clone() })) }
+    if m.context is .Some(c) { fields.push(("max_context_size", .Int { v: c.to_i64() })) }
+    if m.output is .Some(o) { fields.push(("max_output_size", .Int { v: o.to_i64() })) }
+    fields.push(("catalog_capabilities", cfgc_catalog_cap_value(m)))
+    fields.push(("capabilities", cfgc_user_cap_value(m)))
+    if m.display is .Some(d) { fields.push(("display_name", .Str { v: d.clone() })) }
+    if m.default_effort is .Some(de) { fields.push(("default_effort", .Str { v: de.clone() })) }
+    if !m.efforts.is_empty() {
+        let items: Vec<toml.Value> = []
+        for s in m.efforts { items.push(.Str { v: s.clone() }) }
+        fields.push(("support_efforts", .Array { items }))
+    }
+    fields
+}
+
+pub fn with_models(text: str, additions: Additions) -> (str, str, bool, Vec<str>) fails { killi.core.Error } {
+    let config = parse_toml_config(text) catch {
+        e => fail killi.core.Error.invalid("invalid config: ${e.message()}")
+    }
+    let existing_name = cfgc_find_our_provider(config, additions.tag)
+    let name = match existing_name {
+        .Some(n) => n.clone(),
+        .None => {
+            let candidate = additions.name.clone()
+            let idx: u64 = 2
+            while config.providers.contains(candidate) {
+                candidate = "${additions.name}-${idx}"
+                idx += 1
+            }
+            candidate
+        },
+    }
+    let synced = text.clone()
+    let root = toml.parse(text) catch {
+        toml.Error { .. } => fail killi.core.Error.invalid("invalid config"),
+    }
+    for m in additions.models {
+        let alias = "${name}/${m.id}"
+        if config.models.contains(alias) {
+            if root.get("models") is .Some(mt) {
+                if mt.get(alias) is .Some(me) {
+                    let user_names = if me.get("capabilities") is .Some(cval) { cfgc_model_cap_names_from_toml(cval) } else { [] }
+                    let cat_names = if me.get("catalog_capabilities") is .Some(cv) { cfgc_model_cap_names_from_toml(cv) } else { [] }
+                    let expected = cfgc_user_cap_names(cat_names)
+                    let managed = std.text.join(user_names, "\u{1}") == std.text.join(expected, "\u{1}")
+                    synced = with_model_field(synced, alias, "catalog_capabilities", cfgc_catalog_cap_value(m))?
+                    if managed {
+                        synced = with_model_field(synced, alias, "capabilities", cfgc_user_cap_value(m))?
+                    }
+                }
+            }
+        }
+    }
+    let config2 = parse_toml_config(synced)?
+    let out_entries: Vec<(str, Vec<(str, toml.Value)>)> = []
+    let added: Vec<str> = []
+    let root_added: Vec<str> = []
+    for m in additions.models {
+        let alias = "${name}/${m.id}"
+        if config2.models.contains(alias) { continue }
+        let fields = cfgc_model_entry_fields(name, m)
+        let base_caps = killi.core.Capabilities {}
+        let caps = base_caps.patch(cfgc_catalog_patch(m))
+        if capabilities_supports(caps, .Root) { root_added.push(alias.clone()) }
+        out_entries.push((alias.clone(), fields))
+        added.push(alias)
+    }
+    if added.is_empty() && existing_name.is_some() {
+        return (synced, name, true, added)
+    }
+    let prefix = ""
+    if config2.default_model.is_none() && !root_added.is_empty() {
+        for cand in root_added {
+            if model_allowed(config2, cand) {
+                prefix = "default_model = ${toml.format_toml_string(cand)}\n"
+                break
+            }
+        }
+    }
+    let out = "${prefix}${synced}"
+    if !out.is_empty() && !out.ends_with("\n") { out.push("\n") }
+    out.push("\n# ${additions.comment}\n")
+    if existing_name.is_none() {
+        out.push("${cfgc_provider_block_toml(name, additions.provider)}\n")
+    }
+    if !out_entries.is_empty() {
+        out.push(cfgc_models_block_toml(out_entries))
+    }
+    parse_toml_config(out) catch {
+        e => fail killi.core.Error.invalid("adding the models would break the config: ${e.message()}")
+    }
+    (out, name, existing_name.is_some(), added)
+}
+
+pub fn with_additions(text: str, additions: Additions) -> (str, str, Vec<str>, Vec<str>) fails { killi.core.Error } {
+    let (synced, name, existed, added) = with_models(text, additions)?
+    if !existed { return (synced, name, added, []) }
+    let (out, raw_repaired) = with_provider_fields(synced, name, additions.provider)?
+    let repaired: Vec<str> = []
+    for field in raw_repaired {
+        if field != "api_key" && field != "api_key_env" { repaired.push(field.clone()) }
+    }
+    (out, name, added, repaired)
+}
+
+pub fn add_models(additions: Additions) -> Added needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let dir = killi.core.killi_home()
+    let path = std.path.join(dir, "config.toml")
+    let text = killi.core.read_text_opt(path)
+    let (out, name, added, repaired) = with_additions(text ?? "", additions)?
+    match text {
+        .Some(old) => {
+            if old != out {
+                cfgc_write_file(path, out)?
+            }
+        },
+        .None => {
+            std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail killi.core.Error.io("could not create ${dir}") }
+            cfgc_write_file(path, "${out}${config_prompt_section()}")?
+        },
+    }
+    let config = parse_toml_config(out)?
+    let starts_on: Option<str> = match config.default_model {
+        .Some(d) => { if capc_has_name(added, d) { Option.Some(d.clone()) } else { Option.None } },
+        .None => Option.None,
+    }
+    Added {
+        path,
+        provider: name,
+        aliases: added,
+        repaired,
+        starts_on,
+    }
+}
