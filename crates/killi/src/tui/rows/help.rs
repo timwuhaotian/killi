@@ -74,14 +74,13 @@ pub(in crate::tui) fn placeholder(busy: bool) -> &'static str {
     }
 }
 
-pub(in crate::tui) fn rule(label: Option<&str>, width: usize) -> String {
+pub(in crate::tui) fn rule(label: Option<&str>, width: usize, ink: Sgr) -> String {
     match label {
-        None => format!("{RULE}{}{RESET}", "─".repeat(width)),
-        Some("") => format!("{RULE}{}{RESET}", "─".repeat(width)),
+        None | Some("") => format!("{ink}{}{RESET}", "─".repeat(width)),
         Some(label) => {
             let rest = width.saturating_sub(text::width(label) + 4);
             format!(
-                "{RULE}── {BOLD}{label}{RESET}{RULE} {}{RESET}",
+                "{ink}── {BOLD}{label}{RESET}{ink} {}{RESET}",
                 "─".repeat(rest)
             )
         }

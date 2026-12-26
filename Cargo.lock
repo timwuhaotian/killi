@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "killi"
-version = "0.16.6"
+version = "0.16.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -213,8 +213,10 @@ impl App {
                 .get()
                 .then_some("plan mode · Shift+Tab leaves it"),
         };
+        let plan = self.controls.plan.get();
+        let rule_ink = if plan { LAGOON } else { RULE };
         space(&mut rows);
-        rows.push(fit(&rule(mode, width), width));
+        rows.push(fit(&rule(mode, width, rule_ink), width));
         let known = |name: &str| {
             self.entries
                 .iter()
@@ -222,6 +224,8 @@ impl App {
         };
         let prompt = if shell.is_some() {
             format!("{LAGOON}${RESET} ")
+        } else if plan {
+            format!("{LAGOON}❯{RESET} ")
         } else {
             format!("{FIN}❯{RESET} ")
         };
@@ -240,7 +244,8 @@ impl App {
                 input[cursor_row].push_str(&island);
             }
         } else if let Some(hint) = self.placeholder() {
-            input[0] = fit(&format!("{FIN}❯{RESET} {hint}"), width);
+            let ink = if plan { LAGOON } else { FIN };
+            input[0] = fit(&format!("{ink}❯{RESET} {hint}"), width);
         }
         let first = self
             .input_first
@@ -259,7 +264,7 @@ impl App {
             total,
         };
         let mut cursor = (top + cursor_row - first, cursor_col);
-        rows.push(rule(mode.map(|_| ""), width));
+        rows.push(rule(mode.map(|_| ""), width, rule_ink));
         let modal = self.picker.is_some() || self.asking.is_some();
         let room = (self.height - 1)
             .saturating_sub(rows.len() - top + 4 + usize::from(modal))

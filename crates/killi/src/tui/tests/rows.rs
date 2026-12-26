@@ -827,3 +827,30 @@ fn a_question_of_three_lines_renders_three_rows() {
         "{wrapped:?}"
     );
 }
+
+#[test]
+fn plan_mode_highlights_the_input_border() {
+    let mut app = test_app();
+    app.width = 80;
+    app.height = 24;
+    let plain = app.live().0;
+    assert!(plain.iter().any(|r| r.starts_with(&format!("{RULE}──"))));
+
+    app.controls.plan.set(true);
+    let planned = app.live().0;
+    assert!(
+        planned
+            .iter()
+            .any(|r| { r.starts_with(&format!("{LAGOON}── {BOLD}plan mode")) })
+    );
+    assert!(
+        planned
+            .iter()
+            .any(|r| r == &format!("{LAGOON}{}{RESET}", "─".repeat(80)))
+    );
+    assert!(
+        planned
+            .iter()
+            .any(|r| r.starts_with(&format!("{LAGOON}❯{RESET}")))
+    );
+}

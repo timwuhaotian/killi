@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.7 — 2026-12-26
+
+- Plan mode now highlights the prompt's top and bottom borders and `❯` marker in teal, so an active plan session is obvious at a glance.
+
 ## 0.16.6 — 2026-12-26
 
 - Status words shimmer again. The banner’s highlight sweeps across each word, even when the terminal is too narrow to show the planet.
