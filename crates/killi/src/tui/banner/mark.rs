@@ -1,14 +1,22 @@
 use super::{RESET, color, gradient, is_light, truecolor};
 
-const MOST_ROWS: usize = 28;
+const MOST_ROWS: usize = 20;
 
 const LEAST_ROWS: usize = 7;
 
 const PULSE: f32 = 0.9;
 
-const RADIUS: f32 = 0.94;
-const TWINKLE: f32 = 0.08;
-const FLASH: f32 = 0.92;
+const RADIUS: f32 = 0.58;
+const RING_INNER: f32 = 1.3;
+const RING_OUTER: f32 = 1.62;
+const RING_FLAT: f32 = 0.4;
+const RING_TILT: f32 = 0.12;
+const RING_BACK: f32 = 0.7;
+const RING_WEIGHT: f32 = 3.0;
+const TWINKLE: f32 = 0.16;
+const FLASH: f32 = 0.7;
+const GLINT: f32 = 0.6;
+const SPECULAR: f32 = 0.55;
 
 type Rgb = [f32; 3];
 
@@ -76,6 +84,7 @@ pub fn mark(seconds: f32, click: Option<Click>, rows: usize, columns: usize) -> 
 struct Dot {
     normal: Rgb,
     base: Rgb,
+    ring: bool,
     phase: f32,
     rate: f32,
     flashes: bool,
@@ -88,43 +97,69 @@ struct Dots {
 
 impl Dots {
     fn at(click: Option<Click>, height: usize, width: usize) -> Self {
-        let scale = height.min(width) as f32 * 0.5 * RADIUS;
+        let half = height.min(width) as f32 * 0.5;
+        let scale = half * RADIUS;
+        let outer = RING_OUTER.min((half - 1.0) / scale);
         let push = click.map_or(0.0, |click| push(click.since));
+        let (tilt_sin, tilt_cos) = RING_TILT.sin_cos();
         let mut dots = vec![None; height * width];
         for row in 0..height {
             for column in 0..width {
                 let x = (column as f32 + 0.5 - width as f32 / 2.0) / scale;
                 let y = (height as f32 / 2.0 - row as f32 - 0.5) / scale;
                 let distance = x * x + y * y;
-                if distance > 1.0 {
+                let ring = ring(x, y, outer, tilt_sin, tilt_cos);
+                let on_ring = ring.is_some_and(|(_, front)| front || distance > 1.0);
+                if distance > 1.0 && !on_ring {
                     continue;
                 }
-                let z = (1.0 - distance).sqrt();
-                let normal = [x, y, z];
-                let light = (-0.42 * x + 0.58 * y + 0.70 * z).clamp(0.0, 1.0);
-                let cell_column = column / 2;
-                let cell_row = row / 4;
-                let mosaic_x = ((2 * cell_column + 1) as f32 - width as f32 / 2.0) / scale;
-                let mosaic_y = (height as f32 / 2.0 - (4 * cell_row + 2) as f32) / scale;
-                let mosaic_z = (1.0 - mosaic_x * mosaic_x - mosaic_y * mosaic_y)
-                    .max(0.0)
-                    .sqrt();
-                let patch = noise([mosaic_x * 3.2, mosaic_y * 3.2, mosaic_z * 3.2]);
-                let grain = hash([cell_column as f32, cell_row as f32, 11.0]);
-                let tone =
-                    (((0.08 + 0.84 * patch + 0.08 * grain) * 5.0).floor() / 4.0).clamp(0.0, 1.0);
-                let base = palette(tone);
-                let shaded = if !is_light() && tone > 0.6 {
-                    mix(base, [176.0, 232.0, 232.0], 0.55)
-                } else if !is_light() && tone < 0.4 {
-                    mix(base, [12.0, 20.0, 30.0], 0.65)
-                } else {
-                    base
+                let mut base = match ring {
+                    Some((radius, front)) if on_ring => {
+                        let across = ((radius - RING_INNER) / (RING_OUTER - RING_INNER))
+                            .clamp(0.0, 1.0);
+                        let grain = hash([column as f32, row as f32, 19.0]);
+                        let tone = mix(
+                            palette(0.75),
+                            [238.0, 234.0, 220.0],
+                            0.55 + 0.2 * grain - 0.3 * across,
+                        );
+                        let shade = if front { 1.0 } else { RING_BACK };
+                        std::array::from_fn(|i| tone[i] * shade * if is_light() { 0.75 } else { 1.0 })
+                    }
+                    _ => {
+                        let z = (1.0 - distance).sqrt();
+                        let light = (-0.42 * x + 0.58 * y + 0.70 * z).clamp(0.0, 1.0);
+                        let cell_column = column / 2;
+                        let cell_row = row / 4;
+                        let mosaic_x = ((2 * cell_column + 1) as f32 - width as f32 / 2.0) / scale;
+                        let mosaic_y = (height as f32 / 2.0 - (4 * cell_row + 2) as f32) / scale;
+                        let mosaic_z = (1.0 - mosaic_x * mosaic_x - mosaic_y * mosaic_y)
+                            .max(0.0)
+                            .sqrt();
+                        let patch = noise([mosaic_x * 3.2, mosaic_y * 3.2, mosaic_z * 3.2]);
+                        let grain = hash([cell_column as f32, cell_row as f32, 11.0]);
+                        let tone = (((0.08 + 0.84 * patch + 0.08 * grain) * 5.0).floor() / 4.0)
+                            .clamp(0.0, 1.0);
+                        let base = palette(tone);
+                        let shaded = if !is_light() && tone > 0.6 {
+                            mix(base, [176.0, 232.0, 232.0], 0.55)
+                        } else if !is_light() && tone < 0.4 {
+                            mix(base, [12.0, 20.0, 30.0], 0.65)
+                        } else {
+                            base
+                        };
+                        let lit = std::array::from_fn(|i| {
+                            let value = shaded[i] * (0.4 + 0.6 * light);
+                            if is_light() { value * 0.82 } else { value }
+                        });
+                        mix(lit, [255.0; 3], SPECULAR * light.powi(6))
+                    }
                 };
-                let mut base = std::array::from_fn(|i| {
-                    let value = shaded[i] * (0.55 + 0.45 * light);
-                    if is_light() { value * 0.82 } else { value }
-                });
+                let normal = if on_ring {
+                    [0.0, 0.0, 1.0]
+                } else {
+                    [x, y, (1.0 - distance).sqrt()]
+                };
                 if click.is_some() {
                     let side = click.map_or(0.0, |click| click.side);
                     let sweep = ((x + 1.0) * 0.5 - (side + 1.0) * 0.25).abs();
@@ -137,9 +172,10 @@ impl Dots {
                 dots[row * width + column] = Some(Dot {
                     normal,
                     base,
+                    ring: on_ring,
                     phase: seed * std::f32::consts::TAU,
                     rate: 1.4 + hash([cluster[0], cluster[1], 53.0]) * 2.8,
-                    flashes: hash([cluster[0], cluster[1], 71.0]) < TWINKLE,
+                    flashes: !on_ring && hash([cluster[0], cluster[1], 71.0]) < TWINKLE,
                 });
             }
         }
@@ -159,16 +195,31 @@ impl Dots {
                 } else {
                     0.0
                 };
-                let rim = (1.0 - dot.normal[2]).powi(3) * 0.22;
-                let lit = (pulse * 0.85 + rim).clamp(0.0, 1.0);
-                let highlight = palette(0.82 + 0.18 * dot.normal[1].abs());
+                let rim = (1.0 - dot.normal[2]).powi(3) * 0.3;
+                let lit = (pulse + rim).clamp(0.0, 1.0);
+                let highlight = mix(
+                    palette(0.82 + 0.18 * dot.normal[1].abs()),
+                    [255.0; 3],
+                    GLINT,
+                );
                 let rgb = mix(dot.base, highlight, lit);
-                sum = std::array::from_fn(|i| sum[i] + rgb[i]);
-                count += 1.0;
+                let weight = if dot.ring { RING_WEIGHT } else { 1.0 };
+                sum = std::array::from_fn(|i| sum[i] + rgb[i] * weight);
+                count += weight;
             }
         }
         (count > 0.0).then(|| ('█', sum.map(|channel| channel / count)))
     }
+}
+
+fn ring(x: f32, y: f32, outer: f32, tilt_sin: f32, tilt_cos: f32) -> Option<(f32, bool)> {
+    let wide = x * tilt_cos + y * tilt_sin;
+    let deep = -x * tilt_sin + y * tilt_cos;
+    let radius = (wide * wide + (deep / RING_FLAT).powi(2)).sqrt();
+    if radius < RING_INNER || radius > outer {
+        return None;
+    }
+    Some((radius, deep < 0.0))
 }
 
 fn push(since: f32) -> f32 {

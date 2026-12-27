@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.9 — 2026-12-27
+
+- The idle planet is smaller and now wears a tilted ring, bright where it passes in front of the planet and dim behind it. Its highlights are stronger: a sunlit glint, a brighter rim and more frequent twinkles.
+
 ## 0.16.8 — 2026-12-27
 
 - The fresh-session center mark is now a static pixel-planet mosaic with sparse, randomly timed local highlights. Clicking it casts a brief flare across the pressed side instead of pushing or rotating the old turning K.
