@@ -2508,15 +2508,19 @@ fn the_planet_fills_a_fresh_sessions_blank_rows_until_a_prompt_is_sent() {
             (app.width - place.columns) / 2,
             "width {width}"
         );
-        assert_eq!(place.row, 0, "width {width}");
+        assert!(place.row + place.rows <= rows.len(), "width {width}");
         assert!(place.column + place.columns <= app.width, "width {width}");
         assert!(
-            rows.iter().any(|row| unstyled(row).contains('█')),
+            rows.iter()
+                .any(|row| unstyled(row).contains(['█', '▀', '▄'])),
             "width {width}: {rows:?}"
         );
         app.content_rows = 22;
         assert!(
-            app.live().0.iter().all(|row| !unstyled(row).contains('█')),
+            app.live()
+                .0
+                .iter()
+                .all(|row| !unstyled(row).contains(['█', '▀', '▄'])),
             "no room, no planet"
         );
         app.content_rows = 2;
@@ -2524,7 +2528,8 @@ fn the_planet_fills_a_fresh_sessions_blank_rows_until_a_prompt_is_sent() {
         let (rows, _, _) = app.live();
         assert!(app.idle_mark.is_none());
         assert!(
-            rows.iter().all(|row| !unstyled(row).contains('█')),
+            rows.iter()
+                .all(|row| !unstyled(row).contains(['█', '▀', '▄'])),
             "{rows:?}"
         );
     }
