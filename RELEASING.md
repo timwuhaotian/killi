@@ -42,7 +42,9 @@ Linux `install.sh` and `killi update` fail closed (their binary and hash are not
 3. Copy all three binaries and `latest.toml` into `releases/`, verify the hashes against
    `latest.toml`, and commit and push to `main`.
 4. Move the release tag to this completing commit (`killi update` on Linux reads
-   `refs/tags/vX.Y.Z`): `git tag -f vX.Y.Z && git push -f origin vX.Y.Z`.
+   `refs/tags/vX.Y.Z`): `git tag -f vX.Y.Z && git push -f origin vX.Y.Z`. After moving a tag,
+   `raw.githubusercontent.com/.../refs/tags/...` can keep serving the old tree for a few
+   minutes; check that URL serves the Linux hashes before calling Linux updates verified.
 
 The push of `releases/latest.toml` runs the **GitHub release** workflow: it checks each binary
 named in `latest.toml`, uploads the listed files (with `--clobber` when the page's assets
