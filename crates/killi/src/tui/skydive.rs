@@ -57,8 +57,20 @@ impl Panel {
             .truncate(false)
             .write(true)
             .open(lock)?;
-        only.try_lock()
-            .map_err(|_| anyhow::anyhow!("Skydive is already open in another killi session."))?;
+        let mut waited = 0;
+        loop {
+            match only.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if waited < 120 => {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    waited += 15;
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    anyhow::bail!("Skydive is already open in another killi session.");
+                }
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+            }
+        }
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
