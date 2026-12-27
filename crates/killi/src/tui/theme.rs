@@ -81,6 +81,7 @@ impl App {
                 "working",
                 "",
                 "1.2k out",
+                None,
                 width,
             ));
         }

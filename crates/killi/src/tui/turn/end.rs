@@ -22,6 +22,7 @@ impl App {
         self.spinner = 0;
         self.turn_out_base = self.status.completion;
         self.streamed_bytes = 0;
+        self.stream_started = None;
         self.later_noted = false;
         self.last_end = None;
     }
@@ -35,6 +36,7 @@ impl App {
         self.aside = None;
         self.retry = None;
         self.streamed_bytes = 0;
+        self.settle_stream();
         self.busy = None;
     }
 
@@ -169,11 +171,42 @@ impl App {
         }
     }
 
+    pub(in crate::tui) fn note_streamed(&mut self, bytes: u64) {
+        if self.busy.is_none() {
+            return;
+        }
+        if self.stream_started.is_none() {
+            self.stream_started = Some(Instant::now());
+        }
+        self.streamed_bytes += bytes;
+    }
+
+    fn settle_stream(&mut self) {
+        if let Some(started) = self.stream_started.take() {
+            self.session_stream += started.elapsed();
+        }
+    }
+
+    pub(in crate::tui) fn session_tps(&self) -> Option<u64> {
+        let elapsed = self.session_stream
+            + self.stream_started.map_or(Duration::ZERO, |started| started.elapsed());
+        if elapsed < Duration::from_secs(1) {
+            return None;
+        }
+        let tokens = self.session_out + self.streamed_bytes.saturating_add(3) / 4;
+        if tokens == 0 {
+            return None;
+        }
+        Some((tokens as f64 / elapsed.as_secs_f64()).round() as u64)
+    }
+
     pub(in crate::tui) fn add_usage(&mut self, usage: &Usage, main: bool) {
         self.status.prompt += usage.prompt;
         self.status.cached += usage.cached;
         self.status.completion += usage.completion;
         if main {
+            self.settle_stream();
+            self.session_out += usage.completion;
             self.status.context = usage.prompt;
 
             self.streamed_bytes = 0;
@@ -189,6 +222,9 @@ impl App {
     }
 
     fn reset_usage(&mut self) {
+        self.stream_started = None;
+        self.session_out = 0;
+        self.session_stream = Duration::ZERO;
         self.status.prompt = 0;
         self.status.cached = 0;
         self.status.completion = 0;

@@ -1171,6 +1171,27 @@ fn the_working_island_counts_output_as_it_streams_and_settles_on_usage() {
 }
 
 #[test]
+fn session_tps_averages_settled_and_streaming_output_over_stream_time() {
+    let mut app = test_app();
+    assert_eq!(app.session_tps(), None, "nothing streamed yet");
+    app.session_out = 100;
+    app.session_stream = Duration::from_secs(2);
+    assert_eq!(app.session_tps(), Some(50));
+    app.begin_busy();
+    app.on_agent(Event::Text("x".repeat(40)));
+    app.stream_started = Some(Instant::now() - Duration::from_secs(2));
+    assert_eq!(app.session_tps(), Some(27), "(100 + ~10) / 4s");
+    app.on_agent(Event::Usage(Usage {
+        prompt: 10,
+        cached: 0,
+        cache_reported: true,
+        completion: 25,
+        reasoning: 0,
+    }));
+    assert_eq!(app.session_tps(), Some(31), "125 out over ~4s, stream settled");
+}
+
+#[test]
 fn a_successful_tool_line_uses_its_icon_in_lagoon() {
     let mut app = test_app();
     app.tool_line(

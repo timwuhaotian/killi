@@ -5,6 +5,10 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.17.1 — 2026-12-27
+
+- The working island shows the session's average tokens per second beside the output count, once a second of generation has been streamed.
+
 ## 0.17.0 — 2026-12-27
 
 - Releases are built for macOS Apple silicon, macOS Intel, Linux x64 and Linux arm64 by a tag-triggered GitHub Actions workflow. Binaries are GitHub Release assets, not files in git.

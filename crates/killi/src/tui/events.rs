@@ -11,9 +11,7 @@ impl App {
         }
         match event {
             Event::Text(text) => {
-                if self.busy.is_some() {
-                    self.streamed_bytes += text.len() as u64;
-                }
+                self.note_streamed(text.len() as u64);
                 let text = if self.last_kind == Kind::Text {
                     text.as_str()
                 } else {
@@ -43,9 +41,7 @@ impl App {
                 }
             }
             Event::Reasoning(delta) => {
-                if self.busy.is_some() {
-                    self.streamed_bytes += delta.len() as u64;
-                }
+                self.note_streamed(delta.len() as u64);
                 let clean = self.reasoning.push(&delta);
                 match &mut self.thinking {
                     Some((_, buffer)) => buffer.push_str(&clean),
@@ -60,6 +56,7 @@ impl App {
                 self.retry = Some((attempt, Instant::now() + wait));
 
                 self.streamed_bytes = 0;
+                self.stream_started = None;
                 let discarded = self.flush_partial();
                 self.thinking = None;
                 let _ = self.reasoning.finish();
@@ -77,6 +74,7 @@ impl App {
 
             Event::Discard { reason } => {
                 self.streamed_bytes = 0;
+                self.stream_started = None;
                 self.flush_partial();
                 self.thinking = None;
                 let _ = self.reasoning.finish();
@@ -151,9 +149,7 @@ impl App {
                 }
             }
             Event::ToolDelta(bytes) => {
-                if self.busy.is_some() {
-                    self.streamed_bytes += bytes as u64;
-                }
+                self.note_streamed(bytes as u64);
             }
             Event::Usage(usage) => self.add_usage(&usage, true),
             Event::Todos(mut todos) => {

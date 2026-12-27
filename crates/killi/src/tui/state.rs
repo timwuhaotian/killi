@@ -264,6 +264,9 @@ pub(super) struct App {
     pub(super) turn_out_base: u64,
 
     pub(super) streamed_bytes: u64,
+    pub(super) stream_started: Option<Instant>,
+    pub(super) session_out: u64,
+    pub(super) session_stream: Duration,
     pub(super) controls: Controls,
     pub(super) spinner: usize,
     pub(super) exit_armed: Option<Instant>,

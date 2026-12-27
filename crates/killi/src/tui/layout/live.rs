@@ -132,6 +132,7 @@ impl App {
                     action,
                     &detail,
                     &self.turn_out(),
+                    self.session_tps(),
                     width,
                 ));
             }

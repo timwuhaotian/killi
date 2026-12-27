@@ -14,6 +14,7 @@ pub(in crate::tui) fn working_row(
     action: &str,
     detail: &str,
     out: &str,
+    tps: Option<u64>,
     width: usize,
 ) -> String {
     let time = clock(elapsed);
@@ -22,7 +23,10 @@ pub(in crate::tui) fn working_row(
     let compact_width = text::width(&compact);
     let mut island = banner::working_island(frame, action, width.saturating_sub(compact_width));
     let room = width.saturating_sub(text::width(&island));
-    let output = format!(" {TOKENS}{out}{RESET}");
+    let output = match tps {
+        Some(tps) => format!(" {TOKENS}{out} · {tps} tps{RESET}"),
+        None => format!(" {TOKENS}{out}{RESET}"),
+    };
     let full = format!(
         "{output}{}{time} {FAINT}·{RESET}{key} {DIM}to interrupt{RESET}",
         dot()
