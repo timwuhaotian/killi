@@ -115,8 +115,8 @@ impl Dots {
                 }
                 let mut base = match ring {
                     Some((radius, front)) if on_ring => {
-                        let across = ((radius - RING_INNER) / (RING_OUTER - RING_INNER))
-                            .clamp(0.0, 1.0);
+                        let across =
+                            ((radius - RING_INNER) / (RING_OUTER - RING_INNER)).clamp(0.0, 1.0);
                         let grain = hash([column as f32, row as f32, 19.0]);
                         let tone = mix(
                             palette(0.75),
@@ -124,7 +124,9 @@ impl Dots {
                             0.55 + 0.2 * grain - 0.3 * across,
                         );
                         let shade = if front { 1.0 } else { RING_BACK };
-                        std::array::from_fn(|i| tone[i] * shade * if is_light() { 0.75 } else { 1.0 })
+                        std::array::from_fn(|i| {
+                            tone[i] * shade * if is_light() { 0.75 } else { 1.0 }
+                        })
                     }
                     _ => {
                         let z = (1.0 - distance).sqrt();

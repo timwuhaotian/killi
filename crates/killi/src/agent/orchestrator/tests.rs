@@ -216,7 +216,14 @@ async fn a_failing_orchestrator_is_dropped_for_the_session_and_the_turn_goes_on(
     let entries = advisor::tests::log_advisor_entries(&agent);
     assert_eq!(entries[0]["is_error"], json!(true));
     assert_eq!(entries[0]["stage"], json!("plan"));
-    assert!(entries[0]["error"].as_str().unwrap().contains("insufficient credit"), "{}", entries[0]);
+    assert!(
+        entries[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("insufficient credit"),
+        "{}",
+        entries[0]
+    );
     let logged_messages: Vec<Value> = std::fs::read_to_string(&agent.session.log_path)
         .unwrap()
         .lines()
@@ -224,7 +231,10 @@ async fn a_failing_orchestrator_is_dropped_for_the_session_and_the_turn_goes_on(
         .filter(|entry| entry["type"] == "message")
         .map(|entry| entry["message"].clone())
         .collect();
-    assert_eq!(Value::Array(logged_messages), Value::Array((*agent.messages).clone()));
+    assert_eq!(
+        Value::Array(logged_messages),
+        Value::Array((*agent.messages).clone())
+    );
     let report = crate::session::load_reported(&agent.session.log_path).unwrap();
     assert_eq!(report.skipped, 0);
 }
@@ -405,7 +415,14 @@ async fn a_tool_only_orchestrator_answer_is_reported_and_dropped() {
     assert_eq!(entries[0]["prompt"], 90_000);
     assert_eq!(entries[0]["completion"], 33);
     assert_eq!(entries[0]["is_error"], true);
-    assert!(entries[0]["error"].as_str().unwrap().contains("tool call instead of text"), "{}", entries[0]);
+    assert!(
+        entries[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("tool call instead of text"),
+        "{}",
+        entries[0]
+    );
     assert!(
         seen.borrow()
             .iter()

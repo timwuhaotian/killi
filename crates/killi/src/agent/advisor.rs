@@ -69,11 +69,15 @@ fn advisor_log_reason(reason: &str) -> String {
     let mut cursor = 0;
     while cursor < flat.len() {
         let rest = &lower[cursor..];
-        let mut hit: Option<(usize, usize, bool)> = rest.find(BEARER).map(|rel| (cursor + rel, BEARER.len(), false));
+        let mut hit: Option<(usize, usize, bool)> = rest
+            .find(BEARER)
+            .map(|rel| (cursor + rel, BEARER.len(), false));
         for key in KEYS {
             let mut from = cursor;
             while from < lower.len() {
-                let Some(rel) = lower[from..].find(key) else { break };
+                let Some(rel) = lower[from..].find(key) else {
+                    break;
+                };
                 let at = from + rel;
                 let mut i = at + key.len();
                 let bytes = lower.as_bytes();
@@ -106,9 +110,7 @@ fn advisor_log_reason(reason: &str) -> String {
                 }
             }
             if let Some(q) = flat[vstart..].chars().next() {
-                if q == '\\'
-                    && matches!(flat[vstart + 1..].chars().next(), Some('"' | '\''))
-                {
+                if q == '\\' && matches!(flat[vstart + 1..].chars().next(), Some('"' | '\'')) {
                     vstart += 2;
                 } else if q == '"' || q == '\'' {
                     vstart += q.len_utf8();
@@ -118,7 +120,9 @@ fn advisor_log_reason(reason: &str) -> String {
         out.push_str(&flat[cursor..vstart]);
         let tail = &flat[vstart..];
         let vlen = tail
-            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '%' | '+' | '/' | '=')))
+            .find(|c: char| {
+                !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '%' | '+' | '/' | '='))
+            })
             .unwrap_or(tail.len());
         if vlen == 0 {
             cursor = vstart;

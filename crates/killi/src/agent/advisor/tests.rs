@@ -117,14 +117,14 @@ fn an_advisor_entry_logs_cached_as_null_when_no_cache_count_came() {
         Duration::ZERO,
         None,
     );
-    agent.account_advisor(Stage::Review, "strong", None, Duration::ZERO, Some("HTTP 429 rate limit"));
     agent.account_advisor(
-        Stage::Tool,
+        Stage::Review,
         "strong",
-        Some(&reported),
-        Duration::ZERO,
         None,
+        Duration::ZERO,
+        Some("HTTP 429 rate limit"),
     );
+    agent.account_advisor(Stage::Tool, "strong", Some(&reported), Duration::ZERO, None);
     assert_eq!(
         logged(&agent),
         [Value::Null, Value::Null, json!(900)],
@@ -167,7 +167,13 @@ fn an_advisor_entry_logs_the_failure_reason_redacted_and_only_on_failure() {
         Duration::ZERO,
         Some("HTTP 401: invalid\ntoken Bearer abc123SECRET, api_key=sk-test-123456, access_token=tok-99, APIKEY=kk-1"),
     );
-    agent.account_advisor(Stage::Tool, "strong", None, Duration::ZERO, Some(&"x".repeat(600)));
+    agent.account_advisor(
+        Stage::Tool,
+        "strong",
+        None,
+        Duration::ZERO,
+        Some(&"x".repeat(600)),
+    );
     let entries = log_advisor_entries(&agent);
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0]["is_error"], json!(false));
@@ -194,22 +200,39 @@ fn advisor_log_reason_redacts_repeated_bearer_url_and_json_secrets_in_one_pass()
     );
     let cleaned = advisor_log_reason(input);
     for secret in [
-        "tok-first-111", "tok-second-222", "tok-third-333",
-        "URLKEY-111", "URLKEY-222", "URLTOK-333", "URLKEY-444",
-        "JSON-111", "JSON-222", "JSON-333", "JSON-444",
+        "tok-first-111",
+        "tok-second-222",
+        "tok-third-333",
+        "URLKEY-111",
+        "URLKEY-222",
+        "URLTOK-333",
+        "URLKEY-444",
+        "JSON-111",
+        "JSON-222",
+        "JSON-333",
+        "JSON-444",
     ] {
         assert!(!cleaned.contains(secret), "{secret} leaked in {cleaned}");
     }
     assert_eq!(cleaned.matches("[redacted]").count(), 11, "{cleaned}");
-    assert!(cleaned.contains("ok=1") && cleaned.contains("api_keys_count=4"), "{cleaned}");
+    assert!(
+        cleaned.contains("ok=1") && cleaned.contains("api_keys_count=4"),
+        "{cleaned}"
+    );
 
     let empty = advisor_log_reason("bearer  api_key= api_key: \"\" Bearer real-tok-1");
-    assert!(empty.contains("api_key: \"\"") && !empty.contains("real-tok-1"), "{empty}");
+    assert!(
+        empty.contains("api_key: \"\"") && !empty.contains("real-tok-1"),
+        "{empty}"
+    );
 
     let outer_json = r#"{"error":{"message":"body {\"access_token\":\"JSONTOK-EEE555\",\"access_token\":\"JSONTOK-FFF666\"} and {\"api_key\":\"ESC-KEY-1\"}"}}"#;
     let from_body = advisor_log_reason(outer_json);
     for secret in ["JSONTOK-EEE555", "JSONTOK-FFF666", "ESC-KEY-1"] {
-        assert!(!from_body.contains(secret), "{secret} leaked in {from_body}");
+        assert!(
+            !from_body.contains(secret),
+            "{secret} leaked in {from_body}"
+        );
     }
     assert_eq!(from_body.matches("[redacted]").count(), 3, "{from_body}");
 
@@ -364,9 +387,26 @@ async fn a_failing_or_truncated_advisor_is_an_error_result_and_the_turn_goes_on(
         "{types:?}"
     );
     let entries = log_advisor_entries(&agent);
-    assert!(entries[0]["error"].as_str().unwrap().contains("model overloaded"), "{}", entries[0]);
-    assert!(entries[1]["error"].as_str().unwrap().contains("output limit"), "{}", entries[1]);
-    assert_eq!(Value::Array(log_message_payloads(&agent)), Value::Array((*agent.messages).clone()));
+    assert!(
+        entries[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("model overloaded"),
+        "{}",
+        entries[0]
+    );
+    assert!(
+        entries[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("output limit"),
+        "{}",
+        entries[1]
+    );
+    assert_eq!(
+        Value::Array(log_message_payloads(&agent)),
+        Value::Array((*agent.messages).clone())
+    );
     let report = crate::session::load_reported(&agent.session.log_path).unwrap();
     assert_eq!(report.skipped, 0);
 }
@@ -440,8 +480,18 @@ async fn chatgpt_responses_advice_is_text_only_and_billed_even_when_invalid() {
         [json!(false), json!(true), json!(true)]
     );
     assert!(entries[0].get("error").is_none(), "{}", entries[0]);
-    assert!(entries[1]["error"].as_str().unwrap().contains("tool call instead of text"));
-    assert!(entries[2]["error"].as_str().unwrap().contains("output limit"));
+    assert!(
+        entries[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("tool call instead of text")
+    );
+    assert!(
+        entries[2]["error"]
+            .as_str()
+            .unwrap()
+            .contains("output limit")
+    );
     assert_eq!(agent.stats.usage.prompt, 240_000);
     assert_eq!(agent.stats.usage.completion, 71);
 }
