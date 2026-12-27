@@ -31,7 +31,8 @@ Linux `install.sh` and `killi update` fail closed (their binary and hash are not
 
 ## Stage 2: Linux follows
 
-1. Wait for CI (`check-linux`, `audit`, `msrv`) on the source commit and for the **Release
+1. Wait for main CI (`check-linux`, `audit`, `msrv`) to pass on a commit from the source commit
+   up to the current `main` (so a cancelled older run is fine), and for the **Release
    binaries** run started in stage 1 to succeed (it uploads only the two Linux artifacts and
    builds them on Ubuntu 22.04's glibc baseline).
 2. From a clean `main` (now holding stage-1's publish commit), run

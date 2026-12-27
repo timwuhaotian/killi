@@ -49,12 +49,22 @@ if [ "$mode" = fill ]; then
             and .status == "completed" and .conclusion == "success") | .head_sha')
     [ -n "$run_source" ] || fail "Run $run_id is not a successful Release binaries dispatch on main"
     git merge-base --is-ancestor "$run_source" "$sha" || fail "Run source $run_source is not an ancestor of $sha"
-    ci=$(gh run list -R "$repo" --workflow ci.yml --event push --branch main --commit "$run_source" \
-        --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-    [ -n "$ci" ] || fail "No main CI run for $run_source"
-    missing=$(gh run view "$ci" -R "$repo" --json jobs --jq '
-        (["check-linux", "audit", "msrv"] - [.jobs[] | select(.conclusion == "success") | .name]) | join(", ")')
-    [ -z "$missing" ] || fail "CI jobs not yet successful for $run_source: $missing"
+    ci=
+    for commit in $(gh run list -R "$repo" --workflow ci.yml --event push --branch main \
+        --status success --limit 20 --json headSha --jq '.[].headSha'); do
+        if git merge-base --is-ancestor "$run_source" "$commit" \
+            && git merge-base --is-ancestor "$commit" "$sha"; then
+            ci=$(gh run list -R "$repo" --workflow ci.yml --event push --branch main --commit "$commit" \
+                --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$ci" ]; then
+                missing=$(gh run view "$ci" -R "$repo" --json jobs --jq '
+                    (["check-linux", "audit", "msrv"] - [.jobs[] | select(.conclusion == "success") | .name]) | join(", ")')
+                [ -z "$missing" ] && break
+                ci=
+            fi
+        fi
+    done
+    [ -n "$ci" ] || fail "No passing main CI run between $run_source and $sha"
     for platform in linux-x64 linux-arm64; do
         gh run download "$run_id" -R "$repo" -n "$platform" -D "$stage/$platform"
         chmod +x "$stage/$platform/killi-$platform"
