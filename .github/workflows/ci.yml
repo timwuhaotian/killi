@@ -46,7 +46,7 @@ jobs:
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: python3 -B -m unittest -v scripts.test_assemble_release scripts.test_github_release
+      - run: python3 -B -m unittest -v scripts.test_github_release
       # every eval task fails as given and passes with its solution; the checks run cargo/node on
       # small crates with no dependencies, so they need no network.
       - run: python3 scripts/eval.py verify

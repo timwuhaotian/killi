@@ -22,6 +22,8 @@ CHANGELOG = """# Changelog
 
 - Older change.
 """
+VERSION = "1.2.3"
+SOURCE_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 class NotesTests(unittest.TestCase):
@@ -40,71 +42,122 @@ class NotesTests(unittest.TestCase):
 
 
 class Fixture(unittest.TestCase):
-    """A repo root with releases/ whose binaries match latest.toml."""
-
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        (self.root / "releases").mkdir()
+        self.bundle = self.root / "bundle"
         (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
-        lines = ['version = "1.2.3"']
-        for binary, key in github_release.BINARIES:
-            content = binary.encode()
-            (self.root / "releases" / binary).write_bytes(content)
-            lines.append(f'{key} = "{hashlib.sha256(content).hexdigest()}"')
-        (self.root / "releases/latest.toml").write_text("\n".join(lines) + "\n")
-
-
-class AssetTests(Fixture):
-    def test_matching_release_lists_binaries_and_manifest(self):
-        version, assets = github_release.verified_assets(self.root)
-        self.assertEqual(version, "1.2.3")
-        self.assertEqual([a.name for a in assets], ["killi-arm64", "killi-linux-x64", "killi-linux-arm64", "latest.toml"])
-
-    def test_stale_binary_is_refused(self):
-        (self.root / "releases/killi-linux-x64").write_bytes(b"old")
-        with self.assertRaisesRegex(ValueError, "killi-linux-x64"):
-            github_release.verified_assets(self.root)
-
-    def test_cargo_ahead_of_releases_still_publishes_releases(self):
-        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.4"\n')
-        self.assertEqual(github_release.verified_assets(self.root)[0], "1.2.3")
-
-    def test_check_needs_notes_for_cargo_version(self):
         (self.root / "CHANGELOG.md").write_text(CHANGELOG)
-        github_release.check_notes(self.root)
-        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.4"\n')
-        with self.assertRaisesRegex(ValueError, "1.2.4"):
-            github_release.check_notes(self.root)
+        for directory, binary in github_release.ARTIFACTS:
+            artifact = self.bundle / directory
+            artifact.mkdir(parents=True)
+            (artifact / binary).write_bytes(binary.encode())
+            self.write_metadata(
+                directory,
+                {"version": VERSION, "source_sha": SOURCE_SHA, "sha256": hashlib.sha256(binary.encode()).hexdigest()},
+            )
+
+    def write_metadata(self, directory, metadata):
+        (self.bundle / directory / "metadata.json").write_text(json.dumps(metadata))
+
+    def metadata_path(self, directory):
+        return self.bundle / directory / "metadata.json"
 
 
-    def test_partial_macos_manifest_is_published_and_extra_file_refused(self):
-        manifest = (self.root / "releases/latest.toml").read_text().splitlines()
-        kept = [line for line in manifest if not line.startswith("sha256-linux")]
-        (self.root / "releases/latest.toml").write_text("\n".join(kept) + "\n")
-        (self.root / "releases/killi-linux-x64").unlink()
-        (self.root / "releases/killi-linux-arm64").unlink()
-        _, assets = github_release.verified_assets(self.root)
-        self.assertEqual([a.name for a in assets], ["killi-arm64", "latest.toml"])
-        (self.root / "releases/killi-linux-x64").write_bytes(b"stray")
-        with self.assertRaisesRegex(ValueError, "killi-linux-x64"):
-            github_release.verified_assets(self.root)
+class SourceTests(Fixture):
+    def test_matching_tag_cargo_version_and_notes(self):
+        self.assertEqual(github_release.check_source(self.root, "v1.2.3"), VERSION)
+
+    def test_tag_must_match_cargo_version(self):
+        with self.assertRaisesRegex(ValueError, "tag v1.2.4 does not match"):
+            github_release.check_source(self.root, "v1.2.4")
+
+    def test_notes_are_required(self):
+        (self.root / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased\n")
+        with self.assertRaisesRegex(ValueError, "1.2.3"):
+            github_release.check_source(self.root, "v1.2.3")
+
+
+class BundleTests(Fixture):
+    def test_all_four_binaries_are_verified(self):
+        assets = github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+        self.assertEqual(
+            [path.name for path in assets],
+            ["killi-arm64", "killi-macos-x64", "killi-linux-x64", "killi-linux-arm64"],
+        )
+        for path, digest in assets.items():
+            self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_missing_or_extra_artifact_is_refused(self):
+        (self.bundle / "linux-arm64").rename(self.bundle / "missing")
+        with self.assertRaisesRegex(ValueError, "bundle artifacts must be exactly"):
+            github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+        (self.bundle / "missing").rename(self.bundle / "linux-arm64")
+        (self.bundle / "extra").mkdir()
+        with self.assertRaisesRegex(ValueError, "bundle artifacts must be exactly"):
+            github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+
+    def test_extra_artifact_file_is_refused(self):
+        (self.bundle / "linux-x64" / "checksum.txt").write_text("extra")
+        with self.assertRaisesRegex(ValueError, "linux-x64 must contain exactly"):
+            github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+
+    def test_missing_binary_is_refused(self):
+        (self.bundle / "linux-x64" / "killi-linux-x64").unlink()
+        with self.assertRaisesRegex(ValueError, "linux-x64 must contain exactly"):
+            github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+
+    def test_mismatched_version_or_source_sha_is_refused(self):
+        directory = "linux-x64"
+        metadata = json.loads(self.metadata_path(directory).read_text())
+        for field, value in (("version", "1.2.4"), ("source_sha", "f" * 40)):
+            with self.subTest(field=field):
+                changed = dict(metadata)
+                changed[field] = value
+                self.write_metadata(directory, changed)
+                with self.assertRaisesRegex(ValueError, "version or source SHA mismatch"):
+                    github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+
+    def test_invalid_metadata_is_refused(self):
+        directory = "linux-x64"
+        digest = hashlib.sha256(b"killi-linux-x64").hexdigest()
+        cases = (
+            ("{", "Expecting property name"),
+            ("[]", "invalid metadata fields"),
+            (json.dumps({"version": VERSION, "source_sha": SOURCE_SHA}), "invalid metadata fields"),
+            (json.dumps({"version": VERSION, "source_sha": SOURCE_SHA, "sha256": "bad"}), "invalid SHA-256"),
+            (
+                f'{{"version": "{VERSION}", "version": "{VERSION}", "source_sha": "{SOURCE_SHA}", "sha256": "{digest}"}}',
+                "duplicate metadata field",
+            ),
+        )
+        for content, error in cases:
+            with self.subTest(content=content):
+                self.metadata_path(directory).write_text(content)
+                with self.assertRaisesRegex(ValueError, error):
+                    github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+
+    def test_corrupt_binary_is_refused(self):
+        (self.bundle / "linux-x64" / "killi-linux-x64").write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+
+    def test_invalid_source_sha_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "source_sha must be a full 40-hex SHA"):
+            github_release.verified_bundle(self.bundle, VERSION, "short")
 
 
 class PublishTests(Fixture):
-    """`publish` against a stand-in for `gh` that answers from `self.live`."""
-
     def setUp(self):
         super().setUp()
-        (self.root / "CHANGELOG.md").write_text(CHANGELOG)
-        _, assets = github_release.verified_assets(self.root)
+        assets = github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
         self.live = {
             "list": [{"tagName": "v1.2.3", "isLatest": True}],
             "view": {
                 "name": "killi 1.2.3",
-                "body": github_release.notes(CHANGELOG, "1.2.3"),
-                "assets": [{"name": p.name, "digest": f"sha256:{d}"} for p, d in assets.items()],
+                "body": github_release.notes(CHANGELOG, VERSION),
+                "assets": [{"name": path.name, "digest": f"sha256:{digest}"} for path, digest in assets.items()],
             },
         }
         self.calls = []
@@ -113,7 +166,7 @@ class PublishTests(Fixture):
         github_release.gh = self.fake_gh
 
     def fake_gh(self, *args, capture=False):
-        self.calls.append(args[:2])
+        self.calls.append(args)
         if args[:2] == ("release", "list"):
             return json.dumps(self.live["list"])
         if args[:2] == ("release", "view"):
@@ -121,31 +174,57 @@ class PublishTests(Fixture):
         return ""
 
     def writes(self):
-        return [c for c in self.calls if c[1] not in ("list", "view")]
+        return [call[:2] for call in self.calls if call[1] not in ("list", "view")]
+
+    def publish(self):
+        github_release.publish(self.root, self.bundle, VERSION, SOURCE_SHA)
 
     def test_up_to_date_release_is_left_alone(self):
-        github_release.publish(self.root, "abc")
+        self.publish()
         self.assertEqual(self.writes(), [])
 
     def test_corrected_notes_are_pushed_without_reuploading(self):
         self.live["view"]["body"] = "old notes"
-        github_release.publish(self.root, "abc")
+        self.publish()
         self.assertEqual(self.writes(), [("release", "edit")])
+        self.assertIn("--verify-tag", self.calls[-1])
+        self.assertIn("--latest", self.calls[-1])
 
     def test_changed_binary_is_reuploaded(self):
-        self.live["view"]["assets"][0]["digest"] = "sha256:0"
-        github_release.publish(self.root, "abc")
+        self.live["view"]["assets"][0]["digest"] = "sha256:" + "0" * 64
+        self.publish()
+        self.assertEqual(self.writes(), [("release", "upload")])
+        self.assertIn("--clobber", self.calls[-1])
+
+    def test_missing_release_asset_is_uploaded(self):
+        self.live["view"]["assets"].pop()
+        self.publish()
         self.assertEqual(self.writes(), [("release", "upload")])
 
-    def test_new_version_is_created_before_older_pages_go(self):
-        self.live["list"] = [{"tagName": "v1.2.2", "isLatest": True}, {"tagName": "v1.0.0", "isLatest": False}]
-        github_release.publish(self.root, "abc")
-        self.assertEqual(self.writes(), [("release", "create"), ("release", "delete"), ("release", "delete")])
-
-    def test_an_extra_older_release_is_deleted(self):
+    def test_extra_release_asset_is_deleted_without_deleting_older_pages(self):
         self.live["list"].append({"tagName": "v1.2.2", "isLatest": False})
-        github_release.publish(self.root, "abc")
-        self.assertEqual(self.writes(), [("release", "delete")])
+        self.live["view"]["assets"].append({"name": "latest.toml", "digest": "sha256:" + "0" * 64})
+        self.publish()
+        self.assertEqual(self.writes(), [("release", "delete-asset")])
+        self.assertFalse(any(call[:2] == ("release", "delete") for call in self.calls))
+
+    def test_existing_release_is_marked_latest(self):
+        self.live["list"][0]["isLatest"] = False
+        self.publish()
+        self.assertEqual(self.writes(), [("release", "edit")])
+        self.assertIn("--latest", self.calls[-1])
+
+    def test_new_release_is_created_for_existing_tag_without_deleting_older_pages(self):
+        self.live["list"] = [{"tagName": "v1.2.2", "isLatest": True}, {"tagName": "v1.0.0", "isLatest": False}]
+        self.publish()
+        self.assertEqual([call[:2] for call in self.writes()], [("release", "create")])
+        create = self.calls[-1]
+        self.assertIn("--verify-tag", create)
+        self.assertIn("--latest", create)
+        self.assertEqual(
+            {argument for argument in create if argument.startswith(str(self.bundle))},
+            {str(self.bundle / directory / binary) for directory, binary in github_release.ARTIFACTS},
+        )
 
 
 if __name__ == "__main__":

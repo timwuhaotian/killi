@@ -1,9 +1,15 @@
 # Changelog
 
-Notable changes to killi. `install.sh` and `killi update` always install the latest release
-from [`releases/`](releases); the versions below match `Cargo.toml`.
+Notable changes to killi. `install.sh` and `killi update` install the latest GitHub Release
+and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
+
+## 0.17.0 — 2026-12-27
+
+- Releases are built for macOS Apple silicon, macOS Intel, Linux x64 and Linux arm64 by a tag-triggered GitHub Actions workflow. Binaries are GitHub Release assets, not files in git.
+- `install.sh` and `killi update` use the GitHub releases API and verify each asset's SHA-256 digest and version. The installer requires Python 3 for strict metadata validation. `KILLI_RELEASES_URL` still supports raw-manifest mirrors.
+- Existing pre-0.17 installations need one manual reinstall because the old raw `releases/` download path is removed.
 
 ## 0.16.11 — 2026-12-27
 

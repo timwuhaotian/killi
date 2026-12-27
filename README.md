@@ -10,7 +10,7 @@
 ![macOS · Linux](https://img.shields.io/badge/macOS-Linux-lightgrey)
 
 **killi is a fast, tiny, free and open-source AI coding agent for your terminal**, written in
-Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) — no runtime to install, starts
+Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon and Intel) and Linux (x64 and arm64) — no runtime to install, starts
 in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files, and works with any OpenAI-compatible,
 Anthropic-compatible or OpenAI Responses LLM, including ChatGPT subscriptions. It supports MCP
 servers, subagents, plan mode, skills, hooks and `AGENTS.md`.
@@ -27,7 +27,7 @@ trade-offs on purpose:
 - **No approval prompts by default.** killi runs commands and edits files without asking.
   `/undo` and git are the safety net. Mac app control works only while you keep the Skydive
   panel open.
-- **macOS and Linux only.** No Windows, no Intel Macs, and no LSP.
+- **macOS and Linux only.** No Windows and no LSP.
 
 If you need per-command approval, Windows, or a toolset you can change mid-session, another
 agent will fit better.
@@ -76,7 +76,7 @@ also while the agent works. It listens in your Mac's first language; `/skydive z
 
 How these were measured: [Size and memory](#size-and-memory) · [Capability tests](#capability-tests).
 
-> **Status: early but actively developed.** macOS (arm64) and Linux (x64/arm64). Used daily by its author; see [Known limitations](#known-limitations).
+> **Status: early but actively developed.** macOS (arm64, Intel) and Linux (x64/arm64). Used daily by its author; see [Known limitations](#known-limitations).
 
 ## Why killi
 
@@ -98,10 +98,14 @@ How these were measured: [Size and memory](#size-and-memory) · [Capability test
 curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh
 ```
 
-This puts `killi` in `~/.local/bin` after checking its SHA-256 against
-[`releases/latest.toml`](releases/latest.toml). Later, `killi update` does the same in place.
-It installs `releases/killi-arm64` on macOS, `releases/killi-linux-x64` or
-`releases/killi-linux-arm64` on Linux. On Linux, three optional tools complete the picture:
+This puts `killi` in `~/.local/bin` and requires Python 3 to validate release metadata. The
+installer reads the latest release from the
+[GitHub releases API](https://api.github.com/repos/timwuhaotian/killi/releases/latest),
+requires a SHA-256 digest for the selected asset, downloads it, verifies the checksum and
+checks that `killi --version` matches the release tag. Later, `killi update` does the same in place.
+It installs `killi-arm64` or `killi-macos-x64` on macOS, `killi-linux-x64` or
+`killi-linux-arm64` on Linux. Set `KILLI_RELEASES_URL` to an old raw-manifest mirror to use its
+`latest.toml` and binaries instead of the GitHub API. On Linux, three optional tools complete the picture:
 `wl-copy`/`wl-paste` (Wayland) or `xclip`/`xsel` (X11) for clipboard copy and image paste,
 ImageMagick (`convert`/`magick`) or `ffmpeg` for shrinking large images before they are
 sent, and a Chrome-family browser on `PATH` for pages that need JavaScript. Without them killi
@@ -113,7 +117,7 @@ still works: copying falls back to the terminal's OSC 52, and large images are s
 cargo install --path crates/killi
 ```
 
-Rust 1.94 or later, on macOS (arm64) or Linux (x64/arm64).
+Rust 1.94 or later, on macOS (arm64, Intel) or Linux (x64/arm64).
 
 ## Features
 
@@ -171,7 +175,8 @@ Rust 1.94 or later, on macOS (arm64) or Linux (x64/arm64).
   `(learned)` and capped at 8. `/memory` lists what is saved and `/memory forget N` drops one.
 - **Every session on disk**, exactly as sent, so `killi -c` continues where you left off with
   the cache still warm.
-- **Updates itself.** `killi update` installs the latest release after checking its checksum,
+- **Updates itself.** `killi update` installs the latest GitHub release after checking its SHA-256
+  digest and version,
   and a session that finds a newer release (at start and every six hours) prints what changed
   since your version and asks whether to install it now. `KILLI_NO_UPDATE_CHECK=1` turns the
   check off.
@@ -179,7 +184,7 @@ Rust 1.94 or later, on macOS (arm64) or Linux (x64/arm64).
 ## FAQ
 
 **What is killi?**
-killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files without approval prompts, is free (MIT), works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, and is built so the provider's prompt cache keeps hitting. It is opinionated: its tool list never changes mid-session, and it runs on macOS and Linux only.
+killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon and Intel) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files without approval prompts, is free (MIT), works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, and is built so the provider's prompt cache keeps hitting. It is opinionated: its tool list never changes mid-session, and it runs on macOS and Linux only.
 
 **Is killi open source?**
 Yes. killi is open source under the MIT license, and the full source is on GitHub at github.com/timwuhaotian/killi. It is free to use and installs as one native binary, 8.8–11.5 MB depending on platform.
@@ -203,7 +208,7 @@ The system prompt and every tool together come to about 2,900 tokens, plus your 
 Providers cache the start of a prompt, so a request that begins exactly like the previous one is cheaper and faster. killi is built around this: the system prompt, the tool list and the history are fixed for the whole session and only appended to, so 70–90% of input tokens come from the cache, including in plan mode, subagents, swarms and resumed sessions.
 
 **How do I install killi?**
-Run `curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh` to install the 8.8–11.5 MB binary to `~/.local/bin` after a SHA-256 check, or build from source with `cargo install --path crates/killi` (Rust 1.94+). killi runs on macOS (arm64) and Linux (x64/arm64).
+Run `curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh` to install the 8.8–11.5 MB binary to `~/.local/bin` after verifying the GitHub release asset's SHA-256 digest and installed version, or build from source with `cargo install --path crates/killi` (Rust 1.94+). killi runs on macOS (arm64, Intel) and Linux (x64/arm64).
 
 **Does killi support MCP servers, subagents and plan mode?**
 Yes. killi supports MCP servers (stdio and HTTP) from `mcp.json`, subagents and swarms (up to 128 in parallel), plan mode that blocks edits until you approve, Claude Code-style hooks, `AGENTS.md` / `CLAUDE.md` instructions, skills, undo, background tasks and web search.
@@ -622,7 +627,7 @@ The design, with the measurements behind each choice, is in
 
 ## Known limitations
 
-- **macOS (arm64) and Linux (x64/arm64) only.** killi ships for macOS and Linux; Intel Macs and Windows are not supported yet.
+- **macOS (arm64, Intel) and Linux (x64/arm64) only.** killi ships for macOS and Linux; Windows is not supported yet.
 - **Early software.** Used daily by its author, but expect rough edges; `/undo` and git are your safety nets.
 - **Small benchmark set.** The capability tests cover 14 tasks, and measurements were taken on a small number of machines and models — see [Size and memory](#size-and-memory) and [Capability tests](#capability-tests).
 

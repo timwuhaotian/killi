@@ -14,26 +14,35 @@ use crate::tui::text::{DIM, LAGOON, RESET, plain, width, wrap};
 
 pub(crate) mod notes;
 
+const API_URL: &str = "https://api.github.com/repos/timwuhaotian/killi/releases/latest";
+
 const RELEASES_URL: &str = "https://raw.githubusercontent.com/timwuhaotian/killi/main/releases";
 
 const SITE: &str = "https://raw.githubusercontent.com/timwuhaotian/killi";
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const BINARY: &str = "killi-arm64";
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const BINARY: &str = "killi-macos-x64";
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const BINARY: &str = "killi-linux-x64";
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const BINARY: &str = "killi-linux-arm64";
 #[cfg(not(any(
-    target_os = "macos",
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
     all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     )
 )))]
-const BINARY: &str = "killi-linux-x64";
-#[cfg(target_os = "macos")]
+compile_error!("updates support only macOS arm64/x86_64 and Linux x86_64/aarch64");
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const SHA_KEY: &str = "sha256-arm64";
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const SHA_KEY: &str = "sha256-macos-x64";
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const SHA_KEY: &str = "sha256-linux-x64";
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
@@ -46,6 +55,17 @@ const SHA_KEY: &str = "sha256-linux-arm64";
     )
 )))]
 const SHA_KEY: &str = "sha256-linux-x64";
+
+#[cfg(test)]
+fn asset_name(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("macos", "aarch64") => Some("killi-arm64"),
+        ("macos", "x86_64") => Some("killi-macos-x64"),
+        ("linux", "x86_64") => Some("killi-linux-x64"),
+        ("linux", "aarch64") => Some("killi-linux-arm64"),
+        _ => None,
+    }
+}
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -73,15 +93,16 @@ pub async fn update() -> Result<()> {
 async fn run(status: &mut Status) -> Result<()> {
     let base = releases_url();
     let http = http_client()?;
-    let (version, sha256) = status
-        .during("checking", "for updates", latest(&http, &base))
+    let latest = status
+        .during("checking", "for updates", latest_release(&http, &base))
         .await?;
     let current = env!("CARGO_PKG_VERSION");
-    if parse(&version) <= parse(current) {
+    if parse(&latest.version) <= parse(current) {
         status.finish(&format!("killi {current} is up to date."));
         return Ok(());
     }
-    let exe = install_with(status, &http, &base, &version, &sha256).await?;
+    let version = latest.version.clone();
+    let exe = install_with(status, &http, latest).await?;
     status.finish(&format!(
         "Updated killi {current} → {version} ({}).",
         exe.display()
@@ -90,27 +111,19 @@ async fn run(status: &mut Status) -> Result<()> {
 }
 
 fn releases_url() -> String {
-    std::env::var("KILLI_RELEASES_URL").unwrap_or_else(|_| RELEASES_URL.to_string())
+    std::env::var("KILLI_RELEASES_URL").unwrap_or_else(|_| API_URL.to_string())
 }
 
 async fn install_with(
     status: &mut Status,
     http: &reqwest::Client,
-    base: &str,
-    version: &str,
-    sha256: &str,
+    latest: Latest,
 ) -> Result<std::path::PathBuf> {
     let exe = fs::canonicalize(std::env::current_exe()?)?;
     let staging = exe.with_file_name(format!(".killi-update-{}", std::process::id()));
-    let bytes = download(
-        status,
-        http,
-        &format!("{}/{BINARY}", releases(base, version)),
-        version,
-    )
-    .await?;
+    let bytes = download(status, http, &latest.download_url, &latest.version).await?;
     stage(&staging, &bytes)?;
-    let (sha256, version) = (sha256.to_string(), version.to_string());
+    let (sha256, version) = (latest.sha256, latest.version);
     let (staged, target) = (staging.clone(), exe.clone());
 
     let result = tokio::task::spawn_blocking(move || {
@@ -139,9 +152,17 @@ fn stage(staging: &std::path::Path, bytes: &[u8]) -> Result<()> {
 }
 
 #[derive(Clone, Debug)]
+struct Latest {
+    version: String,
+    sha256: String,
+    download_url: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct Release {
     pub version: String,
     sha256: String,
+    download_url: String,
 
     pub notes: Vec<notes::Section>,
 }
@@ -152,6 +173,7 @@ impl Release {
         Self {
             version: version.into(),
             sha256: String::new(),
+            download_url: String::new(),
             notes: Vec::new(),
         }
     }
@@ -162,33 +184,51 @@ pub async fn check() -> Result<Option<Release>> {
 }
 
 async fn check_at(http: &reqwest::Client, base: &str, current: &str) -> Result<Option<Release>> {
-    let (version, sha256) = latest(http, base).await?;
-    if parse(&version) <= parse(current) {
+    let latest = latest_release(http, base).await?;
+    if parse(&latest.version) <= parse(current) {
         return Ok(None);
     }
+    let version = latest.version.clone();
     let notes = match changelog(http, base).await {
         Ok(text) => notes::between(&text, current, &version),
         Err(_) => Vec::new(),
     };
     Ok(Some(Release {
         version,
-        sha256,
+        sha256: latest.sha256,
+        download_url: latest.download_url,
         notes,
     }))
 }
 
 pub async fn install(release: Release) -> Result<()> {
-    let base = releases_url();
     let http = http_client()?;
     let mut status = Status::silent();
-    install_with(&mut status, &http, &base, &release.version, &release.sha256)
-        .await
-        .map(|_| ())
+    install_with(
+        &mut status,
+        &http,
+        Latest {
+            version: release.version,
+            sha256: release.sha256,
+            download_url: release.download_url,
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+fn changelog_url(base: &str) -> Result<reqwest::Url> {
+    if base == API_URL {
+        return Ok(reqwest::Url::parse(&format!("{SITE}/main/CHANGELOG.md"))?);
+    }
+    Ok(
+        reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/')))?
+            .join("../CHANGELOG.md")?,
+    )
 }
 
 async fn changelog(http: &reqwest::Client, base: &str) -> Result<String> {
-    let url = reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/')))?
-        .join("../CHANGELOG.md")?;
+    let url = changelog_url(base)?;
     let mut attempt = 0;
     loop {
         attempt += 1;
@@ -238,17 +278,101 @@ fn releases(base: &str, version: &str) -> String {
     format!("{SITE}/refs/tags/v{version}/releases")
 }
 
-async fn latest(http: &reqwest::Client, base: &str) -> Result<(String, String)> {
-    if base != RELEASES_URL {
-        return manifest(http, base).await;
+async fn latest_release(http: &reqwest::Client, base: &str) -> Result<Latest> {
+    if base == API_URL {
+        return api_latest(http, API_URL).await;
     }
+    let (version, sha256) = manifest(http, base).await?;
+    let download_url = format!("{}/{BINARY}", releases(base, &version));
+    Ok(Latest {
+        version,
+        sha256,
+        download_url,
+    })
+}
 
-    let (version, _) = manifest(http, base).await?;
-    let (tagged, sha256) = manifest(http, &releases(base, &version)).await?;
-    if tagged != version {
-        bail!("the release tag for {version} serves {tagged}; refusing the update");
+#[derive(serde::Deserialize)]
+struct ApiRelease {
+    tag_name: String,
+    assets: Vec<ApiAsset>,
+}
+
+#[derive(serde::Deserialize)]
+struct ApiAsset {
+    name: String,
+    browser_download_url: String,
+    digest: Option<String>,
+}
+
+async fn api_latest(http: &reqwest::Client, url: &str) -> Result<Latest> {
+    let mut attempt = 0;
+    let text = loop {
+        attempt += 1;
+        let fetched = async {
+            http.get(url)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await
+                .map_err(anyhow::Error::from)
+        }
+        .await;
+        match fetched {
+            Ok(text) => break text,
+            Err(error) if attempt < ATTEMPTS && retryable(&error) => {
+                tokio::time::sleep(backoff(attempt)).await;
+            }
+            Err(error) => {
+                return Err(error.context(format!("could not check for updates at {url}")));
+            }
+        }
+    };
+    let release: ApiRelease =
+        serde_json::from_str(&text).context("invalid GitHub release metadata")?;
+    let version = release
+        .tag_name
+        .strip_prefix('v')
+        .unwrap_or(&release.tag_name)
+        .to_string();
+    let mut parts = version.split('.');
+    let valid = [parts.next(), parts.next(), parts.next()]
+        .into_iter()
+        .all(|part| {
+            part.is_some_and(|part| {
+                !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+        && parts.next().is_none();
+    if !valid {
+        bail!("the GitHub release has an invalid version tag");
     }
-    Ok((version, sha256))
+    let mut matches = release
+        .assets
+        .into_iter()
+        .filter(|asset| asset.name == BINARY);
+    let asset = matches
+        .next()
+        .ok_or_else(|| anyhow!("the GitHub release has no {BINARY} asset"))?;
+    if matches.next().is_some() {
+        bail!("the GitHub release has more than one {BINARY} asset");
+    }
+    let digest = asset
+        .digest
+        .and_then(|digest| digest.strip_prefix("sha256:").map(str::to_string))
+        .filter(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| anyhow!("the {BINARY} asset needs a sha256:<64 hex> digest"))?;
+    if reqwest::Url::parse(&asset.browser_download_url).map_or(true, |url| {
+        url.scheme() != "https" || url.host_str().is_none()
+    }) {
+        bail!("the {BINARY} asset has no valid HTTPS download URL");
+    }
+    Ok(Latest {
+        version,
+        sha256: digest,
+        download_url: asset.browser_download_url,
+    })
 }
 
 async fn manifest(http: &reqwest::Client, base: &str) -> Result<(String, String)> {
@@ -293,6 +417,7 @@ async fn manifest(http: &reqwest::Client, base: &str) -> Result<(String, String)
 
 fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
+        .user_agent(crate::llm::USER_AGENT)
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
         .build()

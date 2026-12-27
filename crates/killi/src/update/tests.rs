@@ -59,18 +59,26 @@ async fn a_download_past_the_limit_is_refused() {
 }
 
 async fn serve(responses: Vec<String>) -> String {
+    let (url, requests) = serve_capturing(responses).await;
+    drop(requests);
+    url
+}
+
+async fn serve_capturing(responses: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
     use tokio::io::AsyncWriteExt;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move {
+    let requests = tokio::spawn(async move {
+        let mut heads = Vec::new();
         for response in responses {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let _ = read_head(&mut socket).await;
+            heads.push(read_head(&mut socket).await);
             let _ = socket.write_all(response.as_bytes()).await;
         }
+        heads
     });
-    url
+    (url, requests)
 }
 
 async fn read_head(socket: &mut tokio::net::TcpStream) -> String {
@@ -108,10 +116,9 @@ async fn a_504_checking_for_updates_is_retried() {
     ])
     .await;
     let http = super::http_client().unwrap();
-    assert_eq!(
-        super::latest(&http, &base).await.unwrap(),
-        ("9.9.9".to_string(), "abc".to_string())
-    );
+    let latest = super::latest_release(&http, &base).await.unwrap();
+    assert_eq!(latest.version, "9.9.9");
+    assert_eq!(latest.sha256, "abc");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -138,7 +145,7 @@ async fn a_504_download_is_retried_from_the_start() {
 async fn a_404_is_not_retried() {
     let base = serve(vec![respond("404 Not Found", "")]).await;
     let http = super::http_client().unwrap();
-    let err = super::latest(&http, &base).await.unwrap_err();
+    let err = super::latest_release(&http, &base).await.unwrap_err();
     assert!(
         format!("{err:#}").contains("could not check for updates"),
         "{err:#}"
@@ -218,20 +225,40 @@ fn versions_compare_numerically() {
 
 #[test]
 fn the_binary_name_matches_the_host() {
-    #[cfg(target_os = "macos")]
-    {
-        assert_eq!(super::BINARY, "killi-arm64");
-        assert_eq!(super::SHA_KEY, "sha256-arm64");
-    }
+    assert_eq!(
+        super::BINARY,
+        super::asset_name(std::env::consts::OS, std::env::consts::ARCH).unwrap()
+    );
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    assert_eq!(super::BINARY, "killi-arm64");
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    assert_eq!(super::BINARY, "killi-macos-x64");
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        assert_eq!(super::BINARY, "killi-linux-x64");
-        assert_eq!(super::SHA_KEY, "sha256-linux-x64");
-    }
+    assert_eq!(super::BINARY, "killi-linux-x64");
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    {
-        assert_eq!(super::BINARY, "killi-linux-arm64");
-        assert_eq!(super::SHA_KEY, "sha256-linux-arm64");
+    assert_eq!(super::BINARY, "killi-linux-arm64");
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    assert_eq!(super::SHA_KEY, "sha256-arm64");
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    assert_eq!(super::SHA_KEY, "sha256-macos-x64");
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(super::SHA_KEY, "sha256-linux-x64");
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    assert_eq!(super::SHA_KEY, "sha256-linux-arm64");
+}
+
+#[test]
+fn platform_asset_names_are_explicit() {
+    for (os, arch, expected) in [
+        ("macos", "aarch64", Some("killi-arm64")),
+        ("macos", "x86_64", Some("killi-macos-x64")),
+        ("linux", "x86_64", Some("killi-linux-x64")),
+        ("linux", "aarch64", Some("killi-linux-arm64")),
+        ("macos", "x86", None),
+        ("linux", "arm", None),
+        ("windows", "x86_64", None),
+    ] {
+        assert_eq!(super::asset_name(os, arch), expected, "{os}/{arch}");
     }
 }
 
@@ -243,10 +270,9 @@ async fn latest_prefers_the_per_binary_checksum() {
     );
     let base = serve(vec![respond("200 OK", &body)]).await;
     let http = super::http_client().unwrap();
-    assert_eq!(
-        super::latest(&http, &base).await.unwrap(),
-        ("9.9.9".to_string(), "per-binary".to_string())
-    );
+    let latest = super::latest_release(&http, &base).await.unwrap();
+    assert_eq!(latest.version, "9.9.9");
+    assert_eq!(latest.sha256, "per-binary");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -257,10 +283,9 @@ async fn latest_falls_back_to_the_legacy_checksum() {
     )])
     .await;
     let http = super::http_client().unwrap();
-    assert_eq!(
-        super::latest(&http, &base).await.unwrap(),
-        ("9.9.9".to_string(), "legacy".to_string())
-    );
+    let latest = super::latest_release(&http, &base).await.unwrap();
+    assert_eq!(latest.version, "9.9.9");
+    assert_eq!(latest.sha256, "legacy");
 }
 
 #[test]
@@ -271,6 +296,193 @@ fn updates_are_read_at_the_release_tag_unless_overridden() {
     );
     let mirror = "http://127.0.0.1:1/main/releases";
     assert_eq!(super::releases(mirror, "0.9.34"), mirror);
+}
+
+fn api_asset(name: &str, digest: Option<&str>) -> serde_json::Value {
+    let mut asset = serde_json::json!({
+        "name": name,
+        "browser_download_url": format!("https://downloads.example/{name}"),
+    });
+    if let Some(digest) = digest {
+        asset["digest"] = serde_json::json!(digest);
+    }
+    asset
+}
+
+fn api_response(tag: &str, assets: serde_json::Value) -> String {
+    respond(
+        "200 OK",
+        &serde_json::json!({"tag_name": tag, "assets": assets}).to_string(),
+    )
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn github_latest_selects_the_host_asset_and_strips_the_tag_prefix() {
+    let digest = "a".repeat(64);
+    let mut assets: Vec<_> = [
+        "killi-arm64",
+        "killi-macos-x64",
+        "killi-linux-x64",
+        "killi-linux-arm64",
+    ]
+    .into_iter()
+    .filter(|name| *name != super::BINARY)
+    .map(|name| api_asset(name, None))
+    .collect();
+    assets.push(api_asset(super::BINARY, Some(&format!("sha256:{digest}"))));
+    assets.push(api_asset("source.tar.gz", None));
+    let body = api_response("v9.9.9", serde_json::json!(assets));
+    let (url, requests) = serve_capturing(vec![body]).await;
+    let latest = super::api_latest(&super::http_client().unwrap(), &url)
+        .await
+        .unwrap();
+    assert_eq!(latest.version, "9.9.9");
+    assert_eq!(latest.sha256, digest);
+    assert_eq!(
+        latest.download_url,
+        format!("https://downloads.example/{}", super::BINARY)
+    );
+    assert!(requests.await.unwrap()[0].starts_with("GET / "));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn github_latest_refuses_a_release_without_the_host_asset() {
+    let body = api_response("v9.9.9", serde_json::json!([api_asset("other", None)]));
+    let url = serve(vec![body]).await;
+    let err = super::api_latest(&super::http_client().unwrap(), &url)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(super::BINARY), "{err}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn github_latest_requires_a_valid_sha256_digest() {
+    for digest in [
+        None,
+        Some(""),
+        Some(&"a".repeat(64)),
+        Some("sha1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+        Some("sha256:abc"),
+        Some("sha256:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"),
+        Some("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+    ] {
+        let body = api_response(
+            "v9.9.9",
+            serde_json::json!([api_asset(super::BINARY, digest)]),
+        );
+        let url = serve(vec![body]).await;
+        let err = super::api_latest(&super::http_client().unwrap(), &url)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("sha256:<64 hex>"), "{digest:?}: {err}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn github_latest_rejects_invalid_version_tags_and_download_urls() {
+    for tag in ["", "v", "v1.2", "v1.2.3.4", "v1.two.3", "release-1.2.3"] {
+        let body = api_response(
+            tag,
+            serde_json::json!([api_asset(
+                super::BINARY,
+                Some(&format!("sha256:{}", "a".repeat(64)))
+            )]),
+        );
+        let url = serve(vec![body]).await;
+        let err = super::api_latest(&super::http_client().unwrap(), &url)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid version tag"), "{tag:?}: {err}");
+    }
+    for download_url in ["", "http://downloads.example/killi", "not a URL"] {
+        let mut asset = api_asset(super::BINARY, Some(&format!("sha256:{}", "a".repeat(64))));
+        asset["browser_download_url"] = serde_json::json!(download_url);
+        let body = api_response("v9.9.9", serde_json::json!([asset]));
+        let url = serve(vec![body]).await;
+        let err = super::api_latest(&super::http_client().unwrap(), &url)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("HTTPS download URL"),
+            "{download_url:?}: {err}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn github_latest_refuses_duplicate_host_assets() {
+    let asset = api_asset(super::BINARY, Some(&format!("sha256:{}", "a".repeat(64))));
+    let body = api_response("v9.9.9", serde_json::json!([asset.clone(), asset]));
+    let url = serve(vec![body]).await;
+    let err = super::api_latest(&super::http_client().unwrap(), &url)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("more than one"), "{err}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn github_api_requests_have_github_headers_and_are_retried() {
+    let digest = "b".repeat(64);
+    let body = api_response(
+        "9.9.9",
+        serde_json::json!([api_asset(super::BINARY, Some(&format!("sha256:{digest}")))]),
+    );
+    let (url, requests) = serve_capturing(vec![respond("504 Gateway Timeout", ""), body]).await;
+    let latest = super::api_latest(&super::http_client().unwrap(), &url)
+        .await
+        .unwrap();
+    assert_eq!(latest.version, "9.9.9");
+    for request in requests.await.unwrap() {
+        let head = request.to_ascii_lowercase();
+        assert!(
+            head.contains("\r\naccept: application/vnd.github+json\r\n"),
+            "{head}"
+        );
+        assert!(
+            head.contains(&format!(
+                "\r\nuser-agent: killi/{}\r\n",
+                env!("CARGO_PKG_VERSION")
+            )),
+            "{head}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_override_reads_only_the_raw_manifest_and_keeps_the_legacy_download_path() {
+    let (base, requests) = serve_capturing(vec![respond(
+        "200 OK",
+        "version = \"9.9.9\"\nsha256 = \"legacy\"\n",
+    )])
+    .await;
+    let latest = super::latest_release(&super::http_client().unwrap(), &base)
+        .await
+        .unwrap();
+    assert_eq!(latest.version, "9.9.9");
+    assert_eq!(latest.sha256, "legacy");
+    assert_eq!(latest.download_url, format!("{base}/{}", super::BINARY));
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET /latest.toml "));
+}
+
+#[test]
+fn the_api_changelog_still_comes_from_raw_main() {
+    assert_eq!(
+        super::changelog_url(super::API_URL).unwrap().as_str(),
+        "https://raw.githubusercontent.com/timwuhaotian/killi/main/CHANGELOG.md"
+    );
+    assert_eq!(
+        super::changelog_url("http://127.0.0.1:1/main/releases")
+            .unwrap()
+            .as_str(),
+        "http://127.0.0.1:1/main/CHANGELOG.md"
+    );
 }
 
 #[test]
