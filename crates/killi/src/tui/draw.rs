@@ -160,6 +160,7 @@ impl App {
         }
         let committed = self.pending_rows();
         let (rows, cursor_row, cursor_col) = self.live();
+        start::mark_mouse(self.mark_drawn);
         let rows: Vec<String> = rows
             .iter()
             .map(|row| text::plain(row).into_owned())
@@ -259,6 +260,13 @@ impl App {
         }
         self.view_rows = view;
         self.input_rows = self.input_rows.placed(rows.len(), cut);
+        if let Some(place) = self.mark_rect.as_mut() {
+            if place.row < cut {
+                self.mark_rect = None;
+            } else {
+                place.row = rows.len() + place.row - cut;
+            }
+        }
         let cursor_row = rows.len() + cursor_row;
         rows.extend(live.iter().map(|row| text::plain(row).into_owned()));
         let whole = self.shown.len() != rows.len();

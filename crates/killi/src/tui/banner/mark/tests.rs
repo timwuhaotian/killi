@@ -1,11 +1,15 @@
 use super::*;
 use crate::tui::text::width;
 
+fn pixel(c: char) -> bool {
+    matches!(c, '█' | '▀' | '▄') || ('\u{2800}'..='\u{28ff}').contains(&c)
+}
+
 fn drawn(canvas: &[String]) -> usize {
     canvas
         .iter()
         .flat_map(|row| row.chars())
-        .filter(|c| matches!(*c, '█' | '▀' | '▄'))
+        .filter(|c| pixel(*c) && *c != '\u{2800}')
         .count()
 }
 
@@ -14,7 +18,7 @@ fn glyphs(canvas: &[String]) -> Vec<Vec<char>> {
         .iter()
         .map(|row| {
             row.chars()
-                .filter(|c| matches!(*c, '█' | '▀' | '▄'))
+                .filter(|c| pixel(*c) && *c != '\u{2800}')
                 .collect()
         })
         .collect()
@@ -34,6 +38,14 @@ fn the_planet_fills_its_canvas_and_never_runs_past_it() {
             assert!(drawn(&canvas) >= size, "{rows}x{columns} at {seconds}s");
         }
     }
+}
+
+#[test]
+fn the_planet_uses_braille_subcells() {
+    let canvas = mark(0.0, None, 24, 80);
+    let drawn: Vec<char> = glyphs(&canvas).into_iter().flatten().collect();
+    assert!(!drawn.is_empty());
+    assert!(drawn.iter().all(|c| ('\u{2800}'..='\u{28ff}').contains(c)));
 }
 
 #[test]
@@ -127,11 +139,15 @@ fn the_planet_is_centered_within_its_available_rows() {
 }
 
 #[test]
-fn a_click_flares_the_planet_and_eases_away() {
+fn a_click_spins_and_flares_the_planet_then_eases_away() {
     assert_eq!(push(0.0), 0.0);
     assert!(push(0.15) > 0.6 && push(0.2) > push(0.4));
     assert_eq!(push(PULSE), 0.0);
     assert_eq!(push(30.0), 0.0);
+    assert_eq!(spin(0.0, 1.0), 0.0);
+    assert!(spin(0.3, 1.0) > spin(0.15, 1.0));
+    assert_eq!(spin(0.15, -1.0), -spin(0.15, 1.0));
+    assert_eq!(spin(PULSE, 1.0), 0.0);
 
     let idle = mark(3.0, None, 20, 80);
     let flared = mark(
@@ -144,7 +160,27 @@ fn a_click_flares_the_planet_and_eases_away() {
         80,
     );
     assert_ne!(flared, idle, "the click shows");
-    assert_eq!(glyphs(&flared), glyphs(&idle), "the planet stays still");
+    assert_ne!(glyphs(&flared), glyphs(&idle), "the planet turns");
+    let earlier = mark(
+        3.0,
+        Some(Click {
+            since: 0.05,
+            side: 1.0,
+        }),
+        20,
+        80,
+    );
+    let reverse = mark(
+        3.0,
+        Some(Click {
+            since: 0.15,
+            side: -1.0,
+        }),
+        20,
+        80,
+    );
+    assert_ne!(glyphs(&earlier), glyphs(&flared), "the spin advances");
+    assert_ne!(glyphs(&reverse), glyphs(&flared), "each side spins its way");
     assert_eq!(
         mark(
             3.0,
@@ -156,7 +192,7 @@ fn a_click_flares_the_planet_and_eases_away() {
             80
         ),
         idle,
-        "gone with the flare"
+        "gone with the spin and flare"
     );
     assert_ne!(
         mark(

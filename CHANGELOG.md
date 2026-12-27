@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.11 — 2026-12-27
+
+- The idle planet is smaller and uses Braille subcells for a finer outline. Clicking it now spins and flashes the planet with an expanding shockwave; the click target follows the history area in fullscreen and mouse capture is enabled for the inline idle planet. Status-word highlights are brighter and longer, with sparkles at the peak.
+
 ## 0.16.10 — 2026-12-27
 
 - The idle ringed planet is smaller and finer-grained: each terminal cell now draws two vertical pixels, so the planet and its ring come out sharper. The ring is wider and brighter, in warm ivory against the blue planet, which is dimmed outside its glint so the ring stands out.

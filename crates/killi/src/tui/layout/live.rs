@@ -512,9 +512,9 @@ impl App {
             }
             (true, _) => 0,
         };
-        let click = self.mark_click.map(|(at, side)| banner::Click {
-            since: at.elapsed().as_secs_f32(),
-            side,
+        let click = self.mark_click.and_then(|(at, side)| {
+            let since = at.elapsed().as_secs_f32();
+            (since < banner::CLICK_DURATION).then_some(banner::Click { since, side })
         });
         let canvas = match self.idle_mark {
             Some(since) => banner::mark(since.elapsed().as_secs_f32(), click, pad, width),

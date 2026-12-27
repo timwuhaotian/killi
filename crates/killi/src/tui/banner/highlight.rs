@@ -3,8 +3,8 @@ use std::time::Duration;
 pub const DURATION: Duration = Duration::from_millis(2_167);
 
 const TRAVEL: f32 = 100.0 / 60.0;
-const SCENE: f32 = 0.5;
-const BRIGHTNESS: f32 = 1.75;
+const SCENE: f32 = 0.7;
+const BRIGHTNESS: f32 = 2.8;
 
 type Rgb = (f32, f32, f32);
 
@@ -126,7 +126,10 @@ mod tests {
         }
         assert_eq!(brighten((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0));
         assert_eq!(brighten((255.0, 255.0, 255.0)), (255.0, 255.0, 255.0));
-        assert_eq!(brighten((100.0, 100.0, 100.0)), (175.0, 175.0, 175.0));
+        let bright = brighten((100.0, 100.0, 100.0));
+        assert!((bright.0 - 255.0).abs() < 0.001);
+        assert_eq!(bright.0, bright.1);
+        assert_eq!(bright.1, bright.2);
     }
 
     #[test]

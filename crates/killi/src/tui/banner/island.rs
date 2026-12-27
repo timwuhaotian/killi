@@ -28,13 +28,28 @@ pub fn working_island(frame: usize, word: &str, room: usize) -> String {
         let mix = |channel| channel + (light - channel) * lift;
         color(mix(r), mix(g), mix(b), exact)
     };
+    let elapsed = Duration::from_millis((frame % SWEEP_FRAMES) as u64 * TICK_MS);
+    let count = word.chars().count();
+    let span = count.saturating_sub(1).max(1) as f32;
+    let glows: Vec<f32> = (0..count)
+        .map(|i| highlight::strength(i, count, elapsed))
+        .collect();
+    let has_planet = width(word) + SHADING.len() + 3 <= room;
+    let sparkle = has_planet && glows.iter().any(|glow| *glow > 0.55);
     let mut island = format!("{SELECT} ");
-    if width(word) + SHADING.len() + 3 <= room {
+    if has_planet {
         let phase = frame % (PLANET.len() * 2);
         let orbit = phase as f32 * std::f32::consts::PI / PLANET.len() as f32;
         let (depth, offset) = orbit.sin_cos();
         let position = 1.5 * (1.0 - offset);
         for (i, pixel) in PLANET[phase / 2].chars().enumerate() {
+            if sparkle && (i == 0 || i == 3) {
+                island.push_str(BOLD);
+                island.push_str(&ink(i as f32 / 3.0, 1.0));
+                island.push('✦');
+                island.push_str("\x1b[22m");
+                continue;
+            }
             let glow = (1.0 - (i as f32 - position).abs()).max(0.0) * (0.52 + 0.28 * depth);
             let (hue, base) = SHADING[i];
             island.push_str(&ink(hue, base + (1.0 - base) * glow));
@@ -42,15 +57,12 @@ pub fn working_island(frame: usize, word: &str, room: usize) -> String {
         }
         island.push(' ');
     }
-    let elapsed = Duration::from_millis((frame % SWEEP_FRAMES) as u64 * TICK_MS);
-    let count = word.chars().count();
-    let span = count.saturating_sub(1).max(1) as f32;
     for (i, letter) in word.chars().enumerate() {
-        let glow = highlight::strength(i, count, elapsed);
+        let glow = glows[i];
         if !mono {
-            island.push_str(&ink(i as f32 / span, 0.22 + 0.65 * glow));
+            island.push_str(&ink(i as f32 / span, 0.22 + 0.78 * glow));
         }
-        if (mono || !exact) && glow > 0.5 {
+        if glow > 0.4 {
             island.push_str(BOLD);
             island.push(letter);
             island.push_str("\x1b[22m");
@@ -99,6 +111,18 @@ mod tests {
         assert_ne!(last(&right), last(&still));
         assert_eq!(still, label(SWEEP_FRAMES));
         assert_eq!(left, label(SWEEP_FRAMES + 6));
+    }
+
+    #[test]
+    fn the_peak_highlight_sparkles_without_changing_the_layout() {
+        let word = "suggesting";
+        let room = width(word) + 7;
+        let peak = (0..SWEEP_FRAMES)
+            .map(|frame| working_island(frame, word, room))
+            .find(|island| island.contains('✦'))
+            .expect("the highlight sparkles");
+        assert_eq!(width(&peak), room);
+        assert!(!working_island(0, word, room - 1).contains('✦'));
     }
 
     #[test]

@@ -150,6 +150,32 @@ static SAVED_STDERR: AtomicI32 = AtomicI32::new(-1);
 
 static SUSPEND_PIPE: AtomicI32 = AtomicI32::new(-1);
 
+static MARK_MOUSE: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn mark_mouse(shown: bool) {
+    if FULLSCREEN.load(Ordering::Relaxed) {
+        MARK_MOUSE.store(false, Ordering::Relaxed);
+        return;
+    }
+    if MARK_MOUSE.swap(shown, Ordering::Relaxed) == shown {
+        return;
+    }
+    if cfg!(test) {
+        return;
+    }
+    let mut out = stdout();
+    let _ = write!(
+        out,
+        "{}",
+        if shown {
+            "\x1b[?1002h\x1b[?1006h"
+        } else {
+            "\x1b[?1006l\x1b[?1002l"
+        }
+    );
+    let _ = out.flush();
+}
+
 static RESUMED_NOTIFY: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 pub(super) async fn resumed() {
@@ -334,6 +360,9 @@ pub fn restore_terminal() {
     }
     let mut out = stdout();
     leave_fullscreen(&mut out);
+    if MARK_MOUSE.swap(false, Ordering::Relaxed) {
+        let _ = write!(out, "\x1b[?1006l\x1b[?1002l");
+    }
     if ENHANCED.swap(false, Ordering::Relaxed) {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
     }

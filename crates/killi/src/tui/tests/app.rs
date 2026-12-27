@@ -2511,16 +2511,16 @@ fn the_planet_fills_a_fresh_sessions_blank_rows_until_a_prompt_is_sent() {
         assert!(place.row + place.rows <= rows.len(), "width {width}");
         assert!(place.column + place.columns <= app.width, "width {width}");
         assert!(
-            rows.iter()
-                .any(|row| unstyled(row).contains(['█', '▀', '▄'])),
+            rows.iter().any(|row| unstyled(row)
+                .chars()
+                .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c))),
             "width {width}: {rows:?}"
         );
         app.content_rows = 22;
         assert!(
-            app.live()
-                .0
-                .iter()
-                .all(|row| !unstyled(row).contains(['█', '▀', '▄'])),
+            app.live().0.iter().all(|row| !unstyled(row)
+                .chars()
+                .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c))),
             "no room, no planet"
         );
         app.content_rows = 2;
@@ -2528,11 +2528,27 @@ fn the_planet_fills_a_fresh_sessions_blank_rows_until_a_prompt_is_sent() {
         let (rows, _, _) = app.live();
         assert!(app.idle_mark.is_none());
         assert!(
-            rows.iter()
-                .all(|row| !unstyled(row).contains(['█', '▀', '▄'])),
+            rows.iter().all(|row| !unstyled(row)
+                .chars()
+                .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c))),
             "{rows:?}"
         );
     }
+}
+
+#[test]
+fn the_fullscreen_planet_hit_area_follows_the_history_offset() {
+    let mut app = test_app();
+    app.fullscreen = true;
+    app.idle_mark = Some(Instant::now());
+    app.live();
+    let relative = app.mark_rect.expect("planet is visible");
+    app.draw().expect("draw the fresh session");
+    let placed = app.mark_rect.expect("planet stays clickable");
+    assert_eq!(placed.row, app.view_rows + relative.row);
+    assert_eq!(placed.column, relative.column);
+    assert_eq!(placed.rows, relative.rows);
+    assert_eq!(placed.columns, relative.columns);
 }
 
 #[test]
