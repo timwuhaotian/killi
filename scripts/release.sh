@@ -51,11 +51,11 @@ if [ "$mode" = fill ]; then
     git merge-base --is-ancestor "$run_source" "$sha" || fail "Run source $run_source is not an ancestor of $sha"
     ci=
     for commit in $(gh run list -R "$repo" --workflow ci.yml --event push --branch main \
-        --status success --limit 20 --json headSha --jq '.[].headSha'); do
+        --limit 20 --json headSha --jq '.[].headSha'); do
         if git merge-base --is-ancestor "$run_source" "$commit" \
             && git merge-base --is-ancestor "$commit" "$sha"; then
             ci=$(gh run list -R "$repo" --workflow ci.yml --event push --branch main --commit "$commit" \
-                --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+                --limit 1 --json databaseId --jq '.[0].databaseId // empty')
             if [ -n "$ci" ]; then
                 missing=$(gh run view "$ci" -R "$repo" --json jobs --jq '
                     (["check-linux", "audit", "msrv"] - [.jobs[] | select(.conclusion == "success") | .name]) | join(", ")')
