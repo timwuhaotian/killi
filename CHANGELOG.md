@@ -5,6 +5,10 @@ from [`releases/`](releases); the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.16.10 — 2026-12-27
+
+- The idle ringed planet is smaller and finer-grained: each terminal cell now draws two vertical pixels, so the planet and its ring come out sharper. The ring is wider and brighter, in warm ivory against the blue planet, which is dimmed outside its glint so the ring stands out.
+
 ## 0.16.9 — 2026-12-27
 
 - The idle planet is smaller and now wears a tilted ring, bright where it passes in front of the planet and dim behind it. Its highlights are stronger: a sunlit glint, a brighter rim and more frequent twinkles.

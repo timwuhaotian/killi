@@ -5,14 +5,18 @@ fn drawn(canvas: &[String]) -> usize {
     canvas
         .iter()
         .flat_map(|row| row.chars())
-        .filter(|c| *c == '█')
+        .filter(|c| matches!(*c, '█' | '▀' | '▄'))
         .count()
 }
 
 fn glyphs(canvas: &[String]) -> Vec<Vec<char>> {
     canvas
         .iter()
-        .map(|row| row.chars().filter(|c| *c == '█').collect())
+        .map(|row| {
+            row.chars()
+                .filter(|c| matches!(*c, '█' | '▀' | '▄'))
+                .collect()
+        })
         .collect()
 }
 

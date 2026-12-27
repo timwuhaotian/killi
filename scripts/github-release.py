@@ -43,16 +43,24 @@ def notes(changelog, version):
 
 
 def verified_assets(root):
-    """The manifest's version and the files to upload with their SHA-256, after checking every hash.
+    """The manifest's version and the files it names, each checked by SHA-256.
 
-    Cargo.toml is not compared: it moves ahead of releases/ while the next version is prepared.
+    A manifest may list only some platforms while others are still being built, but releases/ may not
+    hold a binary the manifest leaves out. Cargo.toml is not compared: it moves ahead of releases/ while
+    the next version is prepared.
     """
     manifest = tomllib.loads((root / "releases/latest.toml").read_text())
+    if "sha256-arm64" not in manifest:
+        raise ValueError("latest.toml has no sha256-arm64")
     assets = {}
     for binary, key in BINARIES:
         path = root / "releases" / binary
+        if (key in manifest) != path.exists():
+            raise ValueError(f"{binary} and {key} must either both be present or both be absent")
+        if key not in manifest:
+            continue
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        if digest != manifest.get(key, "").lower():
+        if digest != manifest[key].lower():
             raise ValueError(f"SHA-256 of {path} does not match {key} in latest.toml")
         assets[path] = digest
     path = root / "releases/latest.toml"

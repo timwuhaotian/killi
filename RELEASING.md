@@ -4,53 +4,62 @@ Users install from `releases/killi-arm64`, `releases/killi-linux-x64` or
 `releases/killi-linux-arm64` through `install.sh` or `killi update`. Both read
 `releases/latest.toml` for the version and the SHA-256 of each binary.
 
-## Prepare and build
+Releases are macOS-first: the macOS arm64 binary is built locally and published immediately,
+and the Linux builds follow as soon as GitHub Actions finishes them. Between the two stages,
+Linux `install.sh` and `killi update` fail closed (their binary and hash are not published yet).
+
+## Stage 1: macOS now
 
 1. Start with a clean `main` and commit the changes to ship. Bump `[workspace.package] version`
    in `Cargo.toml` to a newer three-number version than `releases/latest.toml`, run
    `cargo update -p killi --offline`, and add a `## x.y.z — YYYY-MM-DD` heading under
-   `## Unreleased` in `CHANGELOG.md`. This also applies when adding a missing platform: users
-   already on the current version otherwise would not receive the replacement binary.
-2. Push the source commit to `main` and record its full SHA: `git rev-parse HEAD`. Wait for
-   `check-linux`, `audit` and `msrv` to pass in CI for that commit. CI still runs the macOS
-   `check` and `live-check` jobs, but the release script runs both locally, so there is no
-   need to wait for a macOS runner.
-3. Run the **Release binaries** workflow on `main` using GitHub Actions or
-   `gh workflow run release-binaries.yml --ref main`. Wait for it to succeed and record the
-   run ID. The workflow runs the dependency audit, clippy, tests and native release builds
-   for Linux x64 and Linux arm64. Each runner checks its binary's version. Linux builds use
-   Ubuntu 22.04's glibc baseline. The workflow has read-only repository permissions and
-   uploads only the two Linux artifacts.
-4. On macOS arm64, from a clean `main` at the recorded commit, run
-   `sh scripts/release.sh <linux-run-id>`. Leave `target/release-bundle` empty or absent.
-   The script verifies that the run was a successful **Release binaries** dispatch on `main`
-   at the local HEAD, then downloads both Linux artifacts. It runs clippy, tests and
-   `scripts/live_check.py` locally, builds the macOS release binary and checks its version.
-   `scripts/assemble-release.py` verifies the source SHA, version and hashes of all three
-   binaries and writes the bundle to `target/release-bundle`. The script does not push.
+   `## Unreleased` in `CHANGELOG.md`.
+2. Push the source commit to `main` and record its full SHA: `git rev-parse HEAD`. Trigger the
+   **Release binaries** workflow now so Linux builds while macOS is published:
+   `gh workflow run release-binaries.yml --ref main`.
+3. From a clean `main` at that commit, run `sh scripts/release.sh --macos` (leave
+   `target/release-bundle` empty or absent). It runs clippy, tests and `scripts/live_check.py`
+   locally, builds the macOS release binary locally, checks its version and writes only
+   `killi-arm64` and `latest.toml` (with `sha256-arm64` and legacy `sha256`) to
+   `target/release-bundle`. It does not push and does not wait for any GitHub runner.
+4. Review the bundle (`latest.toml` version and SHA-256 of `killi-arm64`), then copy both files
+   into `releases/` and delete `releases/killi-linux-x64` and `releases/killi-linux-arm64`
+   (`releases/` must hold exactly the binaries the manifest names). Commit those four file
+   changes to `main`, tag that commit `vX.Y.Z` and push commit and tag together:
+   `git push origin main vX.Y.Z`. The tag is what `killi update` reads (`refs/tags/vX.Y.Z`), so
+   it must exist on this push; `install.sh` reads `main`.
 
-## Publish
+## Stage 2: Linux follows
 
-1. Review `target/release-bundle/latest.toml`, recompute the SHA-256 of each binary, and
-   confirm the manifest version matches `Cargo.toml`.
-2. Copy the binaries and manifest together into `releases/`, preserving executable bits.
-3. Review `git diff` and confirm all three binaries and their hashes belong to the recorded
-   source commit. Commit and push the four files to `main` in one commit. Never publish a
-   manifest with an old binary or a missing platform.
-4. Check a fresh install and `killi update` on each architecture. `killi update` reads the
-   manifest and binary at the release tag `vX.Y.Z`, so a tag must contain `releases/`: push it
-   at the publish commit, or let the GitHub release workflow create it there. A
-   `KILLI_RELEASES_URL` pinned to a commit is used exactly as given. `install.sh` reads
-   mutable `main`, where raw-file caches may take about five minutes to propagate; mismatched
-   cached files fail the checksum check rather than install.
-5. The push of `releases/latest.toml` runs the **GitHub release** workflow: it rechecks the
-   binaries against the manifest, publishes them as release `vX.Y.Z` with that
-   version's `CHANGELOG.md` notes (using the tag if one was pushed, otherwise tagging the
-   publish commit), marks it latest and deletes every older release page; tags stay. Check
-   that run succeeded; rerun it with `gh workflow run github-release.yml --ref main`. It also
-   runs on `CHANGELOG.md` pushes, so corrected notes reach the page, and daily, so a missed or
-   failed run is repaired; a run that finds the page current changes nothing. The Release
-   binaries workflow refuses a version with no `CHANGELOG.md` notes before building.
+1. Wait for CI (`check-linux`, `audit`, `msrv`) on the source commit and for the **Release
+   binaries** run started in stage 1 to succeed (it uploads only the two Linux artifacts and
+   builds them on Ubuntu 22.04's glibc baseline).
+2. From a clean `main` (now holding stage-1's publish commit), run
+   `sh scripts/release.sh <linux-run-id> --fill`. It checks the run and source CI, downloads
+   the Linux artifacts and merges them with the already-published macOS binary and hashes
+   into `target/release-bundle`; already-published hashes are never changed.
+3. Copy all three binaries and `latest.toml` into `releases/`, verify the hashes against
+   `latest.toml`, and commit and push to `main`.
+4. Move the release tag to this completing commit (`killi update` on Linux reads
+   `refs/tags/vX.Y.Z`): `git tag -f vX.Y.Z && git push -f origin vX.Y.Z`.
+
+The push of `releases/latest.toml` runs the **GitHub release** workflow: it checks each binary
+named in `latest.toml`, uploads the listed files (with `--clobber` when the page's assets
+differ) and publishes release `vX.Y.Z` with that version's `CHANGELOG.md` notes, marks it
+latest and deletes every older release page. Check that both runs succeeded (rerun with
+`gh workflow run github-release.yml --ref main`); it also runs on `CHANGELOG.md` pushes and
+daily. The Release binaries workflow refuses a version with no `CHANGELOG.md` notes before
+building.
+
+`install.sh` reads mutable `main`, where raw-file caches may take about five minutes to
+propagate; mismatched cached files fail the checksum check rather than install. Check a fresh
+install and `killi update` after each stage. A `KILLI_RELEASES_URL` pinned to a commit is used
+exactly as given.
+
+Releasing all platforms in one commit (skipping macOS-first) still works: push the source
+commit, wait for CI and **Release binaries**, run `sh scripts/release.sh <linux-run-id>` from
+the same clean `main` at that commit, then publish all four files to `releases/`, tag
+`vX.Y.Z` on that publish commit and push both.
 
 ## Update trust boundary
 

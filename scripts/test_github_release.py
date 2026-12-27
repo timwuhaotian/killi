@@ -79,6 +79,19 @@ class AssetTests(Fixture):
             github_release.check_notes(self.root)
 
 
+    def test_partial_macos_manifest_is_published_and_extra_file_refused(self):
+        manifest = (self.root / "releases/latest.toml").read_text().splitlines()
+        kept = [line for line in manifest if not line.startswith("sha256-linux")]
+        (self.root / "releases/latest.toml").write_text("\n".join(kept) + "\n")
+        (self.root / "releases/killi-linux-x64").unlink()
+        (self.root / "releases/killi-linux-arm64").unlink()
+        _, assets = github_release.verified_assets(self.root)
+        self.assertEqual([a.name for a in assets], ["killi-arm64", "latest.toml"])
+        (self.root / "releases/killi-linux-x64").write_bytes(b"stray")
+        with self.assertRaisesRegex(ValueError, "killi-linux-x64"):
+            github_release.verified_assets(self.root)
+
+
 class PublishTests(Fixture):
     """`publish` against a stand-in for `gh` that answers from `self.live`."""
 

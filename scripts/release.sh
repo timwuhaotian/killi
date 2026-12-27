@@ -13,9 +13,14 @@ check_source() {
     [ -z "$changes" ] || fail 'Release requires a clean working tree'
 }
 
-usage='Usage: sh scripts/release.sh <linux-run-id>'
-[ "$#" -eq 1 ] || fail "$usage"
-case $1 in ''|*[!0-9]*) fail "$usage" ;; esac
+usage='Usage: sh scripts/release.sh (--macos | <linux-run-id> [--fill])'
+mode=full
+run_id=
+case ${1:-} in
+    --macos) [ "$#" -eq 1 ] || fail "$usage"; mode=macos ;;
+    ''|*[!0-9]*) fail "$usage" ;;
+    *) run_id=$1; if [ "$#" -eq 2 ] && [ "$2" = --fill ]; then mode=fill; elif [ "$#" -ne 1 ]; then fail "$usage"; fi ;;
+esac
 [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || fail 'Release requires macOS arm64'
 CDPATH= cd "$(dirname "$0")/.."
 sha=$(git rev-parse HEAD)
@@ -29,26 +34,53 @@ python3 scripts/github-release.py --check
 
 export GH_HOST=github.com
 repo=timwuhaotian/killi
-run_sha=$(gh api "repos/$repo/actions/runs/$1" --jq '
-    select(.path == ".github/workflows/release-binaries.yml" and .event == "workflow_dispatch"
-        and .head_branch == "main" and .head_repository.id == .repository.id
-        and .status == "completed" and .conclusion == "success") | .head_sha')
-[ "$run_sha" = "$sha" ] || fail "Expected a successful Release binaries run on main at $sha"
-ci=$(gh run list -R "$repo" --workflow ci.yml --event push --branch main --commit "$sha" \
-    --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-[ -n "$ci" ] || fail "No main CI run for $sha"
-missing=$(gh run view "$ci" -R "$repo" --json jobs --jq '
-    (["check-linux", "audit", "msrv"] - [.jobs[] | select(.conclusion == "success") | .name]) | join(", ")')
-[ -z "$missing" ] || fail "CI jobs not yet successful: $missing"
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+published=$(python3 -c 'import tomllib; print(tomllib.load(open("releases/latest.toml", "rb"))["version"])')
 
-mkdir -p target
 stage=$(mktemp -d target/release.XXXXXXXX)
 trap 'rm -rf "$stage"' 0
 trap 'exit 1' HUP INT TERM
-for platform in linux-x64 linux-arm64; do
-    gh run download "$1" -R "$repo" -n "$platform" -D "$stage/$platform"
-    chmod +x "$stage/$platform/killi-$platform"
-done
+
+if [ "$mode" = fill ]; then
+    [ "$version" = "$published" ] || fail "Fill version $version is not the published version $published"
+    run_source=$(gh api "repos/$repo/actions/runs/$run_id" --jq '
+        select(.path == ".github/workflows/release-binaries.yml" and .event == "workflow_dispatch"
+            and .head_branch == "main" and .head_repository.id == .repository.id
+            and .status == "completed" and .conclusion == "success") | .head_sha')
+    [ -n "$run_source" ] || fail "Run $run_id is not a successful Release binaries dispatch on main"
+    git merge-base --is-ancestor "$run_source" "$sha" || fail "Run source $run_source is not an ancestor of $sha"
+    ci=$(gh run list -R "$repo" --workflow ci.yml --event push --branch main --commit "$run_source" \
+        --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+    [ -n "$ci" ] || fail "No main CI run for $run_source"
+    missing=$(gh run view "$ci" -R "$repo" --json jobs --jq '
+        (["check-linux", "audit", "msrv"] - [.jobs[] | select(.conclusion == "success") | .name]) | join(", ")')
+    [ -z "$missing" ] || fail "CI jobs not yet successful for $run_source: $missing"
+    for platform in linux-x64 linux-arm64; do
+        gh run download "$run_id" -R "$repo" -n "$platform" -D "$stage/$platform"
+        chmod +x "$stage/$platform/killi-$platform"
+    done
+    python3 scripts/assemble-release.py "$stage" "$bundle" "$version" "$run_source" "$published" --merge --published-dir releases
+    printf 'Review %s for %s (Linux fill) before publishing per RELEASING.md. Nothing was pushed.\n' "$bundle" "$sha"
+    exit 0
+fi
+
+if [ "$mode" = full ]; then
+    run_sha=$(gh api "repos/$repo/actions/runs/$run_id" --jq '
+        select(.path == ".github/workflows/release-binaries.yml" and .event == "workflow_dispatch"
+            and .head_branch == "main" and .head_repository.id == .repository.id
+            and .status == "completed" and .conclusion == "success") | .head_sha')
+    [ "$run_sha" = "$sha" ] || fail "Expected a successful Release binaries run on main at $sha"
+    ci=$(gh run list -R "$repo" --workflow ci.yml --event push --branch main --commit "$sha" \
+        --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+    [ -n "$ci" ] || fail "No main CI run for $sha"
+    missing=$(gh run view "$ci" -R "$repo" --json jobs --jq '
+        (["check-linux", "audit", "msrv"] - [.jobs[] | select(.conclusion == "success") | .name]) | join(", ")')
+    [ -z "$missing" ] || fail "CI jobs not yet successful: $missing"
+    for platform in linux-x64 linux-arm64; do
+        gh run download "$run_id" -R "$repo" -n "$platform" -D "$stage/$platform"
+        chmod +x "$stage/$platform/killi-$platform"
+    done
+fi
 
 export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_TARGET=aarch64-apple-darwin
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -58,8 +90,6 @@ python3 scripts/live_check.py --killi "target/$CARGO_BUILD_TARGET/debug/killi"
 CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --locked -p killi
 check_source
 
-version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-published=$(python3 -c 'import tomllib; print(tomllib.load(open("releases/latest.toml", "rb"))["version"])')
 mkdir "$stage/macos-arm64"
 cp "target/$CARGO_BUILD_TARGET/release/killi" "$stage/macos-arm64/killi-arm64"
 python3 - "$stage/macos-arm64/killi-arm64" "$version" "$sha" <<'PY'

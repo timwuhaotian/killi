@@ -1,22 +1,22 @@
 use super::{RESET, color, gradient, is_light, truecolor};
 
-const MOST_ROWS: usize = 20;
+const MOST_ROWS: usize = 14;
 
 const LEAST_ROWS: usize = 7;
 
 const PULSE: f32 = 0.9;
 
-const RADIUS: f32 = 0.58;
-const RING_INNER: f32 = 1.3;
-const RING_OUTER: f32 = 1.62;
-const RING_FLAT: f32 = 0.4;
+const RADIUS: f32 = 0.52;
+const RING_INNER: f32 = 1.18;
+const RING_OUTER: f32 = 1.75;
+const RING_FLAT: f32 = 0.46;
 const RING_TILT: f32 = 0.12;
-const RING_BACK: f32 = 0.7;
+const RING_BACK: f32 = 0.8;
 const RING_WEIGHT: f32 = 3.0;
 const TWINKLE: f32 = 0.16;
 const FLASH: f32 = 0.7;
 const GLINT: f32 = 0.6;
-const SPECULAR: f32 = 0.55;
+const SPECULAR: f32 = 0.45;
 
 type Rgb = [f32; 3];
 
@@ -55,7 +55,7 @@ pub fn mark(seconds: f32, click: Option<Click>, rows: usize, columns: usize) -> 
     else {
         return out;
     };
-    let dots = Dots::at(click, 4 * height, 2 * width);
+    let dots = Dots::at(click, 2 * height, width);
     let left = " ".repeat((columns - width) / 2);
     let truecolor = truecolor();
     for y in 0..height {
@@ -120,8 +120,8 @@ impl Dots {
                         let grain = hash([column as f32, row as f32, 19.0]);
                         let tone = mix(
                             palette(0.75),
-                            [238.0, 234.0, 220.0],
-                            0.55 + 0.2 * grain - 0.3 * across,
+                            [252.0, 244.0, 214.0],
+                            0.85 + 0.15 * grain - 0.25 * across,
                         );
                         let shade = if front { 1.0 } else { RING_BACK };
                         std::array::from_fn(|i| {
@@ -131,15 +131,14 @@ impl Dots {
                     _ => {
                         let z = (1.0 - distance).sqrt();
                         let light = (-0.42 * x + 0.58 * y + 0.70 * z).clamp(0.0, 1.0);
-                        let cell_column = column / 2;
-                        let cell_row = row / 4;
-                        let mosaic_x = ((2 * cell_column + 1) as f32 - width as f32 / 2.0) / scale;
-                        let mosaic_y = (height as f32 / 2.0 - (4 * cell_row + 2) as f32) / scale;
+                        let cell_row = row / 2;
+                        let mosaic_x = (column as f32 + 0.5 - width as f32 / 2.0) / scale;
+                        let mosaic_y = (height as f32 / 2.0 - (2 * cell_row + 1) as f32) / scale;
                         let mosaic_z = (1.0 - mosaic_x * mosaic_x - mosaic_y * mosaic_y)
                             .max(0.0)
                             .sqrt();
                         let patch = noise([mosaic_x * 3.2, mosaic_y * 3.2, mosaic_z * 3.2]);
-                        let grain = hash([cell_column as f32, cell_row as f32, 11.0]);
+                        let grain = hash([column as f32, cell_row as f32, 11.0]);
                         let tone = (((0.08 + 0.84 * patch + 0.08 * grain) * 5.0).floor() / 4.0)
                             .clamp(0.0, 1.0);
                         let base = palette(tone);
@@ -151,7 +150,7 @@ impl Dots {
                             base
                         };
                         let lit = std::array::from_fn(|i| {
-                            let value = shaded[i] * (0.4 + 0.6 * light);
+                            let value = shaded[i] * (0.32 + 0.68 * light);
                             if is_light() { value * 0.82 } else { value }
                         });
                         mix(lit, [255.0; 3], SPECULAR * light.powi(6))
@@ -169,7 +168,7 @@ impl Dots {
                     let highlight = palette(0.82);
                     base = mix(base, highlight, flare);
                 }
-                let cluster = [column as f32 / 4.0, row as f32 / 8.0];
+                let cluster = [column as f32 / 2.0, row as f32 / 4.0];
                 let seed = hash([cluster[0], cluster[1], 37.0]);
                 dots[row * width + column] = Some(Dot {
                     normal,
@@ -185,32 +184,36 @@ impl Dots {
     }
 
     fn cell(&self, x: usize, y: usize, seconds: f32) -> Option<(char, Rgb)> {
-        let (mut sum, mut count) = ([0.0; 3], 0.0);
-        for dy in 0..4 {
-            for dx in 0..2 {
-                let Some(dot) = self.dots[(4 * y + dy) * self.width + 2 * x + dx] else {
-                    continue;
-                };
-                let pulse = if dot.flashes {
-                    let wave = (seconds * dot.rate + dot.phase).sin() * 0.5 + 0.5;
-                    smooth((wave - FLASH) / (1.0 - FLASH))
-                } else {
-                    0.0
-                };
-                let rim = (1.0 - dot.normal[2]).powi(3) * 0.3;
-                let lit = (pulse + rim).clamp(0.0, 1.0);
-                let highlight = mix(
-                    palette(0.82 + 0.18 * dot.normal[1].abs()),
-                    [255.0; 3],
-                    GLINT,
-                );
-                let rgb = mix(dot.base, highlight, lit);
-                let weight = if dot.ring { RING_WEIGHT } else { 1.0 };
-                sum = std::array::from_fn(|i| sum[i] + rgb[i] * weight);
-                count += weight;
-            }
+        let top = self.dot(x, 2 * y, seconds);
+        let bottom = self.dot(x, 2 * y + 1, seconds);
+        match (top, bottom) {
+            (Some((a, wa)), Some((b, wb))) => Some((
+                '█',
+                std::array::from_fn(|i| (a[i] * wa + b[i] * wb) / (wa + wb)),
+            )),
+            (Some((a, _)), None) => Some(('▀', a)),
+            (None, Some((b, _))) => Some(('▄', b)),
+            (None, None) => None,
         }
-        (count > 0.0).then(|| ('█', sum.map(|channel| channel / count)))
+    }
+
+    fn dot(&self, x: usize, y: usize, seconds: f32) -> Option<(Rgb, f32)> {
+        let dot = self.dots[y * self.width + x]?;
+        let pulse = if dot.flashes {
+            let wave = (seconds * dot.rate + dot.phase).sin() * 0.5 + 0.5;
+            smooth((wave - FLASH) / (1.0 - FLASH))
+        } else {
+            0.0
+        };
+        let rim = (1.0 - dot.normal[2]).powi(3) * 0.3;
+        let lit = (pulse + rim).clamp(0.0, 1.0);
+        let highlight = mix(
+            palette(0.82 + 0.18 * dot.normal[1].abs()),
+            [255.0; 3],
+            GLINT,
+        );
+        let weight = if dot.ring { RING_WEIGHT } else { 1.0 };
+        Some((mix(dot.base, highlight, lit), weight))
     }
 }
 

@@ -1,4 +1,6 @@
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -116,6 +118,69 @@ class AssembleReleaseTests(unittest.TestCase):
         self.assertIn("output directory is not empty", result.stderr)
         self.assertEqual(existing.read_text(), "keep me")
         self.assertEqual(list(self.output.iterdir()), [existing])
+
+    def run_partial_or_merge(self, extra_args=()):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), str(self.input), str(self.output), VERSION, SOURCE_SHA, "1.2.3", *extra_args],
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_macos_only_manifest_lists_only_arm64(self):
+        for directory, *_ in ARTIFACTS[1:]:
+            shutil.rmtree(self.input / directory)
+        result = self.run_assemble()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            {path.name for path in self.output.iterdir()},
+            {"killi-arm64", "latest.toml"},
+        )
+        manifest = (self.output / "latest.toml").read_text()
+        self.assertIn('version = "1.2.3"', manifest)
+        self.assertIn("sha256-arm64", manifest)
+        self.assertNotIn("sha256-linux", manifest)
+
+    def test_requires_macos_artifact(self):
+        shutil.rmtree(self.input / "macos-arm64")
+        result = self.run_assemble()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("macOS arm64 artifact is required", result.stderr)
+
+    def test_merge_adds_linux_and_keeps_published_macos(self):
+        for directory, *_ in ARTIFACTS[1:]:
+            shutil.rmtree(self.input / directory)
+        first = self.run_assemble()
+        self.assertEqual(first.returncode, 0, first.stderr)
+
+        published_dir = self.root / "published"
+        shutil.copytree(self.output, published_dir)
+        shutil.rmtree(self.output)
+        mac_bytes = (published_dir / "killi-arm64").read_bytes()
+
+        for directory, binary, content, digest in ARTIFACTS[1:]:
+            artifact = self.input / directory
+            artifact.mkdir()
+            path = artifact / binary
+            path.write_bytes(content)
+            path.chmod(0o755)
+            self.write_metadata(directory, {"version": VERSION, "source_sha": SOURCE_SHA, "sha256": digest})
+        merged = self.run_partial_or_merge(["--merge", "--published-dir", str(published_dir)])
+        self.assertEqual(merged.returncode, 0, merged.stderr)
+        self.assertEqual((self.output / "killi-arm64").read_bytes(), mac_bytes)
+        self.assertEqual(len(list(self.output.iterdir())), 4)
+        manifest = (self.output / "latest.toml").read_text()
+        for key in ("sha256-arm64", "sha256-linux-x64", "sha256-linux-arm64"):
+            self.assertIn(key, manifest)
+
+        shutil.rmtree(self.output)
+        swapped = self.input / "macos-arm64" / "killi-arm64"
+        swapped.write_bytes(b"different mac")
+        self.write_metadata("macos-arm64", {"version": VERSION, "source_sha": SOURCE_SHA, "sha256": hashlib.sha256(b"different mac").hexdigest()})
+        bad = subprocess.run(
+            [sys.executable, str(SCRIPT), str(self.input), str(self.output), VERSION, SOURCE_SHA, VERSION, "--merge", "--published-dir", str(published_dir)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("cannot change", bad.stderr)
 
 
 if __name__ == "__main__":
