@@ -530,7 +530,7 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
 fn the_working_row_shows_session_tps_after_the_output() {
     let secs = Duration::from_secs;
     let row = unstyled(&working_row(0, secs(45), "writing", "", "5 out", Some(42), 118));
-    assert!(row.contains(" 5 out · 42 tps · 45s · Esc to interrupt"), "{row}");
+    assert!(row.contains(" 5 out · 42 t/s · 45s · Esc to interrupt"), "{row}");
 }
 
 #[test]

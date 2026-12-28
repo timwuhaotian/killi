@@ -594,6 +594,32 @@ fn the_model_picker_skips_models_whose_provider_has_no_key() {
 }
 
 #[test]
+fn the_advisor_picker_lists_off_first() {
+    let mut app = test_app();
+    let config: Config = toml::from_str(
+        "default_model = \"b/model\"\n\n[providers.b]\ntype = \"openai\"\napi_key = \"sk-b\"\n\n[models.\"b/model\"]\nprovider = \"b\"\nmodel = \"model\"\n",
+    )
+    .unwrap();
+    app.open_model_picker(&config, ModelPick::Advisor);
+    let picker = app.picker.as_ref().expect("a picker");
+    assert_eq!(picker.options[0].0, "Off");
+    assert_eq!(picker.options[0].1, "no advisor · current");
+    assert_eq!(picker.selected, 0);
+    assert_eq!(picker.options[1].0, "b/model");
+
+    let config: Config = toml::from_str(
+        "default_model = \"b/model\"\nadvisor_model = \"b/model\"\n\n[providers.b]\ntype = \"openai\"\napi_key = \"sk-b\"\n\n[models.\"b/model\"]\nprovider = \"b\"\nmodel = \"model\"\n",
+    )
+    .unwrap();
+    app.open_model_picker(&config, ModelPick::Advisor);
+    let picker = app.picker.as_ref().expect("a picker");
+    assert_eq!(picker.options[0].0, "Off");
+    assert_eq!(picker.options[0].1, "no advisor");
+    assert_eq!(picker.selected, 1);
+    assert_eq!(picker.options[1].0, "b/model");
+}
+
+#[test]
 fn the_status_line_keeps_the_context_figure_before_swarm() {
     let mut app = test_app();
     app.controls.swarm.set(true);

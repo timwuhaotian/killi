@@ -24,7 +24,7 @@ pub(in crate::tui) fn working_row(
     let mut island = banner::working_island(frame, action, width.saturating_sub(compact_width));
     let room = width.saturating_sub(text::width(&island));
     let output = match tps {
-        Some(tps) => format!(" {TOKENS}{out} · {tps} tps{RESET}"),
+        Some(tps) => format!(" {TOKENS}{out} · {tps} t/s{RESET}"),
         None => format!(" {TOKENS}{out}{RESET}"),
     };
     let full = format!(

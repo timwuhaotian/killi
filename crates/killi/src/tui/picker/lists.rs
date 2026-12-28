@@ -117,12 +117,20 @@ impl App {
             };
             return self.notice(hint);
         }
-        if pick == ModelPick::Advisor && !chosen.is_empty() {
-            options.push((
-                "Off".to_string(),
-                "no advisor".to_string(),
-                PickerChoice::Advisor("off".to_string()),
-            ));
+        if pick == ModelPick::Advisor {
+            let current = if chosen.is_empty() {
+                " · current"
+            } else {
+                ""
+            };
+            options.insert(
+                0,
+                (
+                    "Off".to_string(),
+                    format!("no advisor{current}"),
+                    PickerChoice::Advisor("off".to_string()),
+                ),
+            );
         }
         let selected = options.iter().position(|(_, _, c)| matches!(c, PickerChoice::Model(a) | PickerChoice::BackupModel(a) | PickerChoice::Advisor(a) if *a == chosen)).unwrap_or(0);
         let title = match pick {

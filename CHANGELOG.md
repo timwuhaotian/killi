@@ -5,6 +5,11 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.17.2 — 2026-12-28
+
+- `/advisor` lists `Off` first in the model picker instead of appending it only when an advisor is set.
+- The working island displays throughput as `t/s` instead of `tps`.
+
 ## 0.17.1 — 2026-12-27
 
 - The working island shows the session's average tokens per second beside the output count, once a second of generation has been streamed.
