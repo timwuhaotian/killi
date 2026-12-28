@@ -5,6 +5,8 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.17.3 — 2026-12-28
+
 - The idle planet is redrawn as a banded, evenly lit Saturn with a wide, unbroken ring. A highlight laps the ring every 5 seconds with `✦` sparks following it, and a click now spins the planet one full turn so it settles without a jump.
 - The working island is redesigned. Its ground is a slow drift of the skin's colors with a crest of light running through it. Each action has its own moving icon: a moon circling a planet for `working`, a breathing core for `thinking`, a running wave for `writing`, a ball swinging along a line for `retrying`. When the action changes, the island flares and springs to its new width.
 - After 1.5 seconds a short maxim in the skin's accent writes itself at the end of the working row and stays through `working` and `writing`, giving way to another every 11.5 seconds. The snapshot words get a one-line gloss there instead (`contrapposto`: “Weight on one foot.”). It never moves the figures. A narrow row drops `to interrupt` to make room, or leaves the maxim out.
