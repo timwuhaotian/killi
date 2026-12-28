@@ -248,9 +248,11 @@ pub(super) struct App {
 
     pub(super) retry: Option<(u32, Instant)>,
 
-    pub(super) snapshotting: bool,
+    pub(super) snapshotting: Rc<Cell<bool>>,
 
     pub(super) snapshot_seq: usize,
+
+    pub(super) wait: super::rows::Wait,
 
     pub(super) details: Vec<(String, String)>,
 

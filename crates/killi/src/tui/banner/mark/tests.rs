@@ -208,3 +208,40 @@ fn a_click_spins_and_flares_the_planet_then_eases_away() {
         "flares on the pressed side"
     );
 }
+
+#[test]
+fn a_comet_laps_the_ring_with_sparks_beside_it() {
+    let dots = Dots::at(None, 4 * MOST_ROWS, 4 * MOST_ROWS);
+    let brightest = |seconds: f32| {
+        dots.dots
+            .iter()
+            .flatten()
+            .filter(|dot| dot.ring)
+            .map(|dot| dot.angle)
+            .max_by(|a, b| {
+                comet(*a, seconds, COMET_TAIL).total_cmp(&comet(*b, seconds, COMET_TAIL))
+            })
+            .unwrap()
+    };
+    let (right, left, front) = (0, 2, 3);
+    for quarter in [right, left, front] {
+        let seconds = quarter as f32 * ORBIT_SECONDS / 4.0;
+        let head = quarter as f32 * TAU / 4.0;
+        assert!((brightest(seconds) - head).cos() > 0.95, "at {seconds}s");
+    }
+
+    let mut seen = 0;
+    for step in 0..50 {
+        let seconds = step as f32 * ORBIT_SECONDS / 50.0;
+        for y in 0..MOST_ROWS {
+            for x in 0..2 * MOST_ROWS {
+                if dots.spark(x, y, seconds).is_some() {
+                    let spark = dots.sparks[y * 2 * MOST_ROWS + x].unwrap();
+                    assert!(comet(spark.angle, seconds, SPARK_TAIL) > 0.0);
+                    seen += 1;
+                }
+            }
+        }
+    }
+    assert!(seen > 0, "sparks follow the comet");
+}

@@ -1393,7 +1393,7 @@ fn a_live_running_tool_row_keeps_the_spinner_instead_of_its_completion_icon() {
 fn a_running_snapshot_shows_a_whole_renaissance_word_not_snapshot() {
     let mut app = test_app();
     app.busy = Some(Instant::now());
-    app.snapshotting = true;
+    app.snapshotting.set(true);
     app.spinner = 8;
     app.width = 80;
     let (rows, _, _) = app.live();
@@ -2411,7 +2411,7 @@ async fn the_undo_snapshot_wait_has_a_row_of_its_own_at_any_width() {
         let mut app = test_app();
         app.width = width;
         app.busy = Some(Instant::now());
-        app.snapshotting = true;
+        app.snapshotting.set(true);
         let mut keys = stream::pending();
 
         {

@@ -37,7 +37,7 @@ mod turn;
 mod undo;
 mod update;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::io::{Stdout, Write, stdout};
 use std::path::{Path, PathBuf};

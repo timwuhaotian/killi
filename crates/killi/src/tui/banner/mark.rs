@@ -1,4 +1,7 @@
+use std::f32::consts::TAU;
+
 use super::{RESET, color, gradient, is_light, truecolor};
+use crate::tui::text::skin_name;
 
 const MOST_ROWS: usize = 9;
 
@@ -8,17 +11,22 @@ pub const CLICK_DURATION: f32 = 1.4;
 
 const PULSE: f32 = CLICK_DURATION;
 
-const RADIUS: f32 = 0.52;
-const RING_INNER: f32 = 1.35;
-const RING_OUTER: f32 = 1.75;
-const RING_FLAT: f32 = 0.46;
-const RING_TILT: f32 = 0.12;
-const RING_BACK: f32 = 0.8;
+const RADIUS: f32 = 0.45;
+const RING_INNER: f32 = 1.34;
+const RING_OUTER: f32 = 1.98;
+const RING_FLAT: f32 = 0.33;
+const RING_TILT: f32 = 0.16;
+const RING_GAP: f32 = 1.1;
 const RING_WEIGHT: f32 = 3.0;
-const TWINKLE: f32 = 0.16;
+const ORBIT_SECONDS: f32 = 5.0;
+const COMET_TAIL: f32 = 1.9;
+const COMET_NOSE: f32 = 0.35;
+const SPARK_TAIL: f32 = 1.3;
+const SPARK_DENSITY: f32 = 0.6;
+const TWINKLE: f32 = 0.12;
 const FLASH: f32 = 0.7;
-const GLINT: f32 = 0.6;
-const SPECULAR: f32 = 0.45;
+const GLINT: f32 = 0.35;
+const SPECULAR: f32 = 0.5;
 
 type Rgb = [f32; 3];
 
@@ -37,7 +45,7 @@ pub struct Place {
 }
 
 pub fn place(rows: usize, columns: usize) -> Option<Place> {
-    let size = rows.min(MOST_ROWS);
+    let size = rows.min(MOST_ROWS).saturating_sub(1) | 1;
     (size >= LEAST_ROWS && columns >= 2 * size + 2).then(|| Place {
         row: (rows - size) / 2,
         rows: size,
@@ -61,8 +69,12 @@ pub fn mark(seconds: f32, click: Option<Click>, rows: usize, columns: usize) -> 
     let left = " ".repeat((columns - width) / 2);
     let truecolor = truecolor();
     for y in 0..height {
-        let cells: Vec<Option<(char, Rgb)>> =
-            (0..width).map(|x| dots.cell(x, y, seconds)).collect();
+        let cells: Vec<Option<(char, Rgb)>> = (0..width)
+            .map(|x| {
+                dots.cell(x, y, seconds)
+                    .or_else(|| dots.spark(x, y, seconds))
+            })
+            .collect();
         let Some(end) = cells.iter().rposition(Option::is_some) else {
             continue;
         };
@@ -84,17 +96,25 @@ pub fn mark(seconds: f32, click: Option<Click>, rows: usize, columns: usize) -> 
 
 #[derive(Clone, Copy)]
 struct Dot {
-    normal: Rgb,
     base: Rgb,
     ring: bool,
+    angle: f32,
     phase: f32,
     rate: f32,
     flashes: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Spark {
+    angle: f32,
+    phase: f32,
+    rate: f32,
+}
+
 struct Dots {
     width: usize,
     dots: Vec<Option<Dot>>,
+    sparks: Vec<Option<Spark>>,
 }
 
 impl Dots {
@@ -109,74 +129,53 @@ impl Dots {
         let rotation = click.map_or(0.0, |click| spin(click.since, click.side));
         let (rotation_sin, rotation_cos) = rotation.sin_cos();
         let outer = RING_OUTER.min((half - 1.0) / scale);
-        let (tilt_sin, tilt_cos) = RING_TILT.sin_cos();
+        let gap = RING_GAP / scale;
+        let below_ring = half + RING_OUTER * RING_FLAT * half * RADIUS + RING_GAP;
+        let center = height as f32 / 2.0 + ((below_ring / 4.0).round() * 4.0 - below_ring).round();
+        let place = |column: f32, row: f32| {
+            let screen_x = (column - width as f32 / 2.0) / scale;
+            let screen_y = (center - row) / scale;
+            (
+                screen_x * rotation_cos - screen_y * rotation_sin,
+                screen_x * rotation_sin + screen_y * rotation_cos,
+            )
+        };
         let mut dots = vec![None; height * width];
         for row in 0..height {
             for column in 0..width {
-                let screen_x = (column as f32 + 0.5 - width as f32 / 2.0) / scale;
-                let screen_y = (height as f32 / 2.0 - row as f32 - 0.5) / scale;
-                let x = screen_x * rotation_cos - screen_y * rotation_sin;
-                let y = screen_x * rotation_sin + screen_y * rotation_cos;
+                let (x, y) = place(column as f32 + 0.5, row as f32 + 0.5);
                 let distance = x * x + y * y;
-                let ring = ring(x, y, outer, tilt_sin, tilt_cos);
-                let on_ring = ring.is_some_and(|(_, front)| front || distance > 1.0);
+                let orbit = Orbit::at(x, y);
+                let on_planet = distance <= 1.0;
+                let on_ring =
+                    (RING_INNER..=outer).contains(&orbit.radius) && (orbit.front || !on_planet);
                 let on_shock = shock.is_some_and(|radius| (distance.sqrt() - radius).abs() < 0.07);
-                if distance > 1.0 && !on_ring && !on_shock {
+                let parted = orbit.front && orbit.near(RING_INNER, outer, gap);
+                if !on_ring && !on_shock && (!on_planet || parted) {
                     continue;
                 }
                 let mut base = if on_shock {
                     [255.0; 3]
-                } else if let Some((radius, front)) = ring.filter(|_| on_ring) {
-                    let across =
-                        ((radius - RING_INNER) / (RING_OUTER - RING_INNER)).clamp(0.0, 1.0);
-                    let grain = hash([x * 8.0, y * 8.0, 19.0]);
-                    let tone = mix(
-                        palette(0.75),
-                        [252.0, 244.0, 214.0],
-                        0.85 + 0.15 * grain - 0.25 * across,
-                    );
-                    let shade = if front { 1.0 } else { RING_BACK };
-                    std::array::from_fn(|i| tone[i] * shade * if is_light() { 0.75 } else { 1.0 })
+                } else if on_ring {
+                    ring_color(
+                        (orbit.radius - RING_INNER) / (outer - RING_INNER),
+                        orbit.front,
+                    )
                 } else {
-                    let z = (1.0 - distance).sqrt();
-                    let light = (-0.42 * x + 0.58 * y + 0.70 * z).clamp(0.0, 1.0);
-                    let patch = noise([x * 3.2, y * 3.2, z * 3.2]);
-                    let grain = hash([x * 4.0, y * 4.0, 11.0]);
-                    let tone = (((0.08 + 0.84 * patch + 0.08 * grain) * 5.0).floor() / 4.0)
-                        .clamp(0.0, 1.0);
-                    let base = palette(tone);
-                    let shaded = if !is_light() && tone > 0.6 {
-                        mix(base, [176.0, 232.0, 232.0], 0.55)
-                    } else if !is_light() && tone < 0.4 {
-                        mix(base, [12.0, 20.0, 30.0], 0.65)
-                    } else {
-                        base
-                    };
-                    let lit = std::array::from_fn(|i| {
-                        let value = shaded[i] * (0.32 + 0.68 * light);
-                        if is_light() { value * 0.82 } else { value }
-                    });
-                    mix(lit, [255.0; 3], SPECULAR * light.powi(6))
+                    planet_color(x, y, (1.0 - distance).sqrt())
                 };
-                let normal = if on_ring || on_shock {
-                    [0.0, 0.0, 1.0]
-                } else {
-                    [x, y, (1.0 - distance).sqrt()]
-                };
-                if click.is_some() {
-                    let side = click.map_or(0.0, |click| click.side);
-                    let sweep = ((screen_x + 1.0) * 0.5 - (side + 1.0) * 0.25).abs();
+                if let Some(click) = click {
+                    let screen_x = (column as f32 + 0.5 - width as f32 / 2.0) / scale;
+                    let sweep = ((screen_x + 1.0) * 0.5 - (click.side + 1.0) * 0.25).abs();
                     let flare = (1.0 - sweep * 2.0).clamp(0.0, 1.0) * push;
-                    let highlight = [255.0; 3];
-                    base = mix(base, highlight, flare * 0.95);
+                    base = mix(base, [255.0; 3], flare * 0.95);
                 }
-                let cluster = [column as f32 / 2.0, row as f32 / 4.0];
-                let seed = hash([cluster[0], cluster[1], 37.0]);
+                let cluster = [(column / 2) as f32, (row / 4) as f32];
                 dots[row * width + column] = Some(Dot {
-                    normal,
                     base,
                     ring: on_ring,
-                    phase: seed * std::f32::consts::TAU,
+                    angle: orbit.angle,
+                    phase: hash([cluster[0], cluster[1], 37.0]) * TAU,
                     rate: 1.4 + hash([cluster[0], cluster[1], 53.0]) * 2.8,
                     flashes: !on_ring
                         && (hash([cluster[0], cluster[1], 71.0]) < TWINKLE
@@ -184,7 +183,48 @@ impl Dots {
                 });
             }
         }
-        Self { width, dots }
+        let (rows, columns) = (height / 4, width / 2);
+        let ringed = |x: usize, y: usize| {
+            (0..8).any(|i| {
+                dots[(4 * y + i / 2) * width + 2 * x + i % 2].is_some_and(|dot: Dot| dot.ring)
+            })
+        };
+        let mut sparks = vec![None; rows * columns];
+        for y in 0..rows {
+            for x in 0..columns {
+                let (across, up) = place(2.0 * x as f32 + 1.0, 4.0 * y as f32 + 2.0);
+                let orbit = Orbit::at(across, up);
+                let beside = (y.saturating_sub(1)..(y + 2).min(rows))
+                    .any(|y| (x.saturating_sub(1)..(x + 2).min(columns)).any(|x| ringed(x, y)));
+                let seed = [x as f32, y as f32];
+                let chosen = hash([seed[0], seed[1], 83.0]) < SPARK_DENSITY;
+                if orbit.radius > outer && beside && chosen {
+                    sparks[y * columns + x] = Some(Spark {
+                        angle: orbit.angle,
+                        phase: hash([seed[0], seed[1], 29.0]) * TAU,
+                        rate: 5.0 + hash([seed[0], seed[1], 61.0]) * 5.0,
+                    });
+                }
+            }
+        }
+        Self {
+            width,
+            dots,
+            sparks,
+        }
+    }
+
+    fn spark(&self, x: usize, y: usize, seconds: f32) -> Option<(char, Rgb)> {
+        let spark = self.sparks[y * (self.width / 2) + x]?;
+        let near = comet(spark.angle, seconds, SPARK_TAIL);
+        let wave = (seconds * spark.rate + spark.phase).sin() * 0.5 + 0.5;
+        let glow = near * wave;
+        let glyph = match glow {
+            glow if glow > 0.45 => '✦',
+            glow if glow > 0.15 => '·',
+            _ => return None,
+        };
+        Some((glyph, mix(ring_color(0.5, true), shine(), glow.sqrt())))
     }
 
     fn cell(&self, x: usize, y: usize, seconds: f32) -> Option<(char, Rgb)> {
@@ -215,32 +255,90 @@ impl Dots {
 
     fn dot(&self, x: usize, y: usize, seconds: f32) -> Option<(Rgb, f32)> {
         let dot = self.dots[y * self.width + x]?;
-        let pulse = if dot.flashes {
+        if dot.ring {
+            let glow = comet(dot.angle, seconds, COMET_TAIL);
+            return Some((mix(dot.base, shine(), glow), RING_WEIGHT));
+        }
+        let glint = if dot.flashes {
             let wave = (seconds * dot.rate + dot.phase).sin() * 0.5 + 0.5;
-            smooth((wave - FLASH) / (1.0 - FLASH))
+            smooth((wave - FLASH) / (1.0 - FLASH)) * GLINT
         } else {
             0.0
         };
-        let rim = (1.0 - dot.normal[2]).powi(3) * 0.3;
-        let lit = (pulse + rim).clamp(0.0, 1.0);
-        let highlight = mix(
-            palette(0.82 + 0.18 * dot.normal[1].abs()),
-            [255.0; 3],
-            GLINT,
-        );
-        let weight = if dot.ring { RING_WEIGHT } else { 1.0 };
-        Some((mix(dot.base, highlight, lit), weight))
+        Some((mix(dot.base, [255.0; 3], glint), 1.0))
     }
 }
 
-fn ring(x: f32, y: f32, outer: f32, tilt_sin: f32, tilt_cos: f32) -> Option<(f32, bool)> {
-    let wide = x * tilt_cos + y * tilt_sin;
-    let deep = -x * tilt_sin + y * tilt_cos;
-    let radius = (wide * wide + (deep / RING_FLAT).powi(2)).sqrt();
-    if radius < RING_INNER || radius > outer {
-        return None;
+struct Orbit {
+    radius: f32,
+    front: bool,
+    angle: f32,
+    wide: f32,
+    deep: f32,
+}
+
+impl Orbit {
+    fn at(x: f32, y: f32) -> Self {
+        let (sin, cos) = RING_TILT.sin_cos();
+        let wide = x * cos + y * sin;
+        let deep = y * cos - x * sin;
+        let flat = deep / RING_FLAT;
+        Self {
+            radius: wide.hypot(flat),
+            front: deep < 0.0,
+            angle: flat.atan2(wide),
+            wide,
+            deep,
+        }
     }
-    Some((radius, deep < 0.0))
+
+    fn near(&self, inner: f32, outer: f32, gap: f32) -> bool {
+        let reach = |deep: f32| self.wide.hypot(deep / RING_FLAT);
+        reach(self.deep - gap) >= inner && reach((self.deep + gap).min(0.0)) <= outer
+    }
+}
+
+fn comet(angle: f32, seconds: f32, tail: f32) -> f32 {
+    let behind = (seconds * TAU / ORBIT_SECONDS - angle).rem_euclid(TAU);
+    let trail = (1.0 - behind / tail).max(0.0).powi(2);
+    let nose = (1.0 - (TAU - behind) / COMET_NOSE).max(0.0);
+    trail.max(nose)
+}
+
+fn shine() -> Rgb {
+    if is_light() {
+        [168.0, 84.0, 0.0]
+    } else {
+        [255.0; 3]
+    }
+}
+
+fn ring_color(across: f32, front: bool) -> Rgb {
+    let tone = if skin_name() == "shades-of-gray" {
+        [140.0; 3]
+    } else if is_light() {
+        [196.0, 170.0, 124.0]
+    } else {
+        [164.0, 138.0, 98.0]
+    };
+    let shade = (1.0 - 0.2 * across) * if front { 1.0 } else { 0.8 };
+    tone.map(|channel| channel * shade)
+}
+
+fn planet_color(x: f32, y: f32, z: f32) -> Rgb {
+    let latitude = y * RING_TILT.cos() - x * RING_TILT.sin();
+    let band = (latitude * 7.0).sin() * 0.5 + 0.5;
+    let light = (-0.48 * x + 0.56 * y + 0.68 * z).clamp(0.0, 1.0);
+    let tone = palette(0.15 + 0.5 * band);
+    let lit = tone.map(|channel| {
+        channel
+            * if is_light() {
+                0.6 + 0.4 * light
+            } else {
+                0.6 + 0.62 * light
+            }
+    });
+    mix(lit, [255.0; 3], SPECULAR * light.powi(5)).map(|channel| channel.min(255.0))
 }
 
 fn spin(since: f32, side: f32) -> f32 {
@@ -248,7 +346,7 @@ fn spin(since: f32, side: f32) -> f32 {
     if t == 1.0 {
         return 0.0;
     }
-    side * std::f32::consts::TAU * 1.5 * smooth(t)
+    side * TAU * smooth(t)
 }
 
 fn push(since: f32) -> f32 {
@@ -273,24 +371,6 @@ fn smooth(t: f32) -> f32 {
 fn hash(p: [f32; 3]) -> f32 {
     let v = (p[0] * 127.1 + p[1] * 311.7 + p[2] * 74.7).sin() * 43_758.547;
     v - v.floor()
-}
-
-fn noise(p: [f32; 3]) -> f32 {
-    let cell = p.map(f32::floor);
-    let t = p.map(|v| smooth(v - v.floor()));
-    let mut value = 0.0;
-    for (i, dz) in [-1.0, 1.0].into_iter().enumerate() {
-        for (j, dy) in [-1.0, 1.0].into_iter().enumerate() {
-            for (k, dx) in [-1.0, 1.0].into_iter().enumerate() {
-                let corner = hash([cell[0] + dx, cell[1] + dy, cell[2] + dz]);
-                let weight = if k == 0 { 1.0 - t[0] } else { t[0] }
-                    * if j == 0 { 1.0 - t[1] } else { t[1] }
-                    * if i == 0 { 1.0 - t[2] } else { t[2] };
-                value += corner * weight;
-            }
-        }
-    }
-    value
 }
 
 #[cfg(test)]

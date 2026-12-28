@@ -16,7 +16,7 @@ pub fn color(base: Rgb, group: usize, groups: usize, elapsed: Duration) -> Rgb {
     }
 }
 
-pub(super) fn strength(group: usize, groups: usize, elapsed: Duration) -> f32 {
+fn strength(group: usize, groups: usize, elapsed: Duration) -> f32 {
     if elapsed >= DURATION {
         return 0.0;
     }

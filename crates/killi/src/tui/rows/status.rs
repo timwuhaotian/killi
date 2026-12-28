@@ -9,7 +9,7 @@ pub(in crate::tui) fn snapshot_word(seq: usize, frame: usize) -> &'static str {
 }
 
 pub(in crate::tui) fn working_row(
-    frame: usize,
+    beat: banner::Beat,
     elapsed: Duration,
     action: &str,
     detail: &str,
@@ -21,7 +21,7 @@ pub(in crate::tui) fn working_row(
     let key = format!(" {LAGOON}Esc{RESET}");
     let compact = format!(" {DIM}{time}{RESET}{key}");
     let compact_width = text::width(&compact);
-    let mut island = banner::working_island(frame, action, width.saturating_sub(compact_width));
+    let mut island = banner::island(beat, action, width.saturating_sub(compact_width));
     let room = width.saturating_sub(text::width(&island));
     let output = match tps {
         Some(tps) => format!(" {TOKENS}{out} · {tps} t/s{RESET}"),

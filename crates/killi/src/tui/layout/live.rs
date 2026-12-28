@@ -114,7 +114,7 @@ impl App {
                             "retrying",
                             format!("in {} · attempt {attempt}", clock(left)),
                         )
-                    } else if self.snapshotting {
+                    } else if self.snapshotting.get() {
                         (
                             snapshot_word(self.snapshot_seq, self.spinner),
                             String::new(),
@@ -126,15 +126,20 @@ impl App {
                     } else {
                         ("working", String::new())
                     };
-                rows.push(working_row(
-                    self.spinner,
+                let row = working_row(
+                    self.wait.follow(action, self.spinner),
                     started.elapsed(),
                     action,
                     &detail,
                     &self.turn_out(),
                     self.session_tps(),
                     width,
-                ));
+                );
+                rows.push(if detail.is_empty() {
+                    self.wait.beside(row, width)
+                } else {
+                    row
+                });
             }
             let queue = rows.len();
             for queued in &self.queued {

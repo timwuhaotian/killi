@@ -98,7 +98,8 @@ async fn drive_turn(
     let taken = snapshots.taken();
 
     let ended = if let Some(work) = snapshots.start_take() {
-        app.snapshotting = true;
+        let snapshotting = app.snapshotting.clone();
+        snapshotting.set(true);
         app.snapshot_seq += 1;
         let cancel = work.canceler();
 
@@ -115,6 +116,7 @@ async fn drive_turn(
                     ended = &mut turn => break ended,
                     joined = async { snap.as_mut().expect("the snapshot runs").await }, if snap.is_some() => {
                         snap = None;
+                        snapshotting.set(false);
                         snapshots.commit_take(task_result(joined));
                         if let Some(tx) = snap_tx.take() {
                             let _ = tx.send(());
@@ -130,7 +132,7 @@ async fn drive_turn(
             (Err(_), Some(_)) => Some(Ok(Err(failed()))),
             (_, None) => None,
         };
-        app.snapshotting = false;
+        snapshotting.set(false);
         match finished {
             Some(Ok(tree)) => snapshots.commit_take(tree),
             Some(Err(e)) => {

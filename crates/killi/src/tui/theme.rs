@@ -76,7 +76,7 @@ impl App {
         ));
         if self.height >= FULL_ROWS {
             rows.push(working_row(
-                40,
+                banner::Beat::steady(40),
                 Duration::from_secs(3),
                 "working",
                 "",

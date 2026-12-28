@@ -200,7 +200,7 @@ body { font-family: var(--font-mono); font-size: 13px; line-height: var(--row-1)
 .ki-word { display: inline-block; background: var(--bg-selected); --word-start: #458b86; --word-mid: #5e89aa; --word-end: #7c75a2; --word-light: white; }
 [data-theme="light"] .ki-word { --word-start: #04645e; --word-mid: #015b7c; --word-end: #4f4c8a; --word-light: black; }
 .ki-word > span { display: inline-block; }
-.ki-word .ki-cell, .ki-planet span { display: inline-block; width: 1ch; }
+.ki-word .ki-cell { display: inline-block; width: 1ch; white-space: pre; font-weight: 700; }
 .ki-quarter { color: var(--lagoon); }
 
 </style>
@@ -567,9 +567,11 @@ pre.dts { background: var(--bg-sunken); padding: var(--row-half) var(--cell-2); 
 <section class="comp" id="c-Spinner">
   <div class="comp-head"><h3>Spinner</h3><span class="muted">Signals</span></div>
   <div class="stage ki-stage" id="stage-Spinner"></div>
-  <div class="guide"><p>The working rows, nearest the prompt while Killi works. First row: a four-cell pixel planet <code>⣠⢾⡷⠋</code> to the left of an action word (<code>thinking</code>, <code>writing</code>, <code>working</code>, …). The island uses <code>bg-selected</code> with one space at each end and one between the planet and the word. If the island doesn't fit, drop the planet and its gap. The detail follows in plain text.</p>
-<p>The planet is lit from the upper left, with its right side in shadow. Light travels around the tilted ring in 16 frames at 100 ms per frame. The dots shift every other frame so the motion survives without color.</p>
-<p>The action word keeps the banner gradient even when the planet is hidden. The banner's highlight sweeps from left to right every 22 frames, lifting each letter toward white on dark backgrounds or black on light ones.</p>
+  <div class="guide"><p>The working rows, nearest the prompt while Killi works. First row: a four-cell Braille icon to the left of a bold action word (<code>thinking</code>, <code>writing</code>, <code>working</code>, …). The island uses <code>bg-selected</code> with one space at each end and one between the icon and the word. If the island doesn't fit, drop the icon and its gap. The detail follows in plain text.</p>
+<p>The island's ground drifts through the first half of the skin's gradient, and a crest of light runs through it every 18 cells. Keep the word at 4:1 contrast or better on it. In 256 colors or without color, use plain <code>bg-selected</code>.</p>
+<p>The icon says what Killi is doing: a moon circles a planet for <code>working</code>, a core breathes for <code>thinking</code>, a wave runs for <code>writing</code>, a ball swings along a line for <code>retrying</code>. It moves at 100 ms per frame, by dots as well as by color.</p>
+<p>When the action changes, the island flares and springs to its new width over five frames. The word is always whole.</p>
+<p>A row without a detail ends with a maxim in italic <code>fin</code>, three spaces after the key hint. It starts 1.5 seconds into the turn, appears two letters a frame with its newest letters in <code>fg-faint</code>, stays about 10 seconds, then rests before the next. The snapshot words show their gloss in the same place. Keep each line to 25 ASCII characters. In a narrow row drop <code>to interrupt</code> first, then the whole maxim; never cut it.</p>
 <p>Second row: the elapsed time in <code>fg-strong</code> under the action word, then <code>·</code> in <code>fg-faint</code> and <code>Esc</code> in <code>lagoon</code> with <code>to interrupt</code> in <code>fg-muted</code>, like every other key hint. A running tool call turns the quarter glyph <code>◐ ◓ ◑ ◒</code> instead.</p>
 <p><strong>Provide:</strong> <code>action</code>, <code>detail</code>, <code>elapsed</code>; <code>Quarter</code> for a tool row.</p>
 <ul>
@@ -1221,40 +1223,62 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   }
 
   /* Spinner: the working rows, and the quarter glyph of a running tool call */
-  var PLANET = ['⣠⢾⡷⠋', '⣀⣾⡷⠋', '⣠⣺⡷⠋', '⣠⣞⡷⠋', '⣠⢾⡵⠋', '⣠⢾⡧⠋', '⣠⢾⣷⠉', '⣠⢾⣷⠋'];
-  var SHADING = ['var(--tokens)', 'color-mix(in srgb, var(--lagoon), var(--fg) 38%)',
-    'color-mix(in srgb, var(--tokens), var(--bg-selected) 30%)', 'var(--effort)'];
-  function Planet(props) {
-    var frame = props.frame % 16;
-    var orbit = frame * Math.PI / 8, position = 1.5 * (1 - Math.cos(orbit));
-    var light = 52 + 28 * Math.sin(orbit);
-    return h('span', { className: 'ki-planet', 'aria-hidden': true },
-      PLANET[Math.floor(frame / 2)].split('').map(function (glyph, i) {
-        var glow = Math.round(light * Math.max(0, 1 - Math.abs(i - position)));
-        var color = 'color-mix(in srgb, ' + SHADING[i] + ', var(--fg) ' + glow + '%)';
-        return h('span', { key: i, style: { color: color } }, glyph);
-      }));
+  var TAU = 2 * Math.PI;
+  function iconDot(action, x, y, frame) {
+    var across = x - 3.5, up = 1.5 - y;
+    if (action === 'thinking') {
+      var swell = Math.sin(frame / 20 * TAU) / 2 + 0.5;
+      var spark = Math.abs(across - (frame * 0.45 % 11 - 5.5)) / 2.5;
+      return Math.abs(up) < 0.6 + 1.6 * swell * (1 - across * across / 16) ? Math.max(1 - spark, 0.25 * swell) : null;
+    }
+    if (action === 'writing') {
+      var phase = x * 0.75 - frame * 0.55;
+      return Math.abs(up - 1.5 * Math.sin(phase)) < 0.75 ? Math.pow(Math.sin(phase / 2), 2) : null;
+    }
+    if (action === 'retrying') {
+      return Math.hypot(across - 3 * Math.sin(frame / 16 * TAU), up) < 1.2 ? 1 : y === 3 ? 0 : null;
+    }
+    var ball = Math.hypot(across, up) < 1.9;
+    for (var trail = 0; trail < 3; trail++) {
+      var turn = (frame - trail * 0.7) / 14 * TAU, sin = Math.sin(turn), cos = Math.cos(turn);
+      if (Math.abs(across - 3.5 * cos) <= 0.5 && Math.abs(up - 1.1 * sin - 0.4 * cos) <= 0.5 && !(sin > 0 && ball)) return 1 - 0.25 * trail;
+    }
+    return ball ? 0 : null;
   }
-  function actionWord(action, frame) {
-    return Array.from(action).map(function (letter, i, letters) {
-      var t = 2 * i / Math.max(1, letters.length - 1);
-      var stops = t < 1 ? 'var(--word-start), var(--word-mid)' : 'var(--word-mid), var(--word-end)';
-      var base = 'color-mix(in srgb, ' + stops + ' ' + (t < 1 ? t : t - 1) * 100 + '%)';
-      var at = (i + 1) / letters.length;
-      var arc = Math.sqrt(1 - Math.pow(2 * at - 1, 2)) / 2;
-      var progress = at < 0.5 ? arc : 1 - arc;
-      var step = Math.floor(frame * 3 - progress * 50);
-      var intensity = Math.max(0, Math.min(step / 3, 1, (14 - step) / 3));
-      var lift = 0.22 + 0.65 * intensity;
-      var color = 'color-mix(in srgb, ' + base + ', var(--word-light) ' + lift * 100 + '%)';
-      return h('span', { key: i, style: { color: color } }, letter);
+  function mixed(a, b, share) { return 'color-mix(in srgb, ' + a + ', ' + b + ' ' + share * 100 + '%)'; }
+  function crest(at, frame) {
+    var behind = ((frame * 0.7 - at) % 18 + 18) % 18, near = Math.min(behind, 18 - behind) / 7;
+    return Math.pow(Math.max(0, 1 - near * near), 2);
+  }
+  function islandCell(at, frame, glyph, ink) {
+    var drift = Math.sin(at * 0.22 - frame * 0.06) / 2 + 0.5;
+    var ground = mixed('var(--bg-selected)', mixed('var(--word-start)', 'var(--word-mid)', drift), 0.2 + 0.4 * crest(at, frame));
+    return h('span', { key: at, className: 'ki-cell', style: { background: ground, color: mixed('var(--word-start)', 'var(--word-light)', ink) } }, glyph);
+  }
+  function Icon(props) {
+    var bits = [[0, 1, 2, 6], [3, 4, 5, 7]];
+    return h('span', { 'aria-hidden': true }, [0, 1, 2, 3].map(function (cell) {
+      var pattern = 0, glow = 0;
+      bits.forEach(function (column, dx) {
+        column.forEach(function (bit, y) {
+          var light = iconDot(props.action, 2 * cell + dx, y, props.frame);
+          if (light !== null) { pattern |= 1 << bit; glow = Math.max(glow, light); }
+        });
+      });
+      return islandCell(cell + 1, props.frame, String.fromCharCode(0x2800 + pattern), 0.35 + 0.65 * glow);
+    }));
+  }
+  function actionWord(action, frame, start) {
+    return Array.from(action).map(function (letter, i) {
+      return islandCell(start + i, frame, letter, 0.72 + 0.28 * crest(start + i, frame));
     });
   }
   function Working(props) {
     var action = props.action || 'working';
     var row = React.useRef(null), space = React.useRef(null), label = React.useRef(null);
-    var fit = useState(true), showPlanet = fit[0], setShowPlanet = fit[1];
+    var fit = useState(true), showIcon = fit[0], setShowIcon = fit[1];
     var visible = useState(true), frame = useTick(visible[0], 0);
+    var start = showIcon ? 6 : 1;
     useEffect(function () {
       if (!window.IntersectionObserver) return;
       var observer = new IntersectionObserver(function (entries) { visible[1](entries[0].isIntersecting); });
@@ -1265,7 +1289,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if (!window.ResizeObserver) return;
       var observer = new ResizeObserver(function () {
         var needed = label.current.getBoundingClientRect().width + 7 * space.current.getBoundingClientRect().width;
-        setShowPlanet(row.current.getBoundingClientRect().width >= needed);
+        setShowIcon(row.current.getBoundingClientRect().width >= needed);
       });
       observer.observe(row.current);
       observer.observe(label.current);
@@ -1274,11 +1298,11 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     return h('div', { className: 'ki-working', role: 'status', ref: row },
       h('div', null,
         h('span', { className: 'ki-word' },
-          h('span', { className: 'ki-cell', ref: space }, ' '),
-          showPlanet ? h(React.Fragment, null, h(Planet, { frame: frame }), h('span', { className: 'ki-cell' }, ' ')) : null,
-          h('span', { ref: label }, actionWord(action, frame % 22)), h('span', { className: 'ki-cell' }, ' ')),
+          h('span', { ref: space }, islandCell(0, frame, ' ', 1)),
+          showIcon ? h(React.Fragment, null, h(Icon, { action: action, frame: frame }), islandCell(5, frame, ' ', 1)) : null,
+          h('span', { ref: label }, actionWord(action, frame, start)), islandCell(start + action.length, frame, ' ', 1)),
         props.detail ? h('span', null, ' ' + props.detail) : null),
-      h('div', { style: { paddingLeft: showPlanet ? '6ch' : '1ch' } },
+      h('div', { style: { paddingLeft: showIcon ? '6ch' : '1ch' } },
         h('span', { className: 'ki-strong' }, clock(props.elapsed)),
         h('span', { className: 'ki-faint' }, ' · '),
         h('span', { className: 'ki-lagoon' }, 'Esc'),

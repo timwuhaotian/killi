@@ -495,7 +495,7 @@ fn a_queued_message_says_ctrl_s_sends_it_now() {
 fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
     let secs = Duration::from_secs;
     let styled = working_row(
-        30,
+        banner::Beat::steady(30),
         secs(45),
         "thinking",
         "The internal § references",
@@ -510,7 +510,7 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
     );
 
     let narrow = working_row(
-        30,
+        banner::Beat::steady(30),
         secs(45),
         "thinking",
         "The internal § references are relative",
@@ -529,7 +529,7 @@ fn the_working_rows_name_the_action_and_put_the_time_with_the_hint_beside_it() {
 #[test]
 fn the_working_row_shows_session_tps_after_the_output() {
     let secs = Duration::from_secs;
-    let row = unstyled(&working_row(0, secs(45), "writing", "", "5 out", Some(42), 118));
+    let row = unstyled(&working_row(banner::Beat::steady(0), secs(45), "writing", "", "5 out", Some(42), 118));
     assert!(row.contains(" 5 out · 42 t/s · 45s · Esc to interrupt"), "{row}");
 }
 
@@ -565,7 +565,7 @@ fn the_snapshot_word_advances_one_per_turn() {
 fn the_snapshot_rows_show_the_whole_word_at_once() {
     let secs = Duration::from_secs;
     let row = unstyled(&working_row(
-        8,
+        banner::Beat::steady(8),
         secs(3),
         snapshot_word(1, 8),
         "",
@@ -580,7 +580,7 @@ fn the_snapshot_rows_show_the_whole_word_at_once() {
 #[test]
 fn the_working_rows_leave_out_an_empty_detail() {
     let secs = Duration::from_secs;
-    let row = working_row(0, secs(45), "writing", "", "5 out", None, 118);
+    let row = working_row(banner::Beat::steady(0), secs(45), "writing", "", "5 out", None, 118);
     let island = banner::working_island(0, "writing", 118 - text::width(" 45s Esc"));
     assert_eq!(
         unstyled(row.strip_prefix(&island).unwrap()),
@@ -592,7 +592,7 @@ fn the_working_rows_leave_out_an_empty_detail() {
 fn narrow_islands_keep_the_clock_and_escape_key_whole() {
     let elapsed = Duration::from_secs(125);
     for width in 0..=80 {
-        let row = working_row(30, elapsed, "thinking", "检查引用", "~128 out", None, width);
+        let row = working_row(banner::Beat::steady(30), elapsed, "thinking", "检查引用", "~128 out", None, width);
         let plain = unstyled(&row);
         assert!(text::width(&row) <= width, "{width}: {plain}");
         if width < 10 {
