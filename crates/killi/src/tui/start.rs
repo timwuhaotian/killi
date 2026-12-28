@@ -5,6 +5,7 @@ pub(super) fn wants_fullscreen(setting: Option<bool>, terminal: &str) -> bool {
     setting.unwrap_or(terminal == "kil")
 }
 
+#[cfg(unix)]
 pub(super) fn query_ground() -> Option<Ground> {
     use std::io::{IsTerminal, Read};
     if !std::io::stdin().is_terminal() || !stdout().is_terminal() {
@@ -54,6 +55,12 @@ pub(super) fn query_ground() -> Option<Ground> {
     answer
 }
 
+#[cfg(windows)]
+pub(super) fn query_ground() -> Option<Ground> {
+    None
+}
+
+#[cfg(any(unix, test))]
 pub(super) fn parse_ground(reply: &str) -> Option<Ground> {
     Some(Ground {
         background: parse_background(reply)?,
@@ -61,14 +68,17 @@ pub(super) fn parse_ground(reply: &str) -> Option<Ground> {
     })
 }
 
+#[cfg(any(unix, test))]
 pub(super) fn parse_background(reply: &str) -> Option<(u8, u8, u8)> {
     parse_osc_color(reply, 11)
 }
 
+#[cfg(any(unix, test))]
 pub(super) fn parse_foreground(reply: &str) -> Option<(u8, u8, u8)> {
     parse_osc_color(reply, 10)
 }
 
+#[cfg(any(unix, test))]
 fn parse_osc_color(reply: &str, code: u8) -> Option<(u8, u8, u8)> {
     let marker = format!("\x1b]{code};");
     let start = reply.find(&marker)? + marker.len();
@@ -107,6 +117,7 @@ pub(super) fn set_title(text: &str) {
     let _ = out.flush();
 }
 
+#[cfg(unix)]
 pub(super) fn terminal_gone(fd: libc::c_int) -> bool {
     if fd < 0 {
         return true;
@@ -124,6 +135,12 @@ pub(super) fn terminal_gone(fd: libc::c_int) -> bool {
     (poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0
 }
 
+#[cfg(windows)]
+pub(super) fn terminal_gone(_fd: libc::c_int) -> bool {
+    false
+}
+
+#[cfg(unix)]
 pub(super) fn resume_command(log: &Path) -> String {
     let path = log.to_string_lossy();
     let plain = path
@@ -133,6 +150,19 @@ pub(super) fn resume_command(log: &Path) -> String {
         format!("killi -r {path}")
     } else {
         format!("killi -r '{}'", path.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn resume_command(log: &Path) -> String {
+    let path = log.to_string_lossy();
+    let plain = path
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || r"\/._-@+:,=".contains(c));
+    if plain {
+        format!("killi -r {path}")
+    } else {
+        format!("killi -r \"{path}\"")
     }
 }
 
@@ -146,8 +176,10 @@ pub(super) static CURSOR_ROW: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) static RESUMED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(unix)]
 static SAVED_STDERR: AtomicI32 = AtomicI32::new(-1);
 
+#[cfg(unix)]
 static SUSPEND_PIPE: AtomicI32 = AtomicI32::new(-1);
 
 static MARK_MOUSE: AtomicBool = AtomicBool::new(false);
@@ -188,6 +220,7 @@ impl TerminalGuard {
         let enhanced = terminal::supports_keyboard_enhancement().unwrap_or(false);
         take_terminal(fullscreen, enhanced)?;
         install_crash_hook();
+        #[cfg(unix)]
         suspend_cleanly();
         Ok(Self)
     }
@@ -219,6 +252,7 @@ pub(super) fn take_terminal(fullscreen: bool, enhanced: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 extern "C" fn on_suspend_signal(_: libc::c_int) {
     let fd = SUSPEND_PIPE.load(Ordering::Relaxed);
     if fd >= 0 {
@@ -227,6 +261,7 @@ extern "C" fn on_suspend_signal(_: libc::c_int) {
     }
 }
 
+#[cfg(unix)]
 fn suspend_cleanly() {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: pipe fills the two descriptors; fcntl acts on one this function owns.
@@ -371,6 +406,7 @@ pub fn restore_terminal() {
     let _ = writeln!(out);
 }
 
+#[cfg(unix)]
 fn quiet_stderr() {
     use std::io::IsTerminal;
     if SAVED_STDERR.load(Ordering::Relaxed) >= 0 || !std::io::stderr().is_terminal() {
@@ -392,6 +428,10 @@ fn quiet_stderr() {
     }
 }
 
+#[cfg(windows)]
+fn quiet_stderr() {}
+
+#[cfg(unix)]
 fn restore_stderr() {
     let saved = SAVED_STDERR.swap(-1, Ordering::Relaxed);
     if saved >= 0 {
@@ -402,3 +442,6 @@ fn restore_stderr() {
         }
     }
 }
+
+#[cfg(windows)]
+fn restore_stderr() {}

@@ -24,7 +24,7 @@ pub use setup::{CONTAINER, start_searxng};
 use browser::{Temp, render, screenshot};
 use readable::{decode, extract, html_title, plain};
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use browser::Running;
 #[cfg(test)]
 use fetch::{fetch_error, raw_github, shown};

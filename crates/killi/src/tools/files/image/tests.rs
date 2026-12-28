@@ -70,12 +70,15 @@ fn small_images_pass_through_unshrunk() {
 
 #[test]
 fn each_shrink_gets_its_own_private_folder() {
-    use std::os::unix::fs::PermissionsExt;
     let first = ShrinkDir::new().unwrap();
     let second = ShrinkDir::new().unwrap();
     assert_ne!(first.0, second.0);
-    let mode = fs::metadata(&first.0).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o700);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&first.0).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
     let path = first.0.clone();
     fs::write(first.out(), "x").unwrap();
     fs::write(path.join("image-1.jpg"), "x").unwrap();
@@ -83,6 +86,7 @@ fn each_shrink_gets_its_own_private_folder() {
     assert!(!path.exists());
 }
 
+#[cfg(unix)]
 fn hung(pids: &Path) -> Command {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg(format!(
@@ -92,16 +96,19 @@ fn hung(pids: &Path) -> Command {
     command
 }
 
+#[cfg(unix)]
 fn exits(code: i32) -> Command {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg(format!("exit {code}"));
     command
 }
 
+#[cfg(unix)]
 fn started(pids: &Path) -> bool {
     fs::read_to_string(pids).is_ok_and(|s| s.split_whitespace().count() == 2)
 }
 
+#[cfg(unix)]
 fn wait_started(pids: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !started(pids) {
@@ -110,6 +117,7 @@ fn wait_started(pids: &Path) {
     }
 }
 
+#[cfg(unix)]
 async fn wait_started_async(pids: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !started(pids) {
@@ -118,6 +126,7 @@ async fn wait_started_async(pids: &Path) {
     }
 }
 
+#[cfg(unix)]
 fn any_left(pids: &Path) -> bool {
     let pids: Vec<libc::pid_t> = fs::read_to_string(pids)
         .unwrap()
@@ -129,6 +138,7 @@ fn any_left(pids: &Path) -> bool {
     pids.iter().any(|&pid| unsafe { libc::kill(pid, 0) } == 0)
 }
 
+#[cfg(unix)]
 fn all_gone(pids: &Path) -> bool {
     let deadline = Instant::now() + Duration::from_secs(2);
     while any_left(pids) {
@@ -140,6 +150,7 @@ fn all_gone(pids: &Path) -> bool {
     true
 }
 
+#[cfg(unix)]
 async fn all_gone_async(pids: &Path) -> bool {
     let deadline = Instant::now() + Duration::from_secs(2);
     while any_left(pids) {
@@ -151,6 +162,7 @@ async fn all_gone_async(pids: &Path) -> bool {
     true
 }
 
+#[cfg(unix)]
 #[test]
 fn a_hung_shrinker_is_killed_with_its_group_at_the_deadline() {
     let dir = crate::test_temp::TempDir::new("killi-hung-shrink");
@@ -168,6 +180,7 @@ fn a_hung_shrinker_is_killed_with_its_group_at_the_deadline() {
     assert_eq!(run_blocking(exits(1), Duration::from_secs(5)), Ran::Failed);
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn a_hung_shrinker_does_not_block_the_runtime() {
     use std::sync::Arc;
@@ -196,6 +209,7 @@ async fn a_hung_shrinker_does_not_block_the_runtime() {
     assert_eq!(run_async(exits(0), Duration::from_secs(5)).await, Ran::Done);
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn an_interrupted_shrink_kills_its_group() {
     let dir = crate::test_temp::TempDir::new("killi-dropped-shrink");

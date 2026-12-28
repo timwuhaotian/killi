@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
@@ -6,11 +5,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{Entry, MAX_TASK_TIMEOUT, TASK_TIMEOUT};
-use crate::broker::{check_socket, ensure_socket_dir, own_user};
+use crate::broker::{Stream, check_socket, ensure_socket_dir, own_user, transport};
 
 const MAX_REQUEST: u64 = 64 * 1024;
 
@@ -85,12 +83,21 @@ pub struct Incoming {
 pub fn listen(socket: &Path) -> Result<mpsc::UnboundedReceiver<Incoming>> {
     ensure_socket_dir(socket, "session socket")?;
     check_socket(socket, "session socket")?;
-    let _ = fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)
+    #[cfg(unix)]
+    let _ = std::fs::remove_file(socket);
+    #[allow(unused_mut)]
+    let mut listener = transport::bind(socket)
         .with_context(|| format!("could not listen on {}", socket.display()))?;
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
+        loop {
+            let (stream, _) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                }
+            };
             let tx = tx.clone();
             tokio::spawn(async move {
                 let _ = serve(stream, tx).await;
@@ -100,9 +107,8 @@ pub fn listen(socket: &Path) -> Result<mpsc::UnboundedReceiver<Incoming>> {
     Ok(rx)
 }
 
-async fn serve(stream: UnixStream, session: mpsc::UnboundedSender<Incoming>) -> Result<()> {
-    // SAFETY: getuid has no preconditions and can't fail.
-    if stream.peer_cred()?.uid() != unsafe { libc::getuid() } {
+async fn serve(stream: Stream, session: mpsc::UnboundedSender<Incoming>) -> Result<()> {
+    if !own_user(&stream) {
         bail!("a process of another user connected");
     }
     let (reader, mut writer) = stream.into_split();
@@ -181,7 +187,7 @@ pub async fn send(to: &Entry, request: Request) -> Result<Value> {
         _ => QUICK_TIMEOUT,
     };
     let exchange = async {
-        let mut stream = UnixStream::connect(socket)
+        let mut stream = transport::connect(socket)
             .await
             .with_context(|| format!("could not reach session {}", to.pid))?;
         if !own_user(&stream) {
@@ -216,7 +222,7 @@ pub async fn follow(to: &Entry, request: Request) -> Result<mpsc::UnboundedRecei
         .as_ref()
         .ok_or_else(|| anyhow!("session {} runs headless (-p) and takes no tasks", to.pid))?;
     check_socket(socket, "session socket")?;
-    let mut stream = UnixStream::connect(socket)
+    let mut stream = transport::connect(socket)
         .await
         .with_context(|| format!("could not reach session {}", to.pid))?;
     if !own_user(&stream) {

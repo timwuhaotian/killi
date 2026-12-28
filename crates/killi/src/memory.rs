@@ -1,5 +1,6 @@
 use std::fs;
 use std::fs::{File, OpenOptions};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -388,16 +389,19 @@ fn check_room(items: &[String], bytes: usize) -> Result<()> {
 fn with_lock<T>(file: &Path, change: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     let lock = file.with_extension("lock");
     if let Some(dir) = lock.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder
             .create(dir)
             .with_context(|| format!("could not create {}", dir.display()))?;
     }
-    let handle: File = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let handle: File = options
         .open(&lock)
         .with_context(|| format!("could not open {}", lock.display()))?;
     handle

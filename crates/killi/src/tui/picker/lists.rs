@@ -118,11 +118,7 @@ impl App {
             return self.notice(hint);
         }
         if pick == ModelPick::Advisor {
-            let current = if chosen.is_empty() {
-                " · current"
-            } else {
-                ""
-            };
+            let current = if chosen.is_empty() { " · current" } else { "" };
             options.insert(
                 0,
                 (

@@ -47,6 +47,8 @@ impl Drop for TempDir {
 
 pub(crate) struct Home {
     previous: Option<OsString>,
+    #[cfg(windows)]
+    previous_userprofile: Option<OsString>,
     _lock: MutexGuard<'static, ()>,
 }
 
@@ -55,10 +57,18 @@ impl Home {
         static LOCK: Mutex<()> = Mutex::new(());
         let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let previous = std::env::var_os("HOME");
+        #[cfg(windows)]
+        let previous_userprofile = std::env::var_os("USERPROFILE");
         // SAFETY: the lock keeps every HOME override in this binary sequential.
         unsafe { std::env::set_var("HOME", path) };
+        #[cfg(windows)]
+        unsafe {
+            std::env::set_var("USERPROFILE", path)
+        };
         Self {
             previous,
+            #[cfg(windows)]
+            previous_userprofile,
             _lock: lock,
         }
     }
@@ -71,6 +81,11 @@ impl Drop for Home {
             match &self.previous {
                 Some(home) => std::env::set_var("HOME", home),
                 None => std::env::remove_var("HOME"),
+            }
+            #[cfg(windows)]
+            match &self.previous_userprofile {
+                Some(userprofile) => std::env::set_var("USERPROFILE", userprofile),
+                None => std::env::remove_var("USERPROFILE"),
             }
         }
     }

@@ -986,6 +986,7 @@ fn load_repairs_a_mid_history_tool_call_that_never_returned() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn new_logs_and_folders_are_private_to_this_user() {
     use std::os::unix::fs::PermissionsExt;
@@ -1201,6 +1202,7 @@ fn a_torn_line_that_cannot_be_cut_off_ends_before_the_next_record() {
     assert_eq!(report.skipped, 1);
 }
 
+#[cfg(unix)]
 #[test]
 fn existing_session_folders_are_made_private() {
     let dir = crate::test_temp::TempDir::new("killi-private-dir");

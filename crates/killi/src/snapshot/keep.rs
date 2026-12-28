@@ -1,12 +1,11 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use super::{BIG_FILE, TakeWork, Taken, base, deadline, git_bytes, paths};
+use super::{BIG_FILE, TakeWork, Taken, base, deadline, git_bytes, os_path, paths};
 
 pub(super) fn self_ignored(work: &TakeWork) -> Result<Vec<(Vec<u8>, String)>> {
     let listed = git_bytes(
@@ -25,7 +24,7 @@ pub(super) fn self_ignored(work: &TakeWork) -> Result<Vec<(Vec<u8>, String)>> {
     )?;
     let rules: Vec<&[u8]> = paths(&listed)
         .filter(|path| {
-            let file = Path::new(OsStr::from_bytes(path));
+            let file = os_path(path);
             file.file_name() == Some(OsStr::new(".gitignore"))
                 && fs::symlink_metadata(work.work_tree.join(file))
                     .is_ok_and(|meta| meta.is_file() && meta.len() <= BIG_FILE)
@@ -37,11 +36,7 @@ pub(super) fn self_ignored(work: &TakeWork) -> Result<Vec<(Vec<u8>, String)>> {
     let mut args: Vec<OsString> = ["hash-object", "-w", "--no-filters", "--"]
         .map(OsString::from)
         .into();
-    args.extend(
-        rules
-            .iter()
-            .map(|path| OsStr::from_bytes(path).to_os_string()),
-    );
+    args.extend(rules.iter().map(|path| os_path(path).into_os_string()));
     let hashed = git_bytes(work, &args, None)?;
     let ids: Vec<String> = String::from_utf8_lossy(&hashed)
         .lines()
@@ -97,8 +92,14 @@ fn ignored_by(work: &TakeWork, snapshot: &Taken, listed: &[u8]) -> Result<Vec<u8
 fn check_in(work: &TakeWork, snapshot: &Taken, listed: &[u8], scratch: &Path) -> Result<Vec<u8>> {
     fs::create_dir_all(scratch)
         .with_context(|| format!("could not create {}", scratch.display()))?;
-    let folders: HashSet<&Path> = paths(listed)
-        .flat_map(|path| Path::new(OsStr::from_bytes(path)).ancestors().skip(1))
+    let folders: HashSet<PathBuf> = paths(listed)
+        .map(os_path)
+        .flat_map(|path| {
+            path.ancestors()
+                .skip(1)
+                .map(Path::to_path_buf)
+                .collect::<Vec<_>>()
+        })
         .collect();
     let applies = |path: &Path| {
         path.file_name() == Some(OsStr::new(".gitignore"))
@@ -106,12 +107,12 @@ fn check_in(work: &TakeWork, snapshot: &Taken, listed: &[u8], scratch: &Path) ->
             && path.parent().is_some_and(|folder| folders.contains(folder))
     };
     let entries = git_bytes(work, &["ls-tree", "-r", "-z", &snapshot.tree], None)?;
-    let mut rules: Vec<(&Path, &str)> = Vec::new();
+    let mut rules: Vec<(PathBuf, &str)> = Vec::new();
     for entry in paths(&entries) {
         let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
             continue;
         };
-        let path = Path::new(OsStr::from_bytes(&entry[tab + 1..]));
+        let path = os_path(&entry[tab + 1..]);
         let fields: Vec<&[u8]> = entry[..tab].split(|b| *b == b' ').collect();
         let [mode, kind, object] = fields[..] else {
             continue;
@@ -119,15 +120,15 @@ fn check_in(work: &TakeWork, snapshot: &Taken, listed: &[u8], scratch: &Path) ->
         let regular = mode == b"100644" || mode == b"100755";
         if regular
             && kind == b"blob"
-            && applies(path)
+            && applies(&path)
             && let Ok(object) = std::str::from_utf8(object)
         {
             rules.push((path, object));
         }
     }
     for (path, object) in &snapshot.ignores {
-        let path = Path::new(OsStr::from_bytes(path));
-        if applies(path) {
+        let path = os_path(path);
+        if applies(&path) {
             rules.push((path, object));
         }
     }

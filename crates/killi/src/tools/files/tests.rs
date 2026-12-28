@@ -1,12 +1,15 @@
 use super::*;
 use serde_json::json;
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
 
 fn ctx(dir: &std::path::Path) -> Context {
     Context::new(dir.to_path_buf(), dir.join("spill"))
 }
 
+#[cfg(unix)]
 #[test]
 fn failed_overwrites_leave_original_intact() {
     use std::os::unix::process::CommandExt;
@@ -65,6 +68,7 @@ fn failed_overwrites_leave_original_intact() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn writes_follow_symlinks_and_keep_permissions() {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -102,6 +106,7 @@ fn writes_follow_symlinks_and_keep_permissions() {
     assert_eq!(fs::read(dir.join("missing")).unwrap(), b"created");
 }
 
+#[cfg(unix)]
 #[test]
 fn writes_reject_hard_links_and_extended_attributes() {
     use std::ffi::CString;
@@ -158,6 +163,7 @@ fn writes_reject_hard_links_and_extended_attributes() {
     assert_eq!(fs::read(&path).unwrap(), b"original");
 }
 
+#[cfg(unix)]
 #[test]
 fn new_files_obey_umask() {
     use std::os::unix::fs::PermissionsExt;
@@ -274,6 +280,7 @@ async fn a_file_too_large_to_read_whole_is_not_read() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn read_opens_only_regular_files() {
     use std::ffi::CString;

@@ -7,6 +7,8 @@ use anyhow::{Context, Result, bail};
 use unicode_width::UnicodeWidthStr;
 
 use crossterm::cursor::MoveUp;
+#[cfg(windows)]
+use crossterm::event::KeyEvent;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::queue;
 use crossterm::style::{Attribute, Color, Print, ResetColor, SetAttribute, SetForegroundColor};
@@ -22,11 +24,17 @@ pub fn command_guide_if_first() -> Result<()> {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
     });
-    if invoked.as_deref() != Some("killi") {
+    if invoked
+        .as_deref()
+        .is_none_or(|name| name != "killi" && name != "killi.exe")
+    {
         return Ok(());
     }
     let exe = fs::canonicalize(std::env::current_exe()?)?;
-    if exe.file_name().is_none_or(|name| name != "killi") {
+    if exe
+        .file_name()
+        .is_none_or(|name| name != "killi" && name != "killi.exe")
+    {
         return Ok(());
     }
     let chosen = choose_command(&exe)?;
@@ -89,10 +97,15 @@ pub(super) fn create_command_link(exe: &Path, name: &str) -> std::result::Result
     let dir = exe
         .parent()
         .ok_or_else(|| format!("{} has no folder", exe.display()))?;
+    #[cfg(unix)]
     let target = exe
         .file_name()
         .ok_or_else(|| format!("{} has no file name", exe.display()))?;
-    let link = dir.join(name);
+    let link = dir.join(if cfg!(windows) {
+        format!("{name}.cmd")
+    } else {
+        name.to_string()
+    });
     match fs::symlink_metadata(&link) {
         Ok(metadata) => {
             if metadata.file_type().is_symlink()
@@ -121,23 +134,52 @@ pub(super) fn create_command_link(exe: &Path, name: &str) -> std::result::Result
             existing.display()
         ));
     }
+    #[cfg(windows)]
+    {
+        let path = exe.to_string_lossy().replace('%', "%%");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&link)
+            .map_err(|error| format!("could not create {}: {error}.", link.display()))?;
+        file.write_all(format!("@echo off\r\n\"{path}\" %*\r\n").as_bytes())
+            .map_err(|error| format!("could not create {}: {error}.", link.display()))?;
+    }
+    #[cfg(unix)]
     std::os::unix::fs::symlink(target, &link)
         .map_err(|error| format!("could not create {}: {error}.", link.display()))?;
     Ok(link)
 }
 
 fn command_on_path(name: &str, except: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .filter(|dir| dir != except)
-            .map(|dir| dir.join(name))
-            .find(|candidate| {
-                fs::metadata(candidate).is_ok_and(|metadata| {
-                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .filter(|dir| dir != except)
+                .map(|dir| dir.join(name))
+                .find(|candidate| {
+                    fs::metadata(candidate).is_ok_and(|metadata| {
+                        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                    })
                 })
-            })
-    })
+        })
+    }
+    #[cfg(windows)]
+    {
+        let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        let mut names = vec![name.to_string()];
+        for extension in extensions.split(';').filter(|e| !e.is_empty()) {
+            names.push(format!("{name}{extension}"));
+        }
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .filter(|dir| dir != except)
+                .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+                .find(|candidate| fs::metadata(candidate).is_ok_and(|meta| meta.is_file()))
+        })
+    }
 }
 
 pub(crate) fn confirm(question: &str) -> Result<bool> {
@@ -267,6 +309,76 @@ pub(super) fn rows(text: &str, columns: usize) -> usize {
     text.width().div_ceil(columns).max(1)
 }
 
+#[cfg(windows)]
+pub(crate) fn read_secret(prompt: &str) -> Result<String> {
+    if !std::io::stdin().is_terminal() {
+        return read_line(prompt);
+    }
+    terminal::enable_raw_mode()?;
+    let _raw = RawMode;
+    let mut out = std::io::stderr();
+    eprint!("{prompt}");
+    out.flush()?;
+    let mut answer = String::new();
+    let mut cancelled = false;
+    let result: Result<()> = loop {
+        match event::read()? {
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                code: KeyCode::Enter,
+                ..
+            }) => break Ok(()),
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                code: KeyCode::Char('c'),
+                modifiers: KeyModifiers::CONTROL,
+                state: _,
+            }) => {
+                cancelled = true;
+                break Ok(());
+            }
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                code: KeyCode::Char(c),
+                modifiers,
+                state: _,
+            }) if !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {
+                answer.push(c);
+            }
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                code: KeyCode::Backspace,
+                ..
+            }) => {
+                answer.pop();
+            }
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                code: KeyCode::Esc,
+                ..
+            }) => break Ok(()),
+            _ => {}
+        }
+        queue!(
+            out,
+            Print(format!(
+                "\r\x1b[K{prompt}{}\r",
+                "*".repeat(answer.chars().count())
+            ))
+        )?;
+        out.flush()?;
+    };
+    result?;
+    drop(_raw);
+    eprintln!();
+    Ok(if cancelled || answer.contains('\u{3}') {
+        String::new()
+    } else {
+        answer
+    })
+}
+
+#[cfg(unix)]
 pub(crate) fn read_secret(prompt: &str) -> Result<String> {
     let mut settings = unsafe { std::mem::zeroed::<libc::termios>() };
     // SAFETY: stdin is a terminal here and `settings` is initialized before it is read into.

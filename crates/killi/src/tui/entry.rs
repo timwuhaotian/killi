@@ -30,7 +30,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
         config.ui.fullscreen,
         &std::env::var("TERM_PROGRAM").unwrap_or_default(),
     );
-    if terminal_gone(libc::STDIN_FILENO) {
+    if terminal_gone(0) {
         return Ok(ExitCode::SUCCESS);
     }
     let ground = if text::reads_ground(config.ui.theme.as_deref()) {

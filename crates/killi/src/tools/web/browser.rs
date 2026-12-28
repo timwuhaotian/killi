@@ -9,17 +9,43 @@ fn moli() -> Option<PathBuf> {
     {
         return Some(path);
     }
+    #[cfg(windows)]
+    let name = "moli.exe";
+    #[cfg(not(windows))]
+    let name = "moli";
     let local = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".local/bin/moli"))
+        .map(|home| PathBuf::from(home).join(".local/bin").join(name))
         .filter(|path| path.exists());
     if local.is_some() {
         return local;
     }
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
-            .map(|dir| dir.join("moli"))
+            .map(|dir| dir.join(name))
             .find(|path| path.exists())
     })
+}
+
+#[cfg(windows)]
+fn windows_browsers() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    for variable in [
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "LOCALAPPDATA",
+    ] {
+        if let Some(root) = std::env::var_os(variable) {
+            let root = PathBuf::from(root);
+            candidates.extend([
+                root.join("Google/Chrome/Application/chrome.exe"),
+                root.join("Microsoft/Edge/Application/msedge.exe"),
+                root.join("Chromium/Application/chrome.exe"),
+                root.join("BraveSoftware/Brave-Browser/Application/brave.exe"),
+            ]);
+        }
+    }
+    candidates.into_iter().find(|path| path.exists())
 }
 
 fn chrome() -> Option<PathBuf> {
@@ -29,6 +55,7 @@ fn chrome() -> Option<PathBuf> {
     {
         return Some(path);
     }
+    #[cfg(target_os = "macos")]
     if let Some(path) = [
         "Google Chrome",
         "Chromium",
@@ -41,6 +68,13 @@ fn chrome() -> Option<PathBuf> {
     {
         return Some(path);
     }
+    #[cfg(windows)]
+    if let Some(path) = windows_browsers() {
+        return Some(path);
+    }
+    #[cfg(windows)]
+    const NAMES: [&str; 4] = ["chrome.exe", "chromium.exe", "msedge.exe", "brave.exe"];
+    #[cfg(not(windows))]
     const NAMES: [&str; 6] = [
         "google-chrome",
         "google-chrome-stable",
@@ -59,7 +93,8 @@ fn chrome() -> Option<PathBuf> {
             }
         }
     }
-    [
+    #[cfg(unix)]
+    if let Some(path) = [
         "/usr/bin/google-chrome",
         "/usr/bin/google-chrome-stable",
         "/usr/bin/chromium",
@@ -71,6 +106,10 @@ fn chrome() -> Option<PathBuf> {
     .into_iter()
     .map(PathBuf::from)
     .find(|path| path.exists())
+    {
+        return Some(path);
+    }
+    None
 }
 
 fn browser(url: &str, extra: &[String]) -> Result<(Command, PathBuf), String> {
@@ -129,8 +168,7 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(pid) = self.child.id() {
-            // SAFETY: the child leads its own process group, so this reaches only the browser.
-            unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+            crate::broker::kill_tree(pid);
         }
         if let Some(profile) = &self.profile {
             let _ = std::fs::remove_dir_all(profile);

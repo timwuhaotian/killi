@@ -1,7 +1,9 @@
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 
 use super::mention;
@@ -13,6 +15,16 @@ pub fn dropped_files(text: &str) -> Option<Vec<PathBuf>> {
         .map(PathBuf::from)
         .collect();
     (!paths.is_empty() && paths.iter().all(|p| p.is_absolute() && p.exists())).then_some(paths)
+}
+
+#[cfg(unix)]
+fn create_paste_dir(path: &std::path::Path) -> std::io::Result<()> {
+    fs::DirBuilder::new().mode(0o700).create(path).map(|_| ())
+}
+
+#[cfg(windows)]
+fn create_paste_dir(path: &std::path::Path) -> std::io::Result<()> {
+    fs::create_dir(path)
 }
 
 struct PasteDir(PathBuf);
@@ -28,7 +40,7 @@ impl PasteDir {
                 "killi-paste-{}-{nanos}-{attempt}",
                 std::process::id()
             ));
-            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            match create_paste_dir(&dir) {
                 Ok(()) => return Ok(Self(dir)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
                 Err(e) => return Err(format!("Could not read the clipboard: {e}")),
@@ -178,10 +190,18 @@ async fn image_url_from_bytes(bytes: &[u8]) -> Result<String, String> {
     };
     let dir = PasteDir::new()?;
     let path = dir.file(ext);
+    #[cfg(unix)]
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|e| format!("Could not read the clipboard: {e}"))?;
+    #[cfg(windows)]
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
         .open(&path)
         .and_then(|mut file| file.write_all(bytes))
         .map_err(|e| format!("Could not read the clipboard: {e}"))?;
@@ -265,18 +285,25 @@ mod tests {
 
     #[test]
     fn each_paste_gets_its_own_private_folder() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let first = PasteDir::new().unwrap();
         let second = PasteDir::new().unwrap();
         assert_ne!(first.0, second.0);
-        let mode = fs::metadata(&first.0).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700);
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(&first.0).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+        #[cfg(windows)]
+        assert!(first.0.is_dir());
         let path = first.0.clone();
         fs::write(first.file("png"), "x").unwrap();
         drop(first);
         assert!(!path.exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
     async fn a_link_planted_in_the_temp_dir_is_not_written_through() {
         let dir = crate::test_temp::TempDir::new("killi-paste-target");

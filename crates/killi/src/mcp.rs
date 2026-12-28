@@ -383,7 +383,7 @@ enum Transport {
     Lines {
         writer: Arc<tokio::sync::Mutex<Box<dyn AsyncWrite + Unpin + Send>>>,
         pending: Pending,
-        _child: Option<connection::Direct>,
+        _child: Option<Box<connection::Direct>>,
     },
     Http {
         client: reqwest::Client,

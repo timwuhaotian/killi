@@ -189,7 +189,9 @@ impl App {
 
     pub(in crate::tui) fn session_tps(&self) -> Option<u64> {
         let elapsed = self.session_stream
-            + self.stream_started.map_or(Duration::ZERO, |started| started.elapsed());
+            + self
+                .stream_started
+                .map_or(Duration::ZERO, |started| started.elapsed());
         if elapsed < Duration::from_secs(1) {
             return None;
         }

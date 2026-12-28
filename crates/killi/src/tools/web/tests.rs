@@ -104,6 +104,7 @@ async fn a_text_body_is_read_only_up_to_the_cap() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn dropping_a_browser_kills_its_group_and_removes_its_profile() {
     let tmp = crate::test_temp::TempDir::new("killi-chrome-test");

@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -102,11 +103,6 @@ fn quiet(command: &mut Command) -> &mut Command {
         .own_session()
 }
 
-fn kill_group(pid: u32) {
-    // SAFETY: the child leads its own session and has not been reaped, so the group is its.
-    unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
-}
-
 fn run_blocking(mut command: Command, limit: Duration) -> Ran {
     let Ok(mut child) = quiet(&mut command).spawn() else {
         return Ran::Failed;
@@ -119,7 +115,7 @@ fn run_blocking(mut command: Command, limit: Duration) -> Ran {
             Ok(Some(_)) | Err(_) => return Ran::Failed,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(SHRINK_POLL),
             Ok(None) => {
-                kill_group(child.id());
+                crate::broker::kill_tree(child.id());
                 let _ = child.wait();
                 return Ran::TimedOut;
             }
@@ -135,7 +131,7 @@ struct Shrinking {
 impl Drop for Shrinking {
     fn drop(&mut self) {
         if let Some(pid) = self.child.id() {
-            kill_group(pid);
+            crate::broker::kill_tree(pid);
         }
     }
 }
@@ -169,7 +165,13 @@ impl ShrinkDir {
                 "killi-image-{}-{nanos}-{attempt}",
                 std::process::id()
             ));
-            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            #[cfg(unix)]
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            builder.mode(0o700);
+            #[cfg(not(unix))]
+            let builder = fs::DirBuilder::new();
+            match builder.create(&dir) {
                 Ok(()) => return Some(Self(dir)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(_) => return None,

@@ -4,8 +4,8 @@ mod highlight;
 mod island;
 mod mark;
 pub use highlight::DURATION as HIGHLIGHT_DURATION;
-pub use island::{Beat, Shift, working_island};
 pub(super) use island::island;
+pub use island::{Beat, Shift, working_island};
 pub use mark::{CLICK_DURATION, Click, Place, mark, place};
 
 const LOGO: [&str; 6] = [

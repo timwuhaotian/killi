@@ -226,6 +226,7 @@ fn the_terminals_foreground_and_background_answers_are_read_together() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn resume_command_quotes_only_when_needed() {
     assert_eq!(
@@ -604,6 +605,7 @@ fn only_a_completed_turn_that_used_tools_is_recapped_by_itself() {
     assert!(!wants_recap(false, true, 3), "switched off");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_closed_pipe_reads_as_a_gone_terminal() {
     let mut fds = [0 as libc::c_int; 2];

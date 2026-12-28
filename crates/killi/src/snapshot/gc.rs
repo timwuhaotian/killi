@@ -1,7 +1,13 @@
 use std::ffi::OsStr;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -16,12 +22,26 @@ const GC_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 const UNMARKED_IDLE: Duration = Duration::from_secs(30 * 24 * 3600);
 
+#[cfg(unix)]
 const SEARCH_LIMIT: usize = 10_000;
 
 pub(super) fn mark(git_dir: &Path, work_tree: &Path) {
     let marker = git_dir.join(MARKER);
     if !marker.exists() {
-        let _ = fs::write(marker, work_tree.as_os_str().as_bytes());
+        let _ = fs::write(marker, {
+            #[cfg(unix)]
+            {
+                work_tree.as_os_str().as_bytes().to_vec()
+            }
+            #[cfg(windows)]
+            {
+                work_tree
+                    .as_os_str()
+                    .encode_wide()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>()
+            }
+        });
     }
     let stamp = git_dir.join(STAMP);
     if !stamp.exists() {
@@ -29,7 +49,7 @@ pub(super) fn mark(git_dir: &Path, work_tree: &Path) {
     }
 }
 
-fn index_pid(name: &OsStr) -> Option<libc::pid_t> {
+fn index_pid(name: &OsStr) -> Option<u32> {
     let name = name.to_str()?.strip_prefix("index-")?;
     let pid = name.strip_suffix(".lock").unwrap_or(name);
     pid.bytes()
@@ -39,13 +59,35 @@ fn index_pid(name: &OsStr) -> Option<libc::pid_t> {
         .filter(|pid| *pid > 0)
 }
 
-fn alive(pid: libc::pid_t) -> bool {
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
     // SAFETY: signal 0 only checks that the process exists; nothing is sent.
-    let found = unsafe { libc::kill(pid, 0) } == 0;
+    let found = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
     found || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
-fn indexes(git_dir: &Path) -> Vec<(PathBuf, libc::pid_t)> {
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn GetExitCodeProcess(process: *mut std::ffi::c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return std::io::Error::last_os_error().raw_os_error() != Some(5);
+    }
+    let mut code = 0;
+    let ok = unsafe { GetExitCodeProcess(process, &mut code) };
+    unsafe { CloseHandle(process) };
+    ok == 0 || code == STILL_ACTIVE
+}
+
+fn indexes(git_dir: &Path) -> Vec<(PathBuf, u32)> {
     fs::read_dir(git_dir)
         .into_iter()
         .flatten()
@@ -135,7 +177,17 @@ fn tree_gone(repo: &Path) -> bool {
     if let Ok(bytes) = fs::read(repo.join(MARKER))
         && !bytes.is_empty()
     {
+        #[cfg(unix)]
         let tree = Path::new(OsStr::from_bytes(&bytes));
+        #[cfg(windows)]
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        #[cfg(windows)]
+        let tree = PathBuf::from(std::ffi::OsString::from_wide(&units));
         return tree.is_absolute()
             && fs::metadata(tree).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     }
@@ -148,12 +200,19 @@ fn tree_gone(repo: &Path) -> bool {
     idle && name.starts_with('-') && !named_tree_exists(name)
 }
 
+#[cfg(unix)]
 pub(super) fn named_tree_exists(name: &str) -> bool {
     let parts: Vec<&str> = name[1..].split('-').collect();
     let mut budget = SEARCH_LIMIT;
     exists_from(Path::new("/"), &parts, &mut budget)
 }
 
+#[cfg(windows)]
+pub(super) fn named_tree_exists(_: &str) -> bool {
+    true
+}
+
+#[cfg(unix)]
 fn exists_from(dir: &Path, parts: &[&str], budget: &mut usize) -> bool {
     for end in 1..=parts.len() {
         if *budget == 0 {
@@ -192,14 +251,25 @@ pub(super) fn collect(repo: &Path) -> anyhow::Result<()> {
 }
 
 fn start(repo: &Path) -> std::io::Result<Child> {
-    let child = Command::new("git")
+    #[cfg(unix)]
+    let mut command = {
+        let mut command = Command::new("git");
+        command.process_group(0);
+        command
+    };
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = Command::new("git");
+        command.creation_flags(0x0800_0000);
+        command
+    };
+    let child = command
         .arg("--git-dir")
         .arg(repo)
         .args(["-c", "gc.auto=0", "gc", "--quiet", "--prune=7.days.ago"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .process_group(0)
         .spawn()?;
     let _ = fs::write(repo.join(STAMP), "");
     Ok(child)

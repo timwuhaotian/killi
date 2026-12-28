@@ -32,7 +32,11 @@ fn store_repo(store: &Path, name: &str, tree: &Path) -> PathBuf {
 
 fn age(path: &Path, days: u64) {
     let when = SystemTime::now() - Duration::from_secs(days * 24 * 3600);
-    fs::File::open(path).unwrap().set_modified(when).unwrap();
+    #[cfg(unix)]
+    let file = fs::File::open(path).unwrap();
+    #[cfg(windows)]
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(when).unwrap();
 }
 
 #[test]
@@ -77,6 +81,7 @@ fn pruning_the_store_drops_repos_of_gone_trees_and_keeps_used_ones() {
     let _ = fs::remove_dir_all(base);
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unmarked_repo_finds_its_tree_through_dashes_in_names() {
     let base = std::env::temp_dir()
@@ -122,12 +127,9 @@ fn a_session_that_ends_starts_its_repos_due_gc_before_it_returns() {
         .join(stale[2..].trim());
     age(&stale, 10);
     age(&git_dir.join("killi-gc"), 2);
-    let pid = gc::on_drop(&git_dir, &snaps.index_file()).expect("gc started") as libc::pid_t;
+    gc::on_drop(&git_dir, &snaps.index_file()).expect("gc started");
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    // SAFETY: signal 0 only checks whether the process exists.
-    while (stale.exists() || unsafe { libc::kill(pid, 0) } == 0)
-        && std::time::Instant::now() < deadline
-    {
+    while stale.exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!stale.exists(), "git gc pruned the week-old object");

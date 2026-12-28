@@ -33,6 +33,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 
@@ -198,18 +199,32 @@ thread_local! {
 }
 
 fn quit_on_signals() {
+    #[cfg(unix)]
     quit_on_hangup_or_terminate();
 
     tokio::spawn(async move {
-        use tokio::signal::unix::{SignalKind, signal};
-        let Ok(mut interrupt) = signal(SignalKind::interrupt()) else {
-            return;
-        };
-        interrupt.recv().await;
-
-        let ended = ONE_SHOT.with(|run| run.borrow_mut().take().map(|run| run.notify_one()));
-        if ended.is_some() {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            let Ok(mut interrupt) = signal(SignalKind::interrupt()) else {
+                return;
+            };
             interrupt.recv().await;
+
+            let ended = ONE_SHOT.with(|run| run.borrow_mut().take().map(|run| run.notify_one()));
+            if ended.is_some() {
+                interrupt.recv().await;
+            }
+        }
+        #[cfg(windows)]
+        {
+            if tokio::signal::ctrl_c().await.is_err() {
+                return;
+            }
+            let ended = ONE_SHOT.with(|run| run.borrow_mut().take().map(|run| run.notify_one()));
+            if ended.is_some() && tokio::signal::ctrl_c().await.is_err() {
+                return;
+            }
         }
         quit(130, "SIGINT");
     });
@@ -223,8 +238,10 @@ fn quit(code: i32, signal: &str) -> ! {
     std::process::exit(code);
 }
 
+#[cfg(unix)]
 static QUIT_PIPE: AtomicI32 = AtomicI32::new(-1);
 
+#[cfg(unix)]
 extern "C" fn on_quit_signal(signal: libc::c_int) {
     let fd = QUIT_PIPE.load(Ordering::Relaxed);
     if fd >= 0 {
@@ -233,6 +250,7 @@ extern "C" fn on_quit_signal(signal: libc::c_int) {
     }
 }
 
+#[cfg(unix)]
 fn quit_on_hangup_or_terminate() {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: pipe fills the two descriptors.

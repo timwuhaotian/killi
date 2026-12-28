@@ -274,9 +274,7 @@ fn a_miss_on_a_huge_file_returns_fast() {
 }
 
 #[test]
-fn only_regular_files_of_readable_size_are_edited() {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
+fn oversized_files_are_not_edited() {
     let dir = crate::test_temp::TempDir::new("killi-edit-files");
     let ctx = Context::new(dir.path().to_path_buf(), dir.join("spill"));
     let big = dir.join("big.txt");
@@ -293,6 +291,15 @@ fn only_regular_files_of_readable_size_are_edited() {
         "{}",
         out.text
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn only_regular_files_of_readable_size_are_edited() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let dir = crate::test_temp::TempDir::new("killi-edit-files");
+    let ctx = Context::new(dir.path().to_path_buf(), dir.join("spill"));
     let pipe = dir.join("pipe");
     let name = CString::new(pipe.as_os_str().as_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);

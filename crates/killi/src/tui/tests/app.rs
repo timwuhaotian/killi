@@ -1214,7 +1214,11 @@ fn session_tps_averages_settled_and_streaming_output_over_stream_time() {
         completion: 25,
         reasoning: 0,
     }));
-    assert_eq!(app.session_tps(), Some(31), "125 out over ~4s, stream settled");
+    assert_eq!(
+        app.session_tps(),
+        Some(31),
+        "125 out over ~4s, stream settled"
+    );
 }
 
 #[test]

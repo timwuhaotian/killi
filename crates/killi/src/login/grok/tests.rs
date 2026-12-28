@@ -165,11 +165,14 @@ async fn a_fresh_token_is_sent_and_an_expiring_one_is_rotated() {
         access_token_at(&http, &path, &url, None).await.unwrap(),
         "newer-access"
     );
-    assert!(
+    let saved = Credentials::load(&path).unwrap().unwrap();
+    assert_eq!(saved.access_token, "newer-access");
+    #[cfg(unix)]
+    assert_eq!(
         std::fs::metadata(&path)
             .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777)
-            .unwrap()
-            == 0o600
+            .unwrap(),
+        0o600
     );
 }
 

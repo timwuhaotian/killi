@@ -1,4 +1,8 @@
+#![cfg(unix)]
+
 use super::*;
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 
 #[test]
 fn the_brokers_socket_lives_in_a_private_versioned_folder() {

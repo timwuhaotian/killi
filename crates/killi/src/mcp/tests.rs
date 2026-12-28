@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use super::*;
 
 const SERVER: &str = r#"while IFS= read -r line; do

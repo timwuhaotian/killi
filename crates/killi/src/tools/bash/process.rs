@@ -65,6 +65,7 @@ pub(super) fn groups() -> MutexGuard<'static, BTreeMap<u32, watch::Receiver<Opti
     GROUPS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(unix)]
 fn group_running(pgid: u32, leader_reaped: bool) -> bool {
     let pgid = pgid as libc::pid_t;
     // SAFETY: signal 0 sends nothing; it only checks that the group or process exists.
@@ -72,11 +73,17 @@ fn group_running(pgid: u32, leader_reaped: bool) -> bool {
     group && !(leader_reaped && unsafe { libc::kill(pgid, 0) } == 0)
 }
 
+#[cfg(windows)]
+fn group_running(pgid: u32, leader_reaped: bool) -> bool {
+    crate::broker::windows_group_running(pgid).unwrap_or(!leader_reaped)
+}
+
+pub(crate) use crate::broker::kill_tree;
+
 pub fn kill_all() {
     for (&pgid, exit) in groups().iter() {
         if group_running(pgid, exit.borrow().is_some()) {
-            // SAFETY: killpg only sends a signal to a process group we started.
-            unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
+            kill_tree(pgid);
         }
     }
 }
@@ -116,6 +123,7 @@ impl Exit {
     }
 }
 
+#[cfg(unix)]
 fn status_file() -> Option<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -134,6 +142,7 @@ fn status_file() -> Option<PathBuf> {
         .map(|_| path)
 }
 
+#[cfg(unix)]
 fn quoted(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "\\\\")
@@ -184,6 +193,7 @@ pub trait OwnSession {
     fn own_session(&mut self) -> &mut Self;
 }
 
+#[cfg(unix)]
 fn setsid() -> std::io::Result<()> {
     // SAFETY: setsid takes no arguments and is async-signal-safe, as `pre_exec` requires.
     if unsafe { libc::setsid() } == -1 {
@@ -195,16 +205,26 @@ fn setsid() -> std::io::Result<()> {
 
 impl OwnSession for Command {
     fn own_session(&mut self) -> &mut Self {
-        // SAFETY: the closure only calls setsid.
-        unsafe { self.pre_exec(setsid) }
+        #[cfg(unix)]
+        {
+            // SAFETY: the closure only calls setsid.
+            unsafe { self.pre_exec(setsid) }
+        }
+        #[cfg(not(unix))]
+        self
     }
 }
 
 impl OwnSession for std::process::Command {
     fn own_session(&mut self) -> &mut Self {
-        use std::os::unix::process::CommandExt;
-        // SAFETY: the closure only calls setsid.
-        unsafe { self.pre_exec(setsid) }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: the closure only calls setsid.
+            unsafe { self.pre_exec(setsid) }
+        }
+        #[cfg(not(unix))]
+        self
     }
 }
 
@@ -230,8 +250,16 @@ fn read_only_git_env(count: Option<&str>) -> Vec<(String, String)> {
 }
 
 impl Process {
-    pub(super) fn spawn(dir: &Path, command: &str, read_only: bool) -> std::io::Result<Self> {
-        let status_file = command.contains('|').then(status_file).flatten();
+    pub(super) fn spawn(dir: &Path, command: &str, _read_only: bool) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        let status_file = if command.contains('|') {
+            status_file()
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let status_file: Option<PathBuf> = None;
+        #[cfg(unix)]
         let script = match &status_file {
             Some(path) => format!(
                 "exec 2>&1\ntrap 'echo \"${{PIPESTATUS[@]}}\" >\"{}\"' EXIT\n{command}",
@@ -239,26 +267,50 @@ impl Process {
             ),
             None => format!("exec 2>&1\n{command}"),
         };
-        let git = if read_only {
+        #[cfg(windows)]
+        let script = format!("@echo off\r\n{command}");
+        let git = if _read_only {
             read_only_git_env(std::env::var("GIT_CONFIG_COUNT").ok().as_deref())
         } else {
             Vec::new()
         };
-        let spawned = Command::new("/bin/bash")
-            .envs(git)
-            .arg("-c")
-            .arg(script)
+        #[cfg(unix)]
+        let mut shell = Command::new("/bin/bash");
+        #[cfg(unix)]
+        let shell = shell.envs(git);
+        #[cfg(windows)]
+        let mut shell = Command::new(crate::broker::system_command("cmd.exe"));
+        #[cfg(windows)]
+        let shell = shell.envs(git);
+        #[cfg(windows)]
+        let shell = shell.args(["/D", "/S", "/C"]);
+        #[cfg(unix)]
+        let spawned = shell.arg("-c").arg(script);
+        #[cfg(windows)]
+        let spawned = shell.raw_arg(format!("\"{script}\""));
+        #[cfg(windows)]
+        spawned.creation_flags(0x0000_0004);
+        let spawned = spawned
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr({
+                #[cfg(unix)]
+                {
+                    Stdio::null()
+                }
+                #[cfg(windows)]
+                {
+                    Stdio::piped()
+                }
+            })
             .env("NO_COLOR", "1")
             .env("TERM", "dumb")
             .env("PAGER", "cat")
             .env("GIT_PAGER", "cat")
             .env(crate::live::PID_VAR, std::process::id().to_string())
-            .own_session()
-            .spawn();
+            .own_session();
+        let spawned = spawned.spawn();
         let mut child = match spawned {
             Ok(child) => child,
             Err(error) => {
@@ -269,10 +321,27 @@ impl Process {
             }
         };
         let pgid = child.id().unwrap_or_default();
+        #[cfg(windows)]
+        crate::broker::register_child(&child)?;
         let mut stdout = child.stdout.take().expect("stdout is piped");
+        #[cfg(windows)]
+        let stderr = child.stderr.take().expect("stderr is piped");
         let output = Arc::new(Mutex::new(Captured::default()));
         let (tx, exit) = watch::channel(None);
         let sink = output.clone();
+        #[cfg(windows)]
+        let stderr_sink = sink.clone();
+        #[cfg(windows)]
+        let mut stderr_task = tokio::spawn(async move {
+            let mut stderr = stderr;
+            let mut buf = [0u8; 16 * 1024];
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                stderr_sink.lock().expect("output lock").append(&buf[..n]);
+            }
+        });
         let command = command.to_string();
 
         tokio::spawn(async move {
@@ -295,6 +364,11 @@ impl Process {
                                 Ok(_) => reading = false,
                                 Err(_) => break,
                             }
+                        }
+                        #[cfg(windows)]
+                        {
+                            let _ = tokio::time::timeout(DRAIN, &mut stderr_task).await;
+                            stderr_task.abort();
                         }
                         let _ = tx.send(Some(shell_exit(
                             status.ok().and_then(|s| s.code()),
@@ -327,8 +401,7 @@ impl Process {
             return;
         }
         let pgid = self.pgid;
-        // SAFETY: killpg only sends a signal to the process group we started.
-        unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
+        kill_tree(pgid);
         let exit = self.exit.clone();
         std::thread::spawn(move || {
             for _ in 0..20 {
@@ -336,8 +409,7 @@ impl Process {
                 if !group_running(pgid, exit.borrow().is_some()) {
                     return;
                 }
-                // SAFETY: as above; the check just made says the group is still ours.
-                unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
+                kill_tree(pgid);
             }
         });
     }

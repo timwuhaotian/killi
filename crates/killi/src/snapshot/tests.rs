@@ -236,6 +236,7 @@ async fn an_async_take_and_a_split_take_match_a_sync_one() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn snapshot_repos_are_private_to_this_user() {
     use std::os::unix::fs::PermissionsExt;
@@ -277,7 +278,7 @@ fn clean_up(root: PathBuf, snaps: &Snapshots) {
 }
 
 fn dead_pid() -> u32 {
-    let mut child = Command::new("true").spawn().unwrap();
+    let mut child = Command::new("git").arg("--version").spawn().unwrap();
     let pid = child.id();
     child.wait().unwrap();
     pid
@@ -372,6 +373,7 @@ fn a_big_file_is_left_out_of_snapshots_and_survives_undo() {
     clean_up(root, &snaps);
 }
 
+#[cfg(unix)]
 mod deadlines;
 mod ignores;
 mod store;

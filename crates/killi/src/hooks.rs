@@ -216,8 +216,7 @@ impl Group {
 impl Drop for Group {
     fn drop(&mut self) {
         if let Some(pgid) = self.pgid {
-            // SAFETY: killpg only signals the process group this hook was started in.
-            unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
+            crate::broker::kill_tree(pgid);
         }
     }
 }
@@ -227,9 +226,19 @@ fn spawn_hook(command: &str, cwd: &Path) -> std::io::Result<tokio::process::Chil
         Some(rest) => format!("{}/{rest}", crate::config::home().display()),
         None => command.to_string(),
     };
-    Command::new("/bin/sh")
-        .arg("-c")
-        .arg(&command)
+    #[cfg(unix)]
+    let mut shell = Command::new("/bin/sh");
+    #[cfg(windows)]
+    let mut shell = Command::new(crate::broker::system_command("cmd.exe"));
+    #[cfg(windows)]
+    let shell = shell.args(["/D", "/S", "/C"]);
+    #[cfg(windows)]
+    let command = shell.raw_arg(format!("\"{command}\""));
+    #[cfg(windows)]
+    command.creation_flags(0x0000_0004);
+    #[cfg(unix)]
+    let command = shell.arg("-c").arg(&command);
+    let child = command
         .current_dir(cwd)
         .env("CLAUDE_PROJECT_DIR", cwd)
         .env("KILLI_PROJECT_DIR", cwd)
@@ -238,7 +247,10 @@ fn spawn_hook(command: &str, cwd: &Path) -> std::io::Result<tokio::process::Chil
         .stderr(Stdio::piped())
         .own_session()
         .kill_on_drop(true)
-        .spawn()
+        .spawn()?;
+    #[cfg(windows)]
+    crate::broker::register_child(&child)?;
+    Ok(child)
 }
 
 async fn execute(
@@ -276,6 +288,10 @@ async fn execute(
         .await
     };
     let status = status.ok()?.ok()?;
+    #[cfg(windows)]
+    if let Some(pid) = group.pgid {
+        crate::broker::release_group(pid);
+    }
     group.pgid = None;
     group._tracked = None;
     Some((

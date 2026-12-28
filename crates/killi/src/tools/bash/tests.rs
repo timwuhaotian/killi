@@ -1001,6 +1001,7 @@ fn a_flood_of_output_keeps_its_tail_and_counts_what_it_dropped() {
     assert_eq!(captured.head.len(), HEAD_CAPTURE);
 }
 
+#[cfg(unix)]
 #[test]
 fn spilled_output_is_private_to_this_user() {
     use std::os::unix::fs::PermissionsExt;

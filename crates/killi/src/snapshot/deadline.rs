@@ -1,6 +1,12 @@
 use std::io::{ErrorKind, Read, Write};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +17,7 @@ use anyhow::{Context, Result, bail};
 
 const PIPE_GRACE: Duration = Duration::from_secs(2);
 
+#[cfg(unix)]
 const DRAIN_POLL_MS: libc::c_int = 50;
 
 #[derive(Debug)]
@@ -48,6 +55,10 @@ pub(super) fn output(
     if cancel.load(Ordering::Relaxed) {
         return Err(Canceled.into());
     }
+    #[cfg(unix)]
+    let command = command.process_group(0);
+    #[cfg(windows)]
+    let command = command.creation_flags(0x0800_0000);
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -56,7 +67,6 @@ pub(super) fn output(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
         .spawn()
         .context("could not run git")?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
@@ -76,9 +86,10 @@ pub(super) fn output(
         let elapsed = start.elapsed();
         let canceled = cancel.load(Ordering::Relaxed);
         if canceled || elapsed >= limit {
-            // SAFETY: killpg only signals the group this command leads; the leader isn't
-
-            unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
+            #[cfg(unix)]
+            kill_unix_group(child.id());
+            #[cfg(windows)]
+            kill_windows_tree(child.id());
             let _ = child.wait();
             return Err(if canceled {
                 Canceled.into()
@@ -102,6 +113,24 @@ pub(super) fn output(
     })
 }
 
+#[cfg(unix)]
+fn kill_unix_group(pid: u32) {
+    unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+}
+
+#[cfg(windows)]
+fn kill_windows_tree(pid: u32) {
+    let system = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join("System32")
+        .join("taskkill.exe");
+    let _ = Command::new(system)
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(0x0800_0000)
+        .output();
+}
+
 struct GiveUp(Arc<AtomicBool>);
 
 impl Drop for GiveUp {
@@ -110,6 +139,7 @@ impl Drop for GiveUp {
     }
 }
 
+#[cfg(unix)]
 fn drain(
     pipe: Option<impl Read + AsRawFd + Send + 'static>,
     given_up: Arc<AtomicBool>,
@@ -136,6 +166,30 @@ fn drain(
                     }
                     _ => {}
                 }
+                match pipe.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => out.extend_from_slice(&buffer[..n]),
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        let _ = tx.send(out);
+    });
+    rx
+}
+
+#[cfg(windows)]
+fn drain(
+    pipe: Option<impl Read + Send + 'static>,
+    given_up: Arc<AtomicBool>,
+) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let mut buffer = vec![0; 64 * 1024];
+            while !given_up.load(Ordering::Relaxed) {
                 match pipe.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(n) => out.extend_from_slice(&buffer[..n]),

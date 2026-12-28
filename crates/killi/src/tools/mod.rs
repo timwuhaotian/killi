@@ -441,6 +441,7 @@ pub fn is_binary(bytes: &[u8]) -> bool {
 
 pub fn spill(ctx: &Context, stem: &str, text: &str) -> Option<PathBuf> {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     crate::session::create_private_dir(&ctx.spill_dir).ok()?;
     let nanos = std::time::SystemTime::now()
@@ -452,10 +453,16 @@ pub fn spill(ctx: &Context, stem: &str, text: &str) -> Option<PathBuf> {
             0 => format!("{stem}-{nanos}.txt"),
             n => format!("{stem}-{nanos}-{n}.txt"),
         });
+        #[cfg(unix)]
         let open = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
+            .open(&path);
+        #[cfg(windows)]
+        let open = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
             .open(&path);
         open.ok().map(|file| (path, file))
     })?;

@@ -1,9 +1,15 @@
 use std::fs;
 use std::future::Future;
 use std::io::{IsTerminal, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use base64::Engine;
 
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt;
@@ -28,6 +34,8 @@ const BINARY: &str = "killi-macos-x64";
 const BINARY: &str = "killi-linux-x64";
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const BINARY: &str = "killi-linux-arm64";
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+const BINARY: &str = "killi-windows-x64.exe";
 #[cfg(not(any(
     all(
         target_os = "macos",
@@ -36,9 +44,10 @@ const BINARY: &str = "killi-linux-arm64";
     all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
-    )
+    ),
+    all(target_os = "windows", target_arch = "x86_64")
 )))]
-compile_error!("updates support only macOS arm64/x86_64 and Linux x86_64/aarch64");
+compile_error!("updates support only macOS arm64/x86_64, Linux x86_64/aarch64 and Windows x86_64");
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const SHA_KEY: &str = "sha256-arm64";
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
@@ -47,12 +56,18 @@ const SHA_KEY: &str = "sha256-macos-x64";
 const SHA_KEY: &str = "sha256-linux-x64";
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const SHA_KEY: &str = "sha256-linux-arm64";
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+const SHA_KEY: &str = "sha256-windows-x64";
 #[cfg(not(any(
-    target_os = "macos",
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
     all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
-    )
+    ),
+    all(target_os = "windows", target_arch = "x86_64")
 )))]
 const SHA_KEY: &str = "sha256-linux-x64";
 
@@ -63,6 +78,7 @@ fn asset_name(os: &str, arch: &str) -> Option<&'static str> {
         ("macos", "x86_64") => Some("killi-macos-x64"),
         ("linux", "x86_64") => Some("killi-linux-x64"),
         ("linux", "aarch64") => Some("killi-linux-arm64"),
+        ("windows", "x86_64") => Some("killi-windows-x64.exe"),
         _ => None,
     }
 }
@@ -121,6 +137,8 @@ async fn install_with(
 ) -> Result<std::path::PathBuf> {
     let exe = fs::canonicalize(std::env::current_exe()?)?;
     let staging = exe.with_file_name(format!(".killi-update-{}", std::process::id()));
+    #[cfg(windows)]
+    let staging = staging.with_extension("exe");
     let bytes = download(status, http, &latest.download_url, &latest.version).await?;
     stage(&staging, &bytes)?;
     let (sha256, version) = (latest.sha256, latest.version);
@@ -497,9 +515,60 @@ fn verify_and_install(
     if !actual.eq_ignore_ascii_case(sha256) {
         bail!("checksum mismatch: expected {sha256}, downloaded {actual}");
     }
+    #[cfg(unix)]
     fs::set_permissions(staging, fs::Permissions::from_mode(0o755))?;
     check_version(staging, version)?;
+    #[cfg(windows)]
+    {
+        replace_windows(staging, exe)?;
+        Ok(())
+    }
+    #[cfg(unix)]
     fs::rename(staging, exe).with_context(|| format!("could not replace {}", exe.display()))
+}
+
+#[cfg(windows)]
+fn replace_windows(staging: &std::path::Path, exe: &std::path::Path) -> Result<()> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let backup = exe.with_file_name(format!(
+        ".killi-update-{}-{nonce}.old.exe",
+        std::process::id()
+    ));
+    fs::rename(exe, &backup).with_context(|| format!("could not back up {}", exe.display()))?;
+    if let Err(error) = fs::rename(staging, exe) {
+        if let Err(restore) = fs::rename(&backup, exe) {
+            return Err(error).context(format!(
+                "could not replace {}; restoring the previous executable also failed: {restore}; backup is {}",
+                exe.display(),
+                backup.display()
+            ));
+        }
+        return Err(error).with_context(|| format!("could not replace {}", exe.display()));
+    }
+    let _ = schedule_backup_cleanup(&backup);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn schedule_backup_cleanup(backup: &std::path::Path) -> std::io::Result<()> {
+    let path = backup.as_os_str().to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$p = '{path}'; try {{ Wait-Process -Id {} -ErrorAction Stop }} catch {{}}; for ($i = 0; $i -lt 100; $i++) {{ if (-not (Test-Path -LiteralPath $p)) {{ exit 0 }}; Start-Sleep -Milliseconds 200; Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }}",
+        std::process::id()
+    );
+    let encoded_script: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(encoded_script);
+    Command::new(crate::broker::system_command("powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map(|_| ())
 }
 
 fn check_version(staging: &std::path::Path, expected: &str) -> Result<()> {

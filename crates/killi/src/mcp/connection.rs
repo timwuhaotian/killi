@@ -43,8 +43,7 @@ pub(super) struct Direct {
 impl Drop for Direct {
     fn drop(&mut self) {
         if let Some(pgid) = self.child.id() {
-            // SAFETY: killpg only signals the process group this server was started in.
-            unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
+            crate::broker::kill_tree(pgid);
         }
     }
 }
@@ -158,7 +157,7 @@ impl Connection {
                 Transport::Lines {
                     writer,
                     pending,
-                    _child: child,
+                    _child: child.map(Box::new),
                 }
             }
             (None, Some(url)) => {

@@ -7,7 +7,9 @@ pub use gc::prune_store;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -123,7 +125,7 @@ impl UndoWork {
         )?;
         for path in paths(&untracked) {
             if !kept.contains(path) && !is_big(&work.work_tree, path) {
-                let _ = fs::remove_file(work.work_tree.join(OsStr::from_bytes(path)));
+                let _ = fs::remove_file(work.work_tree.join(os_path(path)));
             }
         }
         Ok(changes)
@@ -191,6 +193,17 @@ fn git(work: &TakeWork, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git_bytes(work, args, None)?).into_owned())
 }
 
+pub(crate) fn os_path(path: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        PathBuf::from(OsStr::from_bytes(path))
+    }
+    #[cfg(windows)]
+    {
+        PathBuf::from(String::from_utf8_lossy(path).into_owned())
+    }
+}
+
 fn paths(listed: &[u8]) -> impl Iterator<Item = &[u8]> {
     listed.split(|b| *b == 0).filter(|path| !path.is_empty())
 }
@@ -241,7 +254,7 @@ fn write_tree(work: &TakeWork) -> Result<Taken> {
     let nested = changed.iter().filter(|path| path.ends_with(b"/"));
     for path in big.iter().chain(nested) {
         let mut exclude = OsString::from(":(exclude,literal)");
-        exclude.push(OsStr::from_bytes(path));
+        exclude.push(os_path(path).into_os_string());
         add.push(exclude);
     }
     git_bytes(work, &add, None)?;
@@ -272,14 +285,18 @@ fn changed_files(work: &TakeWork) -> Result<Vec<Vec<u8>>> {
 }
 
 fn is_big(work_tree: &Path, path: &[u8]) -> bool {
-    fs::symlink_metadata(work_tree.join(OsStr::from_bytes(path)))
+    fs::symlink_metadata(work_tree.join(os_path(path)))
         .is_ok_and(|meta| meta.is_file() && meta.len() > BIG_FILE)
 }
 
 impl Snapshots {
     pub fn new(cwd: &Path) -> Self {
         let work_tree = crate::live::work_tree(cwd);
-        let name = work_tree.to_string_lossy().replace('/', "-");
+        let name = work_tree.to_string_lossy();
+        #[cfg(windows)]
+        let name = name.replace(['/', '\\'], "-").replace(':', "-");
+        #[cfg(not(windows))]
+        let name = name.replace('/', "-");
         let git_dir = killi_home().join("snapshots").join(format!("{name}.git"));
         let disabled = if work_tree == crate::config::home() || work_tree == Path::new("/") {
             Some("undo is off in your home folder and at the root".to_string())
@@ -436,16 +453,22 @@ impl Drop for Snapshots {
 }
 
 fn create_private_dir(root: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
         .create(root)
         .with_context(|| format!("could not create {}", root.display()))
 }
 
+#[cfg(unix)]
 fn tighten_private_dir(dir: &Path) {
     let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
 }
+
+#[cfg(windows)]
+fn tighten_private_dir(_: &Path) {}
 
 fn too_many_files(root: &Path) -> bool {
     ignore::WalkBuilder::new(root)

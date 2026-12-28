@@ -1,10 +1,18 @@
 mod line;
 mod server;
+pub(crate) mod transport;
 
 use std::collections::{BTreeMap, HashMap};
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+#[cfg(windows)]
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,11 +21,17 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+#[cfg(unix)]
+use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStdin, Command};
 
 use crate::tools::OwnSession;
 use tokio::sync::{mpsc, oneshot, watch};
+
+pub use transport::Stream;
+#[cfg(windows)]
+pub(crate) use transport::own_user;
+use transport::{bind, connect};
 
 pub(crate) use line::read_line;
 use server::{InitTimedOut, Limits, Route, Server};
@@ -52,28 +66,48 @@ struct Attach {
 
 impl Launch {
     pub fn spawn(&self) -> Result<Child> {
-        Command::new(&self.command)
+        let mut command = Command::new(&self.command);
+        command
             .args(&self.args)
             .envs(&self.env)
             .current_dir(&self.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .own_session()
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        command.own_session();
+        #[cfg(windows)]
+        command.creation_flags(0x0000_0004);
+        let child = command
             .spawn()
-            .with_context(|| format!("could not start {}", self.command))
+            .with_context(|| format!("could not start {}", self.command))?;
+        #[cfg(windows)]
+        register_child(&child)?;
+        Ok(child)
     }
 }
 
 pub fn socket_path() -> PathBuf {
+    #[cfg(unix)]
     // SAFETY: getuid has no preconditions and can't fail.
     let uid = unsafe { libc::getuid() };
+    #[cfg(windows)]
+    let uid = std::env::var("USERDOMAIN")
+        .unwrap_or_default()
+        .chars()
+        .chain(std::iter::once('-'))
+        .chain(
+            std::env::var("USERNAME")
+                .unwrap_or_else(|_| std::process::id().to_string())
+                .chars(),
+        )
+        .collect::<String>();
     std::env::temp_dir()
         .join(format!("killi-mcp-{uid}-{}", env!("CARGO_PKG_VERSION")))
         .join("broker.sock")
 }
 
+#[cfg(unix)]
 pub(crate) fn ensure_socket_dir(socket: &Path, what: &str) -> Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let Some(dir) = socket.parent() else {
@@ -100,11 +134,315 @@ pub(crate) fn ensure_socket_dir(socket: &Path, what: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+pub(crate) fn ensure_socket_dir(socket: &Path, _what: &str) -> Result<()> {
+    let Some(dir) = socket.parent() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+    let meta = std::fs::symlink_metadata(dir)
+        .with_context(|| format!("could not check {}", dir.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        bail!("{} is not a real folder", dir.display());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 pub(crate) fn own_user(stream: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions and can't fail.
     stream
         .peer_cred()
         .is_ok_and(|cred| cred.uid() == unsafe { libc::getuid() })
+}
+
+#[cfg(windows)]
+pub(crate) fn system_command(name: &str) -> std::path::PathBuf {
+    let mut buffer = vec![0u16; 32768];
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    if length == 0 || length as usize >= buffer.len() {
+        return std::path::PathBuf::from(r"C:\Windows\System32").join(name);
+    }
+    std::path::PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize])).join(name)
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct SecurityAttributes {
+    length: u32,
+    descriptor: *mut std::ffi::c_void,
+    inherit: i32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct JobObjectBasicLimitInformation {
+    per_process_user_time_limit: i64,
+    per_job_user_time_limit: i64,
+    limit_flags: u32,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct IoCounters {
+    read_operations: u64,
+    write_operations: u64,
+    other_operations: u64,
+    read_transfer: u64,
+    write_transfer: u64,
+    other_transfer: u64,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct JobObjectExtendedLimitInformation {
+    basic: JobObjectBasicLimitInformation,
+    io: IoCounters,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct JobObjectBasicAccountingInformation {
+    total_user_time: i64,
+    total_kernel_time: i64,
+    period_user_time: i64,
+    period_kernel_time: i64,
+    total_page_faults: u32,
+    total_processes: u32,
+    active_processes: u32,
+    total_terminated_processes: u32,
+}
+
+#[cfg(windows)]
+struct ProcessGroup {
+    job: Option<OwnedHandle>,
+    started: u64,
+}
+
+#[cfg(windows)]
+static WINDOWS_GROUPS: Mutex<BTreeMap<u32, ProcessGroup>> = Mutex::new(BTreeMap::new());
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    unsafe fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    unsafe fn CreateJobObjectW(
+        attributes: *mut SecurityAttributes,
+        name: *const u16,
+    ) -> *mut std::ffi::c_void;
+    unsafe fn SetInformationJobObject(
+        job: *mut std::ffi::c_void,
+        class: u32,
+        info: *const std::ffi::c_void,
+        length: u32,
+    ) -> i32;
+    unsafe fn AssignProcessToJobObject(
+        job: *mut std::ffi::c_void,
+        process: *mut std::ffi::c_void,
+    ) -> i32;
+    unsafe fn QueryInformationJobObject(
+        job: *mut std::ffi::c_void,
+        class: u32,
+        info: *mut std::ffi::c_void,
+        length: u32,
+        returned: *mut u32,
+    ) -> i32;
+    unsafe fn GetProcessTimes(
+        process: *mut std::ffi::c_void,
+        created: *mut u64,
+        exited: *mut u64,
+        kernel: *mut u64,
+        user: *mut u64,
+    ) -> i32;
+    unsafe fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+    unsafe fn WaitForSingleObject(handle: *mut std::ffi::c_void, milliseconds: u32) -> u32;
+}
+
+#[cfg(windows)]
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    unsafe fn NtResumeProcess(process: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(windows)]
+fn process_started(process: *mut std::ffi::c_void) -> Option<u64> {
+    let (mut created, mut exited, mut kernel, mut user) = (0, 0, 0, 0);
+    if unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    Some(created)
+}
+
+#[cfg(windows)]
+pub(crate) fn register_child(child: &Child) -> std::io::Result<()> {
+    let Some(pid) = child.id() else {
+        return Ok(());
+    };
+    let Some(process) = child.raw_handle() else {
+        return Ok(());
+    };
+    let started = process_started(process).unwrap_or_default();
+    let job = unsafe {
+        let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+        if job.is_null() {
+            None
+        } else {
+            let job = OwnedHandle::from_raw_handle(job);
+            let limits = JobObjectExtendedLimitInformation {
+                basic: JobObjectBasicLimitInformation {
+                    per_process_user_time_limit: 0,
+                    per_job_user_time_limit: 0,
+                    limit_flags: 0x2000,
+                    minimum_working_set_size: 0,
+                    maximum_working_set_size: 0,
+                    active_process_limit: 0,
+                    affinity: 0,
+                    priority_class: 0,
+                    scheduling_class: 0,
+                },
+                io: IoCounters {
+                    read_operations: 0,
+                    write_operations: 0,
+                    other_operations: 0,
+                    read_transfer: 0,
+                    write_transfer: 0,
+                    other_transfer: 0,
+                },
+            };
+            let assigned = SetInformationJobObject(
+                job.as_raw_handle(),
+                9,
+                (&limits as *const JobObjectExtendedLimitInformation).cast(),
+                std::mem::size_of_val(&limits) as u32,
+            ) != 0
+                && AssignProcessToJobObject(job.as_raw_handle(), process) != 0;
+            assigned.then_some(job)
+        }
+    };
+    WINDOWS_GROUPS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(pid, ProcessGroup { job, started });
+    if unsafe { NtResumeProcess(process) } != 0 {
+        kill_tree(pid);
+        return Err(std::io::Error::other("could not resume the child process"));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn release_group(pgid: u32) {
+    WINDOWS_GROUPS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&pgid);
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_group_running(pgid: u32) -> Option<bool> {
+    let mut groups = WINDOWS_GROUPS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let group = groups.get_mut(&pgid)?;
+    if let Some(job) = &group.job {
+        let mut info = JobObjectBasicAccountingInformation {
+            total_user_time: 0,
+            total_kernel_time: 0,
+            period_user_time: 0,
+            period_kernel_time: 0,
+            total_page_faults: 0,
+            total_processes: 0,
+            active_processes: 0,
+            total_terminated_processes: 0,
+        };
+        let mut returned = 0;
+        if unsafe {
+            QueryInformationJobObject(
+                job.as_raw_handle(),
+                1,
+                (&mut info as *mut JobObjectBasicAccountingInformation).cast(),
+                std::mem::size_of_val(&info) as u32,
+                &mut returned,
+            )
+        } != 0
+        {
+            if info.active_processes > 0 {
+                return Some(true);
+            }
+            groups.remove(&pgid);
+            return Some(false);
+        }
+    }
+    if group.started == 0 {
+        return None;
+    }
+    let process = unsafe { OpenProcess(0x1000 | 0x0010_0000, 0, pgid) };
+    if process.is_null() {
+        return Some(false);
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    Some(
+        process_started(process.as_raw_handle()) == Some(group.started)
+            && unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } == 258,
+    )
+}
+
+pub(crate) fn kill_tree(pgid: u32) {
+    if pgid == 0 {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: killpg only sends a signal to a process group we started.
+        unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
+    }
+    #[cfg(windows)]
+    {
+        let group = WINDOWS_GROUPS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&pgid);
+        if let Some(group) = group {
+            if group.job.is_some() {
+                return;
+            }
+            if group.started == 0 {
+                return;
+            }
+            let process = unsafe { OpenProcess(0x1000 | 0x0010_0000, 0, pgid) };
+            if process.is_null() {
+                return;
+            }
+            let process = unsafe { OwnedHandle::from_raw_handle(process) };
+            if process_started(process.as_raw_handle()) != Some(group.started)
+                || unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } != 258
+            {
+                return;
+            }
+        } else {
+            let process = unsafe { OpenProcess(0x1000 | 0x0010_0000, 0, pgid) };
+            if process.is_null() {
+                return;
+            }
+            let process = unsafe { OwnedHandle::from_raw_handle(process) };
+            if unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } != 258 {
+                return;
+            }
+        }
+        let _ = std::process::Command::new(system_command("taskkill.exe"))
+            .args(["/PID", &pgid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .status();
+    }
 }
 
 #[derive(Debug)]
@@ -118,6 +456,7 @@ impl std::fmt::Display for BrokerRefused {
 
 impl std::error::Error for BrokerRefused {}
 
+#[cfg(unix)]
 pub(crate) fn check_socket(socket: &Path, what: &str) -> Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     match std::fs::symlink_metadata(socket) {
@@ -134,16 +473,28 @@ pub(crate) fn check_socket(socket: &Path, what: &str) -> Result<()> {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn check_socket(socket: &Path, what: &str) -> Result<()> {
+    match std::fs::symlink_metadata(socket) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("could not check {}", socket.display())),
+        Ok(_) => bail!(
+            "{} is not this user's {what}; not using it",
+            socket.display()
+        ),
+    }
+}
+
 pub async fn attach(
     socket: &Path,
     launch: &Launch,
     start: bool,
     fresh: bool,
     stuck_after: Option<Duration>,
-) -> Result<UnixStream> {
+) -> Result<Stream> {
     ensure_socket_dir(socket, "broker socket")?;
     check_socket(socket, "broker socket")?;
-    let mut stream = match UnixStream::connect(socket).await {
+    let mut stream = match connect(socket).await {
         Ok(stream) => stream,
         Err(_) if start => start_broker(socket).await?,
         Err(e) => return Err(e).with_context(|| format!("no MCP broker at {}", socket.display())),
@@ -167,7 +518,7 @@ pub async fn attach(
     Ok(stream)
 }
 
-async fn handshake(stream: &mut UnixStream, line: &Attach) -> Result<()> {
+async fn handshake(stream: &mut Stream, line: &Attach) -> Result<()> {
     stream
         .write_all(format!("{}\n", serde_json::to_string(line)?).as_bytes())
         .await?;
@@ -191,7 +542,7 @@ async fn handshake(stream: &mut UnixStream, line: &Attach) -> Result<()> {
     }
 }
 
-async fn start_broker(socket: &Path) -> Result<UnixStream> {
+async fn start_broker(socket: &Path) -> Result<Stream> {
     std::process::Command::new(std::env::current_exe()?)
         .arg("mcp-serve")
         .stdin(Stdio::null())
@@ -203,7 +554,7 @@ async fn start_broker(socket: &Path) -> Result<UnixStream> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        match UnixStream::connect(socket).await {
+        match connect(socket).await {
             Ok(stream) => return Ok(stream),
             Err(e) if Instant::now() > deadline => {
                 return Err(e).context("the MCP broker didn't start");
@@ -239,24 +590,39 @@ fn start_lock(socket: &Path) -> Result<std::fs::File> {
 }
 
 fn inode(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    Some((meta.dev(), meta.ino()))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        None
+    }
 }
 
 pub async fn serve(socket: &Path) -> Result<()> {
-    if UnixStream::connect(socket).await.is_ok() {
-        return Ok(());
+    if let Ok(stream) = connect(socket).await {
+        if own_user(&stream) {
+            return Ok(());
+        }
+        bail!("the MCP broker at {} is another user's", socket.display());
     }
     ensure_socket_dir(socket, "broker socket")?;
 
     let lock = start_lock(socket)?;
-    if UnixStream::connect(socket).await.is_ok() {
-        return Ok(());
+    if let Ok(stream) = connect(socket).await {
+        if own_user(&stream) {
+            return Ok(());
+        }
+        bail!("the MCP broker at {} is another user's", socket.display());
     }
     let _ = std::fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)
-        .with_context(|| format!("could not listen on {}", socket.display()))?;
+    #[allow(unused_mut)]
+    let mut listener =
+        bind(socket).with_context(|| format!("could not listen on {}", socket.display()))?;
     let bound = inode(socket);
     drop(lock);
     let broker = Arc::new(Broker {
@@ -267,7 +633,10 @@ pub async fn serve(socket: &Path) -> Result<()> {
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else { continue };
+                let Ok((stream, _)) = accepted else {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                };
                 broker.clients.fetch_add(1, Ordering::SeqCst);
                 let broker = broker.clone();
                 tokio::spawn(async move {
@@ -300,7 +669,7 @@ pub async fn serve(socket: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn client(broker: &Broker, stream: UnixStream) -> Result<()> {
+async fn client(broker: &Broker, stream: Stream) -> Result<()> {
     if !own_user(&stream) {
         bail!("a process of another user connected");
     }

@@ -51,7 +51,7 @@ fn parse(line: &str) -> Option<Heard> {
 }
 
 impl Panel {
-    pub(super) fn start(mut command: Process, lock: &Path, host: i32) -> Result<Self> {
+    pub(super) fn start(command: Process, lock: &Path, host: i32) -> Result<Self> {
         let only = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -71,11 +71,13 @@ impl Panel {
                 Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
             }
         }
+        let mut command = command;
+        #[cfg(unix)]
+        let command = command.process_group(0);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .process_group(0)
             .kill_on_drop(true)
             .spawn()?;
         let mut stdin = child.stdin.take().expect("stdin is piped");
@@ -250,7 +252,7 @@ impl App {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::super::tests::test_app;
     use super::*;

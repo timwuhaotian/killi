@@ -448,5 +448,7 @@ fn failed_tail(ctx: &Context, output: &str, missing: usize) -> String {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, windows))]
+mod tests_windows;

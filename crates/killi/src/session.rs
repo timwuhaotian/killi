@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -45,9 +46,12 @@ pub struct Session {
 }
 
 pub(crate) fn project_dir(cwd: &Path) -> PathBuf {
-    killi_home()
-        .join("sessions")
-        .join(cwd.to_string_lossy().replace('/', "-"))
+    let name = cwd.to_string_lossy();
+    #[cfg(windows)]
+    let name = name.replace(['/', '\\'], "-").replace(':', "-");
+    #[cfg(not(windows))]
+    let name = name.replace('/', "-");
+    killi_home().join("sessions").join(name)
 }
 
 impl Session {
@@ -113,10 +117,11 @@ impl Session {
     }
 
     fn open_new(log_path: PathBuf) -> Result<Self> {
-        let file = OpenOptions::new()
-            .create_new(true)
-            .append(true)
-            .mode(0o600)
+        let mut options = OpenOptions::new();
+        options.create_new(true).append(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options
             .open(&log_path)
             .with_context(|| format!("could not create {}", log_path.display()))?;
         Self::holding(log_path, file)
@@ -246,7 +251,15 @@ fn lock(file: &File, log_path: &Path) -> Result<()> {
             }
         }
     }
+    #[cfg(unix)]
     if file.metadata().is_ok_and(|meta| meta.nlink() == 0) {
+        bail!(
+            "session is gone: {} was deleted as it was opened",
+            log_path.display()
+        );
+    }
+    #[cfg(windows)]
+    if !same_windows_file(file, log_path)? {
         bail!(
             "session is gone: {} was deleted as it was opened",
             log_path.display()
@@ -256,20 +269,75 @@ fn lock(file: &File, log_path: &Path) -> Result<()> {
 }
 
 pub(crate) fn create_private_dir(root: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
         .create(root)
         .with_context(|| format!("could not create {}", root.display()))?;
     make_private(root);
     Ok(())
 }
 
+#[cfg(unix)]
 fn make_private(dir: &Path) {
     if let Ok(meta) = fs::metadata(dir)
         && meta.permissions().mode() & 0o077 != 0
     {
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+}
+
+#[cfg(windows)]
+fn make_private(_: &Path) {}
+
+#[cfg(windows)]
+fn same_windows_file(file: &File, path: &Path) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+
+    #[repr(C)]
+    struct FileInfo {
+        attributes: u32,
+        creation: [u32; 2],
+        access: [u32; 2],
+        write: [u32; 2],
+        volume: u32,
+        size_high: u32,
+        size_low: u32,
+        links: u32,
+        index_high: u32,
+        index_low: u32,
+    }
+
+    unsafe extern "C" {
+        fn GetFileInformationByHandle(handle: *mut std::ffi::c_void, info: *mut FileInfo) -> i32;
+    }
+
+    fn identity(handle: *mut std::ffi::c_void) -> std::io::Result<(u32, u32, u32)> {
+        let mut info = FileInfo {
+            attributes: 0,
+            creation: [0; 2],
+            access: [0; 2],
+            write: [0; 2],
+            volume: 0,
+            size_high: 0,
+            size_low: 0,
+            links: 0,
+            index_high: 0,
+            index_low: 0,
+        };
+        if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok((info.volume, info.index_high, info.index_low))
+    }
+
+    let original = identity(file.as_raw_handle())?;
+    match File::open(path) {
+        Ok(current) => Ok(identity(current.as_raw_handle())? == original),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

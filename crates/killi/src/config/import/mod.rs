@@ -7,6 +7,7 @@ mod pi;
 
 use std::fs;
 use std::io::{IsTerminal, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -191,16 +192,16 @@ fn write_import(
             dst.display()
         );
     }
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dst_dir)?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&dst)?;
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(dst_dir)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&dst)?;
     file.write_all(toml::to_string(&out)?.as_bytes())?;
     file.write_all(prompt_section().as_bytes())?;
     if let Some(src) = mcp_src.filter(|src| src.exists()) {
@@ -227,15 +228,16 @@ fn write_mcp_json(
     if dst.exists() && !force {
         return Ok(());
     }
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dst_dir)?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(dst_dir)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
         .open(&dst)
         .with_context(|| format!("could not write {}", dst.display()))?;
     let text = serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": servers }))?;

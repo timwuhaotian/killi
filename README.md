@@ -1,6 +1,6 @@
 # killi
 
-Fast, tiny, open-source AI coding agent for your terminal. Rust. macOS + Linux.
+Fast, tiny, open-source AI coding agent for your terminal. Rust. macOS + Linux + Windows x64.
 
 ## Install
 
@@ -9,6 +9,25 @@ curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh 
 ```
 
 Installs a verified native binary to `~/.local/bin`; requires Python 3. macOS (arm64/Intel), Linux (x64/arm64).
+
+On Windows x64, install the native binary manually with PowerShell:
+
+```powershell
+$release = Invoke-RestMethod https://api.github.com/repos/timwuhaotian/killi/releases/latest
+$asset = $release.assets | Where-Object name -eq 'killi-windows-x64.exe'
+$binary = "$env:LOCALAPPDATA\Programs\killi\killi.exe"
+New-Item -ItemType Directory -Force (Split-Path $binary) | Out-Null
+Invoke-WebRequest $asset.browser_download_url -OutFile "$binary.download"
+$digest = (Get-FileHash "$binary.download" -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($digest -ne $asset.digest.Replace('sha256:', '')) { throw 'SHA-256 mismatch' }
+Move-Item "$binary.download" $binary -Force
+$version = (& $binary --version).Trim()
+if ($version -ne "killi $($release.tag_name.TrimStart('v'))") { throw 'Unexpected binary version' }
+$version
+```
+
+Add `$env:LOCALAPPDATA\Programs\killi` to your `PATH`, then run `killi login chatgpt` and `killi`.
+`install.sh` supports macOS/Linux; `killi update` also supports Windows.
 
 ```sh
 cargo install --path crates/killi   # Rust 1.94+
@@ -66,7 +85,9 @@ Any OpenAI-compatible, Anthropic-compatible or OpenAI Responses model, including
 
 - Commands and edits run **without approval prompts**. `/undo` and git are the safety net.
 - Tool list stays fixed mid-session; MCP uses one gateway tool.
-- macOS/Linux only. No Windows or LSP. Early software.
+- No LSP. Windows has no shell installer. Early software.
+- macOS/Linux commands use Bash and report earlier failing pipeline stages; Windows commands use
+  `cmd.exe` and report only the final stage's status, so earlier failures can be missed.
 
 ## Development
 

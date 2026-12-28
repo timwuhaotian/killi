@@ -13,7 +13,9 @@ pub(crate) use opencode_go::{
 
 use std::fs;
 use std::io::IsTerminal;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -139,6 +141,8 @@ fn choose(answer: &str, listed: &[Service]) -> Option<Service> {
 pub(crate) fn open_browser(url: &str) {
     let opener = if cfg!(target_os = "macos") {
         "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer.exe"
     } else {
         "xdg-open"
     };
@@ -163,20 +167,27 @@ pub(crate) struct Lock {
 impl Lock {
     pub(crate) async fn acquire(credentials: &Path, plan: &str) -> std::io::Result<Self> {
         if let Some(dir) = credentials.parent() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)?;
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            builder.mode(0o700);
+            builder.create(dir)?;
         }
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(credentials.with_extension("lock"))?;
+        let mut options = fs::OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options.open(credentials.with_extension("lock"))?;
         for _ in 0..600 {
-            // SAFETY: the descriptor belongs to `file`, which stays open for the call.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            #[cfg(unix)]
+            {
+                // SAFETY: the descriptor belongs to `file`, which stays open for the call.
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                    return Ok(Self { _file: file });
+                }
+            }
+            #[cfg(windows)]
+            if file.try_lock().is_ok() {
                 return Ok(Self { _file: file });
             }
             tokio::time::sleep(Duration::from_millis(50)).await;

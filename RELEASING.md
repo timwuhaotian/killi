@@ -1,7 +1,10 @@
 # Releasing killi
 
-Users install through `install.sh` or `killi update`. Both download the latest GitHub release
-from the releases API and verify the selected asset's SHA-256 digest and installed version.
+Users install through `install.sh` on macOS/Linux or `killi update` on
+macOS/Linux/Windows, or manually from the Windows release asset with PowerShell (see
+[README.md](README.md#install)). `install.sh`, `killi update` and the PowerShell snippet download
+the latest GitHub release from the releases API and verify the selected asset's SHA-256 digest
+and installed version.
 `install.sh` also checks that `tag_name` has the form `vX.Y.Z` and requires exactly one asset
 for the host platform:
 
@@ -11,6 +14,7 @@ for the host platform:
 | macOS Intel | `killi-macos-x64` |
 | Linux x64 | `killi-linux-x64` |
 | Linux arm64 | `killi-linux-arm64` |
+| Windows x64 | `killi-windows-x64.exe` (`killi update` or manual PowerShell install) |
 
 No binaries or `latest.toml` are tracked in `releases/`. Release binaries live only as GitHub
 Release assets, together with GitHub's `sha256:<digest>` metadata. `releases/` is no longer an
@@ -30,12 +34,14 @@ install or update source.
    git push origin main vX.Y.Z
    ```
 
-4. Watch the tag-triggered **Release binaries** workflow. It builds all four native binaries,
-   checks each binary's `--version` against the source version, and publishes the assets and
-   their SHA-256 digests to GitHub Release `vX.Y.Z`. The release is marked latest.
-5. Confirm all four assets and their digests are present, then check a fresh `install.sh`
-   install and `killi update`. The releases API's latest-release response can briefly lag
-   behind the tag push; retry after propagation rather than publishing binaries in the repo.
+4. Watch the tag-triggered **Release binaries** workflow. It builds all five native binaries,
+   including the `x86_64-pc-windows-msvc` Windows x64 asset, checks each binary's `--version`
+   against the source version, and publishes the assets and their SHA-256 digests to GitHub
+   Release `vX.Y.Z`. The release is marked latest.
+5. Confirm all five assets and their digests are present, then check a fresh `install.sh`
+   install and `killi update` on macOS/Linux, plus `killi update` or the manual PowerShell
+   install on Windows. The releases API's latest-release response can briefly lag behind the
+   tag push; retry after propagation rather than publishing binaries in the repo.
 
 A failed run can be rerun for the same tag. Do not move the tag to a different commit: the
 release must correspond to the tagged source. Ship a higher version for fixes.

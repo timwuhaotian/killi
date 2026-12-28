@@ -960,6 +960,7 @@ fn yes_means_enter_or_yes_and_end_of_input_means_no() {
     assert!(!super::agree(&Some("quit".into())));
 }
 
+#[cfg(unix)]
 #[test]
 fn confirm_on_empty_stdin_is_no() {
     // SAFETY: duplicates a /dev/null descriptor onto stdin and restores it right after.
@@ -1013,10 +1014,13 @@ fn command_link_points_at_the_binary_and_never_overwrites() {
     let exe = std::fs::canonicalize(exe).unwrap();
 
     let link = super::create_command_link(&exe, "dwtest").unwrap();
+    #[cfg(unix)]
     assert_eq!(
         std::fs::read_link(&link).unwrap(),
         std::path::Path::new("killi")
     );
+    #[cfg(windows)]
+    assert_eq!(std::fs::canonicalize(&link).unwrap(), exe);
     assert_eq!(super::create_command_link(&exe, "dwtest").unwrap(), link);
 
     std::fs::write(root.join("taken"), b"other").unwrap();

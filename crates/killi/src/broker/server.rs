@@ -60,8 +60,7 @@ impl Group {
         if !self.killed.swap(true, Ordering::SeqCst)
             && let Some(pgid) = self.pgid
         {
-            // SAFETY: killpg only sends a signal to the process group the broker started.
-            unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
+            crate::broker::kill_tree(pgid);
         }
     }
 }

@@ -1,6 +1,16 @@
 use std::cell::RefCell;
+#[cfg(unix)]
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
+#[cfg(windows)]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+#[cfg(windows)]
+use std::thread::{JoinHandle, park_timeout};
+#[cfg(windows)]
+use std::time::Duration;
 
 #[derive(Default, Clone)]
 pub struct Awake(Rc<RefCell<State>>);
@@ -9,7 +19,10 @@ pub struct Awake(Rc<RefCell<State>>);
 struct State {
     holds: u32,
     pauses: u32,
+    #[cfg(unix)]
     child: Option<Child>,
+    #[cfg(windows)]
+    thread: Option<AwakeThread>,
 }
 
 pub struct Hold(Rc<RefCell<State>>);
@@ -46,13 +59,69 @@ impl Drop for Pause {
 
 impl Drop for State {
     fn drop(&mut self) {
+        #[cfg(not(windows))]
         release(&mut self.child);
+        #[cfg(windows)]
+        self.thread.take();
     }
 }
 
+#[cfg(windows)]
+struct AwakeThread {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+impl AwakeThread {
+    fn start() -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let thread = std::thread::spawn(move || {
+            unsafe { SetThreadExecutionState(0x8000_0001) };
+            while !stopped.load(Ordering::Acquire) {
+                park_timeout(Duration::from_secs(30));
+                if !stopped.load(Ordering::Acquire) {
+                    unsafe { SetThreadExecutionState(0x8000_0001) };
+                }
+            }
+            unsafe { SetThreadExecutionState(0x8000_0000) };
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for AwakeThread {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    unsafe fn SetThreadExecutionState(flags: u32) -> u32;
+}
+
 fn refresh(state: &RefCell<State>) {
+    #[allow(unused_mut)]
     let mut state = state.borrow_mut();
     let wanted = state.holds > 0 && state.pauses == 0;
+    #[cfg(windows)]
+    if wanted && state.thread.is_none() {
+        state.thread = Some(AwakeThread::start());
+    } else if !wanted {
+        state.thread.take();
+    }
+    #[cfg(not(windows))]
     if wanted && state.child.is_none() {
         state.child = spawn();
     } else if !wanted {
@@ -60,6 +129,7 @@ fn refresh(state: &RefCell<State>) {
     }
 }
 
+#[cfg(unix)]
 fn release(child: &mut Option<Child>) {
     if let Some(mut child) = child.take() {
         let _ = child.kill();
@@ -67,6 +137,7 @@ fn release(child: &mut Option<Child>) {
     }
 }
 
+#[cfg(unix)]
 fn spawn() -> Option<Child> {
     if cfg!(test) || !cfg!(target_os = "macos") {
         return None;
@@ -74,6 +145,7 @@ fn spawn() -> Option<Child> {
     start()
 }
 
+#[cfg(target_os = "macos")]
 fn start() -> Option<Child> {
     Command::new("/usr/bin/caffeinate")
         .args(["-i", "-w", &std::process::id().to_string()])
@@ -88,6 +160,7 @@ fn start() -> Option<Child> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn spawns_nothing_under_tests() {
         let awake = Awake::default();

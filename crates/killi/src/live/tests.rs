@@ -163,6 +163,7 @@ async fn a_request_reaches_the_session_and_its_reply_comes_back() {
     fs::remove_dir_all(socket.parent().unwrap()).unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn the_socket_folder_is_this_users_own_and_private() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -177,6 +178,7 @@ async fn the_socket_folder_is_this_users_own_and_private() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn a_symlinked_socket_folder_is_refused() {
     let tmp = scratch("linkdir");
@@ -191,6 +193,7 @@ async fn a_symlinked_socket_folder_is_refused() {
     fs::remove_dir_all(tmp).unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn listen_and_send_refuse_a_pre_created_foreign_socket() {
     let dir = scratch("fakesock");

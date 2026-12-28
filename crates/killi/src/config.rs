@@ -496,6 +496,10 @@ pub fn killi_home() -> PathBuf {
 }
 
 pub fn home() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        return PathBuf::from(home);
+    }
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"))

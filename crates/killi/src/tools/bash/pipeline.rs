@@ -2,7 +2,11 @@ const ANSWERS_WITH_ONE: &[&str] = &[
     "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "diff", "cmp", "which", "pgrep",
 ];
 
+#[cfg(unix)]
 const SIGPIPE: i32 = 128 + libc::SIGPIPE;
+
+#[cfg(windows)]
+const SIGPIPE: i32 = 141;
 
 pub(super) fn answered(program: &str, code: i32) -> bool {
     code == 1 && ANSWERS_WITH_ONE.contains(&program)

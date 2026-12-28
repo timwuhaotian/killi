@@ -4,8 +4,6 @@ mod signin;
 mod token;
 
 use std::fs;
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -94,22 +92,8 @@ impl Credentials {
     }
 
     fn save(&self, path: &Path) -> Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)?;
-        }
-        let temporary = path.with_extension(format!("json.{}", std::process::id()));
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
-        file.sync_all()?;
-        fs::rename(&temporary, path).with_context(|| format!("could not write {}", path.display()))
+        crate::fs_atomic::write(path, &serde_json::to_vec_pretty(self)?, Some(0o600))
+            .with_context(|| format!("could not write {}", path.display()))
     }
 
     fn plan(&self) -> bool {

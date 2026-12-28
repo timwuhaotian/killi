@@ -1,6 +1,7 @@
 use super::*;
 use std::fs;
 use std::io::{IsTerminal, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
@@ -161,15 +162,16 @@ pub(super) fn starting_config() -> String {
 
 fn write_template(path: &Path) -> Result<()> {
     let dir = path.parent().expect("the config path has a folder");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(dir)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(path)?;
     file.write_all(starting_config().as_bytes())?;
     file.write_all(prompt_section().as_bytes())?;
     Ok(())

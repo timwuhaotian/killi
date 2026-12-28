@@ -141,6 +141,7 @@ fn expand_imports(dir: &Path, text: &str) -> String {
         .join("\n")
 }
 
+#[cfg(unix)]
 pub(crate) fn today() -> String {
     // SAFETY: `time` and `localtime_r` only write to the locals passed in.
     let tm = unsafe {
@@ -155,6 +156,39 @@ pub(crate) fn today() -> String {
         tm.tm_mon + 1,
         tm.tm_mday
     )
+}
+
+#[cfg(windows)]
+pub(crate) fn today() -> String {
+    #[repr(C)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocalTime(time: *mut SystemTime);
+    }
+
+    let mut time = SystemTime {
+        year: 0,
+        month: 0,
+        day_of_week: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        milliseconds: 0,
+    };
+    unsafe { GetLocalTime(&mut time) };
+    format!("{:04}-{:02}-{:02}", time.year, time.month, time.day)
 }
 
 #[derive(Clone, Default)]

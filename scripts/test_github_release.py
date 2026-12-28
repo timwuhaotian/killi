@@ -35,6 +35,12 @@ class NotesTests(unittest.TestCase):
     def test_last_section_runs_to_the_end(self):
         self.assertTrue(github_release.notes(CHANGELOG, "1.2.2").startswith("- Older change.\n\nInstall: "))
 
+    def test_install_text_names_windows_and_keeps_shell_platforms(self):
+        body = github_release.notes(CHANGELOG, "1.2.3")
+        self.assertIn("macOS Apple silicon and Intel, Linux x64 and arm64", body)
+        self.assertIn("`killi update`", body)
+        self.assertIn("Windows x64: download `killi-windows-x64.exe`", body)
+
     def test_missing_or_empty_section_is_refused(self):
         for version in ("9.9.9", "Unreleased", "1.2"):
             with self.assertRaises(ValueError):
@@ -80,14 +86,22 @@ class SourceTests(Fixture):
 
 
 class BundleTests(Fixture):
-    def test_all_four_binaries_are_verified(self):
+    def test_all_five_binaries_are_verified(self):
         assets = github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
         self.assertEqual(
             [path.name for path in assets],
-            ["killi-arm64", "killi-macos-x64", "killi-linux-x64", "killi-linux-arm64"],
+            [
+                "killi-arm64", "killi-macos-x64", "killi-linux-x64", "killi-linux-arm64",
+                "killi-windows-x64.exe",
+            ],
         )
         for path, digest in assets.items():
             self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_missing_windows_artifact_is_refused(self):
+        (self.bundle / "windows-x64").rename(self.bundle / "missing")
+        with self.assertRaisesRegex(ValueError, "bundle artifacts must be exactly"):
+            github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
 
     def test_missing_or_extra_artifact_is_refused(self):
         (self.bundle / "linux-arm64").rename(self.bundle / "missing")
@@ -106,6 +120,11 @@ class BundleTests(Fixture):
     def test_missing_binary_is_refused(self):
         (self.bundle / "linux-x64" / "killi-linux-x64").unlink()
         with self.assertRaisesRegex(ValueError, "linux-x64 must contain exactly"):
+            github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
+
+    def test_missing_windows_binary_is_refused(self):
+        (self.bundle / "windows-x64" / "killi-windows-x64.exe").unlink()
+        with self.assertRaisesRegex(ValueError, "windows-x64 must contain exactly"):
             github_release.verified_bundle(self.bundle, VERSION, SOURCE_SHA)
 
     def test_mismatched_version_or_source_sha_is_refused(self):

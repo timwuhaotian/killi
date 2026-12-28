@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(unix)]
 #[test]
 fn only_the_published_version_is_installed() {
     let tmp = crate::test_temp::TempDir::new("killi-update-version");
@@ -245,6 +246,10 @@ fn the_binary_name_matches_the_host() {
     assert_eq!(super::SHA_KEY, "sha256-linux-x64");
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     assert_eq!(super::SHA_KEY, "sha256-linux-arm64");
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    assert_eq!(super::BINARY, "killi-windows-x64.exe");
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    assert_eq!(super::SHA_KEY, "sha256-windows-x64");
 }
 
 #[test]
@@ -256,7 +261,8 @@ fn platform_asset_names_are_explicit() {
         ("linux", "aarch64", Some("killi-linux-arm64")),
         ("macos", "x86", None),
         ("linux", "arm", None),
-        ("windows", "x86_64", None),
+        ("windows", "x86_64", Some("killi-windows-x64.exe")),
+        ("windows", "x86", None),
     ] {
         assert_eq!(super::asset_name(os, arch), expected, "{os}/{arch}");
     }
@@ -324,6 +330,7 @@ async fn github_latest_selects_the_host_asset_and_strips_the_tag_prefix() {
         "killi-macos-x64",
         "killi-linux-x64",
         "killi-linux-arm64",
+        "killi-windows-x64.exe",
     ]
     .into_iter()
     .filter(|name| *name != super::BINARY)
@@ -494,6 +501,7 @@ fn staging_refuses_a_name_that_already_exists() {
     assert_eq!(std::fs::read_to_string(&staging).unwrap(), "old");
 }
 
+#[cfg(unix)]
 #[test]
 fn staging_does_not_follow_a_symlink() {
     let tmp = crate::test_temp::TempDir::new("killi-update-stage-symlink");

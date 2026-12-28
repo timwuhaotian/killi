@@ -6,6 +6,7 @@ mod wire;
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -93,8 +94,20 @@ pub fn work_tree(cwd: &Path) -> PathBuf {
 }
 
 pub fn socket_path(pid: u32) -> PathBuf {
+    #[cfg(unix)]
     // SAFETY: getuid has no preconditions and can't fail.
     let uid = unsafe { libc::getuid() };
+    #[cfg(windows)]
+    let uid = std::env::var("USERDOMAIN")
+        .unwrap_or_default()
+        .chars()
+        .chain(std::iter::once('-'))
+        .chain(
+            std::env::var("USERNAME")
+                .unwrap_or_else(|_| std::process::id().to_string())
+                .chars(),
+        )
+        .collect::<String>();
     std::env::temp_dir()
         .join(format!("killi-live-{uid}"))
         .join(format!("{pid}.sock"))
@@ -143,25 +156,47 @@ impl Registration {
     }
 
     pub(crate) fn open_in(dir: &Path, entry: Entry) -> Result<Self> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .with_context(|| format!("could not create {}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .with_context(|| format!("could not create {}", dir.display()))?;
+        }
+        #[cfg(windows)]
+        fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
         let path = dir.join(format!("{}.json", entry.pid));
         let staging = path.with_extension("json.new");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .read(true)
-            .write(true)
-            .mode(0o600)
-            .open(&staging)?;
-        file.lock()?;
-        let mut registration = Self { file, path, entry };
-        registration.write()?;
-        fs::rename(&staging, &registration.path)?;
-        Ok(registration)
+        #[cfg(windows)]
+        {
+            let file = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .read(true)
+                .write(true)
+                .open(&staging)?;
+            file.lock()?;
+            let mut registration = Self { file, path, entry };
+            registration.write()?;
+            fs::rename(&staging, &registration.path)?;
+            Ok(registration)
+        }
+        #[cfg(unix)]
+        {
+            let file = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .read(true)
+                .write(true)
+                .mode(0o600)
+                .open(&staging)?;
+            file.lock()?;
+            let mut registration = Self { file, path, entry };
+            registration.write()?;
+            fs::rename(&staging, &registration.path)?;
+            Ok(registration)
+        }
     }
 
     pub fn update(&mut self, change: impl FnOnce(&mut Entry)) {
@@ -174,8 +209,19 @@ impl Registration {
 
     fn write(&mut self) -> std::io::Result<()> {
         let text = serde_json::to_vec(&self.entry)?;
-        self.file.write_all_at(&text, 0)?;
-        self.file.set_len(text.len() as u64)
+        #[cfg(unix)]
+        {
+            self.file.write_all_at(&text, 0)?;
+            self.file.set_len(text.len() as u64)
+        }
+        #[cfg(windows)]
+        {
+            use std::io::Write;
+            self.file.seek(std::io::SeekFrom::Start(0))?;
+            self.file.write_all(&text)?;
+            self.file.set_len(text.len() as u64)?;
+            self.file.sync_all()
+        }
     }
 
     pub fn here(&self) -> Here {
@@ -194,6 +240,7 @@ impl Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+        #[cfg(unix)]
         if let Some(socket) = &self.entry.socket {
             let _ = fs::remove_file(socket);
         }
@@ -203,6 +250,7 @@ impl Drop for Registration {
 pub fn leave() {
     let pid = std::process::id();
     let _ = fs::remove_file(dir().join(format!("{pid}.json")));
+    #[cfg(unix)]
     let _ = fs::remove_file(socket_path(pid));
 }
 
