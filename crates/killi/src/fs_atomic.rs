@@ -197,7 +197,27 @@ pub(crate) fn replace(temporary: &Path, dest: &Path) -> std::io::Result<()> {
         )
     } != 0
     {
-        let _ = fs::remove_file(&backup);
+        if backup.exists() {
+            if let Ok(meta) = fs::metadata(&backup)
+                && meta.permissions().readonly()
+            {
+                set_readonly(&backup, false).map_err(|error| {
+                    std::io::Error::new(
+                        error.kind(),
+                        format!(
+                            "could not clear read-only attribute from {}: {error}",
+                            backup.display()
+                        ),
+                    )
+                })?;
+            }
+            fs::remove_file(&backup).map_err(|error| {
+                std::io::Error::new(
+                    error.kind(),
+                    format!("could not remove backup {}: {error}", backup.display()),
+                )
+            })?;
+        }
         return Ok(());
     }
 

@@ -39,24 +39,75 @@ fn age(path: &Path, days: u64) {
     }
     #[cfg(windows)]
     {
+        use std::ffi::c_void;
+        use std::os::windows::ffi::OsStrExt;
+
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        const FILE_SHARE_READ: u32 = 0x0001;
+        const FILE_SHARE_WRITE: u32 = 0x0002;
+        const FILE_SHARE_DELETE: u32 = 0x0004;
+        const OPEN_EXISTING: u32 = 3;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const INVALID_HANDLE_VALUE: *mut c_void = usize::MAX as *mut c_void;
+
+        #[repr(C)]
+        struct FileTime {
+            low: u32,
+            high: u32,
+        }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            unsafe fn CreateFileW(
+                name: *const u16,
+                access: u32,
+                share: u32,
+                attributes: *mut c_void,
+                disposition: u32,
+                flags: u32,
+                template: *mut c_void,
+            ) -> *mut c_void;
+            unsafe fn SetFileTime(
+                handle: *mut c_void,
+                created: *const FileTime,
+                accessed: *const FileTime,
+                written: *const FileTime,
+            ) -> i32;
+            unsafe fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+
         let elapsed = when.duration_since(std::time::UNIX_EPOCH).unwrap();
         let filetime = 116_444_736_000_000_000 + elapsed.as_nanos() / 100;
-        let output = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$ErrorActionPreference = 'Stop'; (Get-Item -LiteralPath $env:KILLI_TEST_PATH -Force).LastWriteTimeUtc = [DateTime]::FromFileTimeUtc([long]$env:KILLI_TEST_FILETIME)",
-            ])
-            .env("KILLI_TEST_PATH", path)
-            .env("KILLI_TEST_FILETIME", filetime.to_string())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "PowerShell failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+        let written = FileTime {
+            low: filetime as u32,
+            high: (filetime >> 32) as u32,
+        };
+        let name = path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                FILE_WRITE_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(
+            handle,
+            INVALID_HANDLE_VALUE,
+            "CreateFileW failed: {}",
+            std::io::Error::last_os_error()
         );
+        let result = unsafe { SetFileTime(handle, std::ptr::null(), std::ptr::null(), &written) };
+        let error = std::io::Error::last_os_error();
+        unsafe { CloseHandle(handle) };
+        assert_ne!(result, 0, "SetFileTime failed: {error}");
     }
 }
 

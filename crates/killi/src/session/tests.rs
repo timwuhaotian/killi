@@ -449,18 +449,25 @@ fn two_killis_asking_whether_a_log_is_locked_do_not_read_each_other_as_a_session
     let path = dir.join("1-1.jsonl");
     fs::write(&path, "x\n").unwrap();
     #[cfg(windows)]
-    let asking = Session::open(&path).unwrap();
+    {
+        let held = Session::open(&path).unwrap();
+        assert!(is_locked(&path));
+        drop(held);
+        assert!(!is_locked(&path));
+    }
     #[cfg(unix)]
-    let asking = {
-        let asking = File::open(&path).unwrap();
-        asking.try_lock_shared().unwrap();
-        asking
-    };
-    assert!(!is_locked(&path));
-    drop(asking);
-    let held = Session::open(&path).unwrap();
-    assert!(is_locked(&path));
-    drop(held);
+    {
+        let asking = {
+            let asking = File::open(&path).unwrap();
+            asking.try_lock_shared().unwrap();
+            asking
+        };
+        assert!(!is_locked(&path));
+        drop(asking);
+        let held = Session::open(&path).unwrap();
+        assert!(is_locked(&path));
+        drop(held);
+    }
 }
 
 #[test]

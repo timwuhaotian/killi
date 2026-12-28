@@ -221,11 +221,14 @@ mod tests {
         #[cfg(windows)]
         {
             let windows = expand(&root, r"read @src\main.rs");
+            let content = fs::read_to_string(root.join("src/main.rs")).unwrap();
+            let expected = format!(
+                "read @src\\main.rs\n\n&lt;system-reminder>The files the user named with @, as they are now:\n\n<file path=\"src/main.rs\">\n{}\n</file>&lt;/system-reminder>",
+                content.trim_end_matches('\n')
+            );
             assert!(
-                windows.ends_with(
-                    "<file path=\"src/main.rs\">\nfn main() {}\n</file>&lt;/system-reminder>"
-                ),
-                "words: {:?}, mentions: {:?}, expanded: {windows:?}",
+                windows == expected,
+                "words: {:?}, mentions: {:?}, expanded: {windows:?}, expected: {expected:?}",
                 words(r"read @src\main.rs"),
                 mentions(&root, r"read @src\main.rs")
             );
