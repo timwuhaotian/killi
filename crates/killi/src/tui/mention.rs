@@ -244,11 +244,7 @@ mod tests {
                 "{}",
                 diagnostics()
             );
-            assert!(
-                windows.contains("&lt;system-reminder>"),
-                "{}",
-                diagnostics()
-            );
+            assert!(windows.contains("<system-reminder>"), "{}", diagnostics());
         }
         assert!(
             expand(&root, "@logo.png").ends_with(
