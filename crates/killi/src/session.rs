@@ -41,6 +41,8 @@ pub struct Session {
 
     pub dir: PathBuf,
     file: File,
+    #[cfg(windows)]
+    _lock: Option<File>,
 
     torn: bool,
 }
@@ -133,7 +135,7 @@ impl Session {
             .read(true)
             .open(log_path)
             .with_context(|| format!("could not open {}", log_path.display()))?;
-        lock(&file, log_path)?;
+        let lock = lock(&file, log_path)?;
         if file.metadata()?.len() > 0 {
             file.seek(SeekFrom::End(-1))?;
             let mut last = [0u8];
@@ -143,7 +145,7 @@ impl Session {
                     .with_context(|| format!("could not write {}", log_path.display()))?;
             }
         }
-        Ok(Self::from_parts(log_path.to_path_buf(), file))
+        Ok(Self::from_parts(log_path.to_path_buf(), file, lock))
     }
 
     pub fn resume(log_path: &Path) -> Result<(Self, LoadReport)> {
@@ -159,11 +161,11 @@ impl Session {
     }
 
     fn holding(log_path: PathBuf, file: File) -> Result<Self> {
-        lock(&file, &log_path)?;
-        Ok(Self::from_parts(log_path, file))
+        let lock = lock(&file, &log_path)?;
+        Ok(Self::from_parts(log_path, file, lock))
     }
 
-    fn from_parts(log_path: PathBuf, file: File) -> Self {
+    fn from_parts(log_path: PathBuf, file: File, _lock: Option<File>) -> Self {
         let id = log_path
             .file_stem()
             .unwrap_or_default()
@@ -174,6 +176,8 @@ impl Session {
             id,
             log_path,
             file,
+            #[cfg(windows)]
+            _lock,
             torn: false,
         }
     }
@@ -183,7 +187,11 @@ impl Session {
             .file
             .try_clone()
             .with_context(|| format!("could not reopen {}", self.log_path.display()))?;
-        Ok(Self::from_parts(self.log_path.clone(), file))
+        #[cfg(windows)]
+        let lock = self._lock.as_ref().map(File::try_clone).transpose()?;
+        #[cfg(unix)]
+        let lock = None;
+        Ok(Self::from_parts(self.log_path.clone(), file, lock))
     }
 
     pub fn discard(&self) {
@@ -234,7 +242,8 @@ fn name_taken(err: &anyhow::Error) -> bool {
 
 const LOCK_WAIT: Duration = Duration::from_millis(500);
 
-fn lock(file: &File, log_path: &Path) -> Result<()> {
+#[cfg(unix)]
+fn lock(file: &File, log_path: &Path) -> Result<Option<File>> {
     let start = Instant::now();
     loop {
         match file.try_lock() {
@@ -251,21 +260,46 @@ fn lock(file: &File, log_path: &Path) -> Result<()> {
             }
         }
     }
-    #[cfg(unix)]
     if file.metadata().is_ok_and(|meta| meta.nlink() == 0) {
         bail!(
             "session is gone: {} was deleted as it was opened",
             log_path.display()
         );
     }
-    #[cfg(windows)]
+    Ok(None)
+}
+
+#[cfg(windows)]
+fn lock(file: &File, log_path: &Path) -> Result<Option<File>> {
+    let start = Instant::now();
+    let opened = OpenOptions::new()
+        .append(true)
+        .read(true)
+        .create(true)
+        .open(log_path.with_extension("lock"))
+        .with_context(|| format!("could not open {}.lock", log_path.display()))?;
+    loop {
+        match opened.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => bail!(
+                "session is in use: {} is held by a session that is still running; continue it there, or start /new",
+                log_path.display()
+            ),
+            Err(err) => {
+                return Err(err).with_context(|| format!("could not lock {}", log_path.display()));
+            }
+        }
+    }
     if !same_windows_file(file, log_path)? {
         bail!(
             "session is gone: {} was deleted as it was opened",
             log_path.display()
         );
     }
-    Ok(())
+    Ok(Some(opened))
 }
 
 pub(crate) fn create_private_dir(root: &Path) -> Result<()> {
@@ -342,6 +376,18 @@ fn same_windows_file(file: &File, path: &Path) -> std::io::Result<bool> {
 }
 
 pub fn is_locked(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(file) = OpenOptions::new()
+            .append(true)
+            .read(true)
+            .open(path.with_extension("lock"))
+        else {
+            return false;
+        };
+        matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+    }
+    #[cfg(unix)]
     File::open(path)
         .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }

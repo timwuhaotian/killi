@@ -61,7 +61,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked agent::advisor::tests::an_advisor_entry_logs_cached_as_null_when_no_cache_count_came -- --exact --nocapture
+      - run: cargo test --workspace --locked -- --nocapture
 
   audit:
     # cargo-audit runs here, not through the rustsec action: the action writes a check

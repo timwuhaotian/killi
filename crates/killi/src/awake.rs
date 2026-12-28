@@ -112,20 +112,23 @@ unsafe extern "system" {
 }
 
 fn refresh(state: &RefCell<State>) {
-    #[allow(unused_mut)]
-    let mut state = state.borrow_mut();
-    let wanted = state.holds > 0 && state.pauses == 0;
-    #[cfg(windows)]
-    if wanted && state.thread.is_none() {
-        state.thread = Some(AwakeThread::start());
-    } else if !wanted {
-        state.thread.take();
-    }
-    #[cfg(target_os = "macos")]
-    if wanted && state.child.is_none() {
-        state.child = spawn();
-    } else if !wanted {
-        release(&mut state.child);
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        #[allow(unused_mut)]
+        let mut state = state.borrow_mut();
+        let wanted = state.holds > 0 && state.pauses == 0;
+        #[cfg(windows)]
+        if wanted && state.thread.is_none() {
+            state.thread = Some(AwakeThread::start());
+        } else if !wanted {
+            state.thread.take();
+        }
+        #[cfg(target_os = "macos")]
+        if wanted && state.child.is_none() {
+            state.child = spawn();
+        } else if !wanted {
+            release(&mut state.child);
+        }
     }
 }
 
