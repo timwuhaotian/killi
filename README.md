@@ -18,6 +18,8 @@ killi                                # start
 
 ## See it work
 
+![killi fixing a failing test in the terminal](docs/screenshot.png)
+
 ```text
 $ killi "fix the failing slugify test"
 
