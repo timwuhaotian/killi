@@ -1,0 +1,298 @@
+namespace killi.config
+
+pub struct CfgcTableSpan {
+    pub name: str
+    pub start: u64
+    pub end: u64
+}
+
+pub fn cfgc_toml_key(k: str) -> str {
+    if toml.is_valid_bare_key(k) { return k.clone() }
+    toml.format_toml_string(k)
+}
+
+pub fn cfgc_toml_inline(v: toml.Value) -> str {
+    match v {
+        .Str { v: s } => toml.format_toml_string(s),
+        .Int { v: n } => std.text.show(n),
+        .Float { v: f } => std.text.show(f),
+        .Bool { v: b } => { if b { "true" } else { "false" } },
+        .DateTime { raw, .. } => raw.clone(),
+        .Array { items } => {
+            let parts: Vec<str> = []
+            for item in items { parts.push(cfgc_toml_inline(item)) }
+            "[${std.text.join(parts, ", ")}]"
+        },
+        .Table { entries } => {
+            let keys: Vec<str> = []
+            for e in entries { keys.push(e.key.clone()) }
+            keys.sort()
+            let parts: Vec<str> = []
+            for k in keys {
+                for e in entries {
+                    if e.key == k {
+                        parts.push("${cfgc_toml_key(k)} = ${cfgc_toml_inline(e.value)}")
+                        break
+                    }
+                }
+            }
+            "{ ${std.text.join(parts, ", ")} }"
+        },
+    }
+}
+
+pub fn cfgc_toml_merge_tables(had: toml.Value, given: toml.Value) -> toml.Value {
+    let out: Vec<toml.Entry> = []
+    match had {
+        .Table { entries } => {
+            for e in entries {
+                let rep = match given.get(e.key) { .Some(gv) => gv, .None => e.value.clone() }
+                out.push(toml.Entry { key: e.key.clone(), value: rep })
+            }
+        },
+        _ => {},
+    }
+    match given {
+        .Table { entries } => {
+            for e in entries {
+                let found = false
+                loop (i: u64 = 0) {
+                    if i >= out.len() { break }
+                    if out[i].key == e.key {
+                        out[i].value = e.value.clone()
+                        found = true
+                        break
+                    }
+                    continue(i + 1)
+                }
+                if !found { out.push(toml.Entry { key: e.key.clone(), value: e.value.clone() }) }
+            }
+        },
+        _ => {},
+    }
+    .Table { entries: out }
+}
+
+pub fn cfgc_trim_quotes(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 {
+        let first = t.byte(0)
+        if (first == 34 || first == 39) && t.byte(t.len() - 1) == first {
+            return t[1..t.len() - 1].clone()
+        }
+    }
+    t.clone()
+}
+
+fn cfgc_header_name(line: str) -> Option<str> {
+    let trimmed = line.trim_start()
+    if !trimmed.starts_with("[") { return .None }
+    let array = trimmed.starts_with("[[")
+    let skip: u64 = if array { 3 } else { 2 }
+    if trimmed.len() < skip { return .None }
+    let quote: u8 = 0
+    let close: u64 = 0
+    loop (i: u64 = skip - 1) {
+        if i >= trimmed.len() { break }
+        let c = trimmed.byte(i)
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else {
+            if c == 34 || c == 39 { quote = c }
+            if c == 93 {
+                close = i
+                break
+            }
+        }
+        continue(i + 1)
+    }
+    if close == 0 { return .None }
+    let after_start = trimmed[close + 1..trimmed.len()].trim_start().clone()
+    let after = if array {
+        if !after_start.starts_with("]") { return .None }
+        after_start[1..after_start.len()].trim_start().clone()
+    } else { after_start }
+    if !after.is_empty() && !after.starts_with("#") { return .None }
+    let name = trimmed[skip - 1..close].trim()
+    if name.is_empty() { .None } else { .Some(name.clone()) }
+}
+
+fn cfgc_open_multi(line: str) -> Option<str> {
+    let quote: u8 = 0
+    loop (i: u64 = 0) {
+        if i >= line.len() { break .None }
+        let c = line.byte(i)
+        if quote != 0 {
+            if quote == 34 && c == 92 {
+                continue(i + 2)
+            } else if c == quote {
+                quote = 0
+            }
+        } else {
+            if c == 35 { break .None }
+            if c == 34 || c == 39 {
+                if i + 2 < line.len() && line.byte(i + 1) == c && line.byte(i + 2) == c {
+                    let delim = if c == 34 { "\"\"\"" } else { "'''" }
+                    let rel: Option<u64> = (try { line[i + 3..line.len()].find(delim)? }).ok()
+                    match rel {
+                        .Some(at) => { continue(i + at + 6) },
+                        .None => break .Some(delim),
+                    }
+                }
+                quote = c
+            }
+        }
+        continue(i + 1)
+    }
+}
+
+pub fn cfgc_table_spans(text: str) -> Vec<CfgcTableSpan> {
+    let lines = text.lines()
+    let spans: Vec<CfgcTableSpan> = []
+    let open: Option<str> = .None
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let line = lines[n]
+        let rest = line.clone()
+        let skipped = false
+        if open is .Some(delim) {
+            let pos: Option<u64> = (try { rest.find(delim)? }).ok()
+            match pos {
+                .Some(at) => { rest = rest[at + delim.len()..rest.len()].clone() },
+                .None => { skipped = true },
+            }
+        } else if cfgc_header_name(line) is .Some(name) {
+            spans.push(CfgcTableSpan { name, start: n, end: n })
+            skipped = true
+        }
+        if !skipped { open = cfgc_open_multi(rest) }
+        continue(n + 1)
+    }
+    let end = lines.len()
+    loop (i: u64 = spans.len()) {
+        if i == 0 { break }
+        spans[i - 1].end = end
+        end = spans[i - 1].start
+        continue(i - 1)
+    }
+    spans
+}
+
+pub fn cfgc_table_of(spans: Vec<CfgcTableSpan>, line: u64) -> Option<str> {
+    let out: Option<str> = .None
+    for s in spans {
+        if s.start <= line { out = .Some(s.name.clone()) }
+    }
+    out
+}
+
+pub fn cfgc_line_key(line: str) -> Option<str> {
+    let trimmed = line.trim_start()
+    if trimmed.is_empty() || trimmed.starts_with("#") || trimmed.starts_with("[") { return .None }
+    let eq: Option<u64> = (try { trimmed.find("=")? }).ok()
+    let at = match eq { .Some(v) => v, .None => return .None }
+    let key_part = trimmed[0..at].clone()
+    let parts = key_part.split(".")
+    let first = if parts.len() > 0 { parts[0].clone() } else { key_part.clone() }
+    .Some(cfgc_trim_quotes(first))
+}
+
+pub fn cfgc_sets_key(line: str, key: str) -> bool {
+    if !line.starts_with(key) { return false }
+    let rest = line[key.len()..line.len()]
+    if rest.is_empty() || rest.starts_with("=") { return true }
+    let c = rest.byte(0)
+    c == 32 || c == 9
+}
+
+pub fn cfgc_read_file(path: str) -> str needs { std.sys.Fs } fails { killi.core.Error } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => fail killi.core.Error.io("could not read ${path}"),
+        std.Malformed { .. } => fail killi.core.Error.io("could not read ${path}"),
+    }
+}
+
+pub fn cfgc_write_file(path: str, text: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    killi.core.write_atomic_text(path, text)?
+}
+
+pub fn cfgc_is_model_table(name: str, alias: str) -> bool {
+    if !name.starts_with("models.") { return false }
+    let key = name[7..name.len()]
+    let unq = if key.len() >= 2 {
+        let c = key.byte(0)
+        if (c == 34 || c == 39) && key.byte(key.len() - 1) == c { key[1..key.len() - 1].clone() } else { key.clone() }
+    } else { key.clone() }
+    unq == alias
+}
+
+fn cfgc_assignment_end(lines: Vec<str>, start: u64) -> u64 {
+    let sq: i64 = 0
+    let cy: i64 = 0
+    let quote: u8 = 0
+    let esc = false
+    loop (n: u64 = start) {
+        if n >= lines.len() { break start + 1 }
+        let line = lines[n]
+        let value = if n == start {
+            let eq: Option<u64> = (try { line.find("=")? }).ok()
+            match eq { .Some(at) => line[at + 1..line.len()], .None => "" }
+        } else { line }
+        loop (bi: u64 = 0) {
+            if bi >= value.len() { break }
+            let ch = value.byte(bi)
+            if quote != 0 {
+                if esc { esc = false }
+                else if quote == 34 && ch == 92 { esc = true }
+                else if ch == quote { quote = 0 }
+            } else {
+                if ch == 35 { break }
+                if ch == 34 || ch == 39 { quote = ch }
+                if ch == 91 { sq += 1 }
+                if ch == 93 { sq -= 1 }
+                if ch == 123 { cy += 1 }
+                if ch == 125 { cy -= 1 }
+            }
+            continue(bi + 1)
+        }
+        if sq == 0 && cy == 0 && quote == 0 { return n + 1 }
+        continue(n + 1)
+    }
+}
+
+pub fn with_model_field(text: str, alias: str, key: str, value: toml.Value) -> str fails { killi.core.Error } {
+    let line_str = "${key} = ${cfgc_toml_inline(value)}"
+    let spans = cfgc_table_spans(text)
+    let lines = text.lines()
+    let out: Vec<str> = []
+    let written = false
+    let n: u64 = 0
+    while n < lines.len() {
+        let text_line = lines[n]
+        let in_table = match cfgc_table_of(spans, n) { .Some(t) => cfgc_is_model_table(t, alias), .None => false }
+        if in_table && cfgc_sets_key(text_line.trim(), key) {
+            if !written {
+                out.push(line_str.clone())
+                written = true
+            }
+            n = cfgc_assignment_end(lines, n)
+            continue
+        }
+        out.push(text_line.clone())
+        n += 1
+    }
+    if !written {
+        for s in spans {
+            if cfgc_is_model_table(s.name, alias) {
+                out.insert(s.start + 1, line_str.clone()) catch { std.NotFound { .. } => fail killi.core.Error.invalid("insert position out of range") }
+                break
+            }
+        }
+    }
+    let joined = std.text.join(out, "\n")
+    let new_text = if text.ends_with("\n") { "${joined}\n" } else { joined }
+    parse_toml_config(new_text) catch {
+        e => fail killi.core.Error.invalid("updating a model would break the config: ${e.message()}")
+    }
+    new_text
+}

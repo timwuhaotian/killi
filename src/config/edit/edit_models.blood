@@ -1,0 +1,604 @@
+namespace killi.config
+
+pub fn editt_has_str(xs: Vec<str>, target: str) -> bool {
+    for x in xs { if x == target { return true } }
+    false
+}
+
+pub fn edit_top_string_text(text: str, key: str, value: Option<str>) -> str fails { killi.core.Error } {
+    let line: Option<str> = match value {
+        .Some(v) => .Some("${key} = ${editt_toml_string(v)}"),
+        .None => .None,
+    }
+    let spans = editt_table_spans(text)
+    let lines = text.lines()
+    let first_start = if spans.len() > 0 { spans[0].start } else { lines.len() }
+    let out: Vec<str> = []
+    let written = false
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let before_tables = n < first_start
+        let trimmed = lines[n].trim()
+        if before_tables && editt_sets_key(trimmed, key) {
+            if !written {
+                match line {
+                    .Some(l) => {
+                        out.push(l.clone())
+                        written = true
+                    },
+                    .None => {},
+                }
+            }
+            continue(n + 1)
+        }
+        out.push(lines[n].clone())
+        continue(n + 1)
+    }
+    match line {
+        .Some(l) => { if !written { out = editt_vec_insert_one(out, 0, l) } },
+        .None => {},
+    }
+    let new = "${std.text.join(out, "\n")}\n"
+    editt_validate_config_text(new, "setting `${key}` would break the config")?
+    new
+}
+
+pub fn edit_default_model_text(text: str, alias: str) -> str fails { killi.core.Error } {
+    let line = "default_model = ${editt_toml_string(alias)}"
+    let spans = editt_table_spans(text)
+    let lines = text.lines()
+    let first_start = if spans.len() > 0 { spans[0].start } else { lines.len() }
+    let out: Vec<str> = []
+    let written = false
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        if n < first_start && !written && lines[n].trim().starts_with("default_model") {
+            out.push(line.clone())
+            written = true
+            continue(n + 1)
+        }
+        out.push(lines[n].clone())
+        continue(n + 1)
+    }
+    if !written { out = editt_vec_insert_one(out, 0, line) }
+    let new = "${std.text.join(out, "\n")}\n"
+    editt_validate_config_text(new, "setting the default model would break the config")?
+    new
+}
+
+pub fn edit_backup_model_text(text: str, alias: Option<str>) -> str fails { killi.core.Error } {
+    edit_top_string_text(text, "backup_model", alias)?
+}
+
+pub fn edit_advisor_model_text(text: str, alias: Option<str>) -> str fails { killi.core.Error } {
+    edit_top_string_text(text, "advisor_model", alias)?
+}
+
+pub fn editt_assignment_end(lines: Vec<str>, start: u64) -> u64 {
+    let square: i64 = 0
+    let curly: i64 = 0
+    let quote: u8 = 0
+    let escaped = false
+    let n = start
+    while n < lines.len() {
+        let line = lines[n]
+        let value: str = if n == start {
+            match editt_find_opt(line, "=") {
+                .Some(at) => line[at + 1..].clone(),
+                .None => "",
+            }
+        } else { line.clone() }
+        let b: [u8] = value
+        let blen = b.len
+        let i: u64 = 0
+        while i < blen {
+            let c = b[i]
+            if quote != 0 {
+                if escaped {
+                    escaped = false
+                } else if quote == '"' && c == '\\' {
+                    escaped = true
+                } else if c == quote {
+                    quote = 0
+                }
+            } else {
+                if c == '#' { break }
+                if c == '"' || c == '\'' { quote = c } else if c == '[' { square += 1 } else if c == ']' { square -= 1 } else if c == '{' { curly += 1 } else if c == '}' { curly -= 1 }
+            }
+            i += 1
+        }
+        if square == 0 && curly == 0 && quote == 0 { return n + 1 }
+        n += 1
+    }
+    start + 1
+}
+
+pub fn edit_with_model_field(text: str, alias: str, key: str, value: toml.Value) -> str fails { killi.core.Error } {
+    let line = "${key} = ${editt_toml_inline(value)}"
+    let spans = editt_table_spans(text)
+    let lines = text.lines()
+    let out: Vec<str> = []
+    let written = false
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let in_table = match editt_table_of(spans, n) {
+            .Some(nm) => editt_is_model_table(nm, alias),
+            .None => false,
+        }
+        if in_table && editt_sets_key(lines[n].trim(), key) {
+            if !written {
+                out.push(line.clone())
+                written = true
+            }
+            continue(editt_assignment_end(lines, n))
+        }
+        out.push(lines[n].clone())
+        continue(n + 1)
+    }
+    if !written {
+        let found_start: Option<u64> = .None
+        for s in spans {
+            if editt_is_model_table(s.name, alias) && found_start.is_none() { found_start = .Some(s.start) }
+        }
+        match found_start {
+            .Some(st) => out = editt_vec_insert_one(out, st + 1, line),
+            .None => return text.clone(),
+        }
+    }
+    let new = std.text.join(out, "\n")
+    if text.ends_with("\n") { new.push("\n") }
+    editt_validate_config_text(new, "updating a model would break the config")?
+    new
+}
+
+fn editt_key_field_index(changed: Vec<toml.Entry>, key: str) -> Option<u64> {
+    loop (i: u64 = 0) {
+        if i >= changed.len() { break .None }
+        let name = changed[i].key
+        let kf = name == "api_key" || name == "api_key_env"
+        let qf = key == "api_key" || key == "api_key_env"
+        if name == key || (kf && qf) { break .Some(i) }
+        continue(i + 1)
+    }
+}
+
+pub fn edit_with_provider_fields(text: str, provider: str, fields: Vec<toml.Entry>) -> (str, Vec<str>) fails { killi.core.Error } {
+    let parsed = editt_parse_toml(text, "invalid config")?
+    let current: Option<toml.Value> = match parsed.get("providers") {
+        .Some(pv) => pv.get(provider),
+        .None => .None,
+    }
+    let sorted_fields = editt_toml_sorted_entries(fields)
+    let changed: Vec<toml.Entry> = []
+    for f in sorted_fields {
+        let old: Option<toml.Value> = match current {
+            .Some(c) => c.get(f.key),
+            .None => .None,
+        }
+        let value: toml.Value = match old {
+            .Some(o) => if f.value is .Table && o is .Table { editt_toml_table_merge(o, f.value) } else { f.value.clone() },
+            .None => f.value.clone(),
+        }
+        let twin = if f.key == "api_key" || f.key == "api_key_env" {
+            let other = if f.key == "api_key" { "api_key_env" } else { "api_key" }
+            match current { .Some(c) => c.get(other).is_some(), .None => false }
+        } else { false }
+        let different = match old {
+            .Some(o) => !editt_toml_value_eq(o, value),
+            .None => true,
+        }
+        if different || twin {
+            changed.push(toml.Entry { key: f.key.clone(), value: value })
+        }
+    }
+    if changed.len() == 0 { return (text.clone(), []) }
+    let table = "providers.${provider}"
+    let header: Option<u64> = .None
+    let spans = editt_table_spans(text)
+    for s in spans {
+        if s.name == table && header.is_none() { header = .Some(s.start) }
+    }
+    let header_line = match header {
+        .Some(h) => h,
+        .None => fail killi.core.Error.invalid("no [${table}] table to write to"),
+    }
+    let out: Vec<str> = []
+    let written: Map<str, bool> = Map.new()
+    let under_header: u64 = 0
+    let lines = text.lines()
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let line = lines[n]
+        let tname = editt_table_of(spans, n)
+        let handled = false
+        match tname {
+            .Some(nm) => {
+                if nm == table {
+                    match editt_line_key(line) {
+                        .Some(k) => match editt_key_field_index(changed, k) {
+                            .Some(at) => {
+                                let ck = changed[at].key.clone()
+                                if !written.contains(ck) {
+                                    out.push("${ck} = ${editt_toml_inline(changed[at].value)}")
+                                    written.insert(ck, true)
+                                }
+                                handled = true
+                            },
+                            .None => {},
+                        },
+                        .None => {},
+                    }
+                } else {
+                    let prefix = "${table}."
+                    if nm.starts_with(prefix) {
+                        let rest = nm[prefix.len()..]
+                        let field: str = match editt_find_opt(rest, ".") {
+                            .Some(dot) => rest[..dot].clone(),
+                            .None => rest.clone(),
+                        }
+                        let trimmed = line.trim()
+                        if editt_key_field_index(changed, field).is_some() && !trimmed.is_empty() && !trimmed.starts_with("#") {
+                            handled = true
+                        }
+                    }
+                }
+            },
+            .None => {},
+        }
+        if !handled {
+            out.push(line.clone())
+            if n == header_line { under_header = out.len() }
+        }
+        continue(n + 1)
+    }
+    let unwritten: Vec<str> = []
+    for c in changed {
+        if !written.contains(c.key) {
+            unwritten.push("${c.key} = ${editt_toml_inline(c.value)}")
+        }
+    }
+    let out2 = editt_vec_insert_str(out, under_header, unwritten)
+    let new = "${std.text.join(out2, "\n")}\n"
+    editt_validate_config_text(new, "writing the provider would break the config")?
+    let names: Vec<str> = []
+    for c in changed { names.push(c.key.clone()) }
+    (new, names)
+}
+
+fn editt_model_effort_impl(text: str, alias: str, effort: str, path_label: str) -> str fails { killi.core.Error } {
+    let line = "default_effort = ${editt_toml_string(effort)}"
+    let spans = editt_table_spans(text)
+    let out: Vec<str> = []
+    let written = false
+    let lines = text.lines()
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let in_table = match editt_table_of(spans, n) {
+            .Some(nm) => editt_is_model_table(nm, alias),
+            .None => false,
+        }
+        if in_table && lines[n].trim().starts_with("default_effort") {
+            if !written {
+                out.push(line.clone())
+                written = true
+            }
+            continue(n + 1)
+        }
+        out.push(lines[n].clone())
+        continue(n + 1)
+    }
+    if !written {
+        let found_start: Option<u64> = .None
+        for s in spans {
+            if editt_is_model_table(s.name, alias) && found_start.is_none() { found_start = .Some(s.start) }
+        }
+        match found_start {
+            .Some(st) => out = editt_vec_insert_one(out, st + 1, line),
+            .None => fail killi.core.Error.invalid("no [models.\"${alias}\"] table in ${path_label} to set the effort in"),
+        }
+    }
+    let new = "${std.text.join(out, "\n")}\n"
+    editt_validate_config_text(new, "setting the effort would break the config")?
+    new
+}
+
+pub fn edit_model_effort_text(text: str, alias: str, effort: str) -> str fails { killi.core.Error } {
+    editt_model_effort_impl(text, alias, effort, "~/.killi/config.toml")?
+}
+
+pub fn edit_remove_provider_key_text(text: str, provider: str) -> (str, bool) fails { killi.core.Error } {
+    let table = "providers.${provider}"
+    let spans = editt_table_spans(text)
+    let removed = false
+    let lines = text.lines()
+    let kept: Vec<str> = []
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let line = lines[n]
+        let in_t = match editt_table_of(spans, n) {
+            .Some(nm) => nm == table,
+            .None => false,
+        }
+        if in_t && line.trim().starts_with("api_key") {
+            removed = true
+            continue(n + 1)
+        }
+        kept.push(line.clone())
+        continue(n + 1)
+    }
+    if removed {
+        let new = "${std.text.join(kept, "\n")}\n"
+        editt_validate_config_text(new, "removing the key would break the config")?
+        (new, true)
+    } else {
+        (text.clone(), false)
+    }
+}
+
+fn editt_model_supports_root(root: toml.Value, model: toml.Value) -> bool {
+    let pname = model.get_str("provider") ?? ""
+    let p_exists = match root.get("providers") {
+        .Some(pv) => match pv.get(pname) { .Some(p) => p is .Table, .None => false },
+        .None => false,
+    }
+    if !p_exists { return false }
+    let tool_use = true
+    match model.get("capabilities") {
+        .Some(cv) => match cv {
+            .Array { items } => {
+                for it in items {
+                    match it {
+                        .Str { v: s } => {
+                            if s == "tool_use" { tool_use = true }
+                            if s == "tool_use_unsupported" { tool_use = false }
+                        },
+                        _ => {},
+                    }
+                }
+            },
+            _ => {},
+        },
+        .None => {},
+    }
+    tool_use
+}
+
+fn editt_model_allowed(root: toml.Value, alias: str) -> bool {
+    let pname = match editt_find_opt(alias, "/") {
+        .Some(at) => alias[..at].clone(),
+        .None => alias.clone(),
+    }
+    let id = match editt_find_opt(alias, "/") {
+        .Some(at) => alias[at + 1..].clone(),
+        .None => alias.clone(),
+    }
+    let filter: Option<toml.Value> = match root.get("models_filter") {
+        .Some(mf) => mf.get(pname),
+        .None => .None,
+    }
+    match filter {
+        .Some(f) => {
+            let excludes = f.get_array("exclude") ?? []
+            for pat in excludes {
+                match pat { .Str { v: ps } => { if editt_filter_matches(ps, alias, id) { return false } }, _ => {} }
+            }
+            let includes = f.get_array("include") ?? []
+            if includes.len() == 0 { return true }
+            for pat in includes {
+                match pat { .Str { v: ps } => { if editt_filter_matches(ps, alias, id) { return true } }, _ => {} }
+            }
+            false
+        },
+        .None => true,
+    }
+}
+
+fn editt_filter_matches(pattern: str, alias: str, id: str) -> bool {
+    if pattern.ends_with("*") {
+        let prefix = pattern[..pattern.len() - 1]
+        return alias.starts_with(prefix) || id.starts_with(prefix)
+    }
+    pattern == alias || pattern == id
+}
+
+pub fn edit_kept_models_text(text: str, provider: str, served: Vec<str>) -> Vec<str> fails { killi.core.Error } {
+    let root = editt_validate_config_text(text, "invalid config")?
+    let out: Vec<str> = []
+    let m_entries = match root.get("models") {
+        .Some(mv) => match mv { .Table { entries } => editt_toml_sorted_entries(entries), _ => [] },
+        .None => [],
+    }
+    for e in m_entries {
+        let mp = e.value.get_str("provider") ?? ""
+        let mid = e.value.get_str("model") ?? ""
+        if mp == provider && editt_has_str(served, mid) && editt_model_allowed(root, e.key) {
+            out.push(e.key.clone())
+        }
+    }
+    out
+}
+
+pub fn edit_kept_models(cfg: killi.core.Config, provider: str, served: Vec<str>) -> Vec<str> {
+    let ks = cfg.models.keys()
+    ks.sort()
+    let out: Vec<str> = []
+    for k in ks {
+        match cfg.models.lookup(k) {
+            .Some(m) => { if m.provider == provider && editt_has_str(served, m.model) { out.push(k.clone()) } },
+            .None => {},
+        }
+    }
+    out
+}
+
+pub fn edit_remove_models_text(text: str, provider: str, keep: Vec<str>) -> (str, Vec<str>) fails { killi.core.Error } {
+    let root = editt_validate_config_text(text, "invalid config")?
+    let models_val: Option<toml.Value> = root.get("models")
+    let m_entries = match models_val {
+        .Some(mv) => match mv { .Table { entries } => editt_toml_sorted_entries(entries), _ => [] },
+        .None => [],
+    }
+    let stale: Vec<str> = []
+    for e in m_entries {
+        let mp = e.value.get_str("provider") ?? ""
+        if mp == provider && !editt_has_str(keep, e.key) { stale.push(e.key.clone()) }
+    }
+    if stale.len() == 0 { return (text.clone(), stale) }
+    let default_stale = match root.get_str("default_model") { .Some(a) => editt_has_str(stale, a), .None => false }
+    let backup_stale = match root.get_str("backup_model") { .Some(a) => editt_has_str(stale, a), .None => false }
+    let advisor_stale = match root.get_str("advisor_model") { .Some(a) => editt_has_str(stale, a), .None => false }
+    let replacement: Option<str> = .None
+    for k in keep {
+        if replacement.is_some() { break }
+        for e in m_entries {
+            if e.key == k && editt_model_supports_root(root, e.value) {
+                replacement = .Some(k.clone())
+                break
+            }
+        }
+    }
+    if default_stale && replacement.is_none() {
+        fail killi.core.Error.invalid("removing these models would leave default_model pointing at a model that is gone; keep one or change default_model")
+    }
+    let spans = editt_table_spans(text)
+    let lines = text.lines()
+    let drop: Map<u64, bool> = Map.new()
+    for s in spans {
+        match editt_model_alias(s.name) {
+            .Some(alias) => {
+                if editt_has_str(stale, alias) {
+                    let end = s.end
+                    while end > s.start + 1 && (lines[end - 1].trim().is_empty() || lines[end - 1].trim_start().starts_with("#")) {
+                        end -= 1
+                    }
+                    while end < s.end && lines[end].trim().is_empty() {
+                        end += 1
+                    }
+                    let start = s.start
+                    while start > 0 && lines[start - 1].trim_start().starts_with("#") {
+                        start -= 1
+                    }
+                    if start == 0 { start = s.start }
+                    loop (i: u64 = start) {
+                        if i >= end { break }
+                        drop.insert(i, true)
+                        continue(i + 1)
+                    }
+                }
+            },
+            .None => {},
+        }
+    }
+    let out: Vec<str> = []
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        if !drop.contains(n) { out.push(lines[n].clone()) }
+        continue(n + 1)
+    }
+    let new = "${std.text.join(out, "\n")}\n"
+    editt_validate_config_text(new, "removing models would break the config")?
+    if default_stale {
+        match replacement { .Some(r) => new = edit_default_model_text(new, r)?, .None => {} }
+    }
+    if backup_stale { new = edit_top_string_text(new, "backup_model", replacement)? }
+    if advisor_stale { new = edit_top_string_text(new, "advisor_model", .None)? }
+    (new, stale)
+}
+
+pub fn edit_upsert_model_text(text: str, alias: str, provider: str, model_id: str) -> str fails { killi.core.Error } {
+    let parsed = editt_validate_config_text(text, "invalid config")?
+    let exists = match parsed.get("models") {
+        .Some(mv) => mv.get(alias).is_some(),
+        .None => false,
+    }
+    if exists {
+        let t1 = edit_with_model_field(text, alias, "provider", toml.Value.Str { v: provider.clone() })?
+        return edit_with_model_field(t1, alias, "model", toml.Value.Str { v: model_id.clone() })?
+    }
+    let sep = if text.is_empty() || text.ends_with("\n\n") { "" } else if text.ends_with("\n") { "\n" } else { "\n\n" }
+    let block = "[models.${editt_toml_string(alias)}]\nprovider = ${editt_toml_string(provider)}\nmodel = ${editt_toml_string(model_id)}\n"
+    let joined = "${text}${sep}${block}"
+    editt_validate_config_text(joined, "adding the model would break the config")?
+    joined
+}
+
+pub fn edit_remove_model_alias_text(text: str, alias: str) -> str fails { killi.core.Error } {
+    let spans = editt_table_spans(text)
+    let lines = text.lines()
+    let drop: Map<u64, bool> = Map.new()
+    let touched = false
+    for s in spans {
+        if editt_is_model_table(s.name, alias) {
+            touched = true
+            let end = s.end
+            while end > s.start + 1 && (lines[end - 1].trim().is_empty() || lines[end - 1].trim_start().starts_with("#")) {
+                end -= 1
+            }
+            while end < s.end && lines[end].trim().is_empty() { end += 1 }
+            let start = s.start
+            while start > 0 && lines[start - 1].trim_start().starts_with("#") { start -= 1 }
+            if start == 0 { start = s.start }
+            loop (i: u64 = start) {
+                if i >= end { break }
+                drop.insert(i, true)
+                continue(i + 1)
+            }
+        }
+    }
+    if !touched { return text.clone() }
+    let out: Vec<str> = []
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        if !drop.contains(n) { out.push(lines[n].clone()) }
+        continue(n + 1)
+    }
+    let new = "${std.text.join(out, "\n")}\n"
+    editt_validate_config_text(new, "removing a model would break the config")?
+    new
+}
+
+pub fn edit_set_default_model(path: str, alias: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_default_model_text(text, alias)?)?
+}
+
+pub fn edit_set_backup_model(path: str, alias: Option<str>) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_backup_model_text(text, alias)?)?
+}
+
+pub fn edit_set_advisor_model(path: str, alias: Option<str>) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_advisor_model_text(text, alias)?)?
+}
+
+pub fn edit_set_model_effort(path: str, alias: str, effort: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, editt_model_effort_impl(text, alias, effort, path)?)?
+}
+
+pub fn edit_remove_provider_key(path: str, provider: str) -> bool needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    let (new, removed) = edit_remove_provider_key_text(text, provider)?
+    if removed { editt_write_file(path, new)? }
+    removed
+}
+
+pub fn edit_remove_models(path: str, provider: str, keep: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    let (new, stale) = edit_remove_models_text(text, provider, keep)?
+    if stale.len() > 0 { editt_write_file(path, new)? }
+    stale
+}
+
+pub fn edit_set_model_field(path: str, alias: str, key: str, value: toml.Value) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    editt_write_file(path, edit_with_model_field(text, alias, key, value)?)?
+}
+
+pub fn edit_set_provider_fields(path: str, provider: str, fields: Vec<toml.Entry>) -> Vec<str> needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = editt_read_file(path)?
+    let (out, changed) = edit_with_provider_fields(text, provider, fields)?
+    if changed.len() > 0 { editt_write_file(path, out)? }
+    changed
+}

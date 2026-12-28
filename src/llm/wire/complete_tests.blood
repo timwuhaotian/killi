@@ -1,0 +1,76 @@
+namespace killi.llm
+
+test "wire complete openai body" {
+    let body = r#"{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"Hello","reasoning_content":"think","tool_calls":[{"id":"c1","type":"function","function":{"name":"read","arguments":"{\"a\":1}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":3}}}"#
+    let r = parse_complete_body(.OpenAi, body)?
+    assert(r.text == "Hello")
+    assert(r.reasoning == "think")
+    assert(r.reasoning_key == "reasoning_content")
+    assert(r.tool_calls.len() == 1)
+    assert(r.tool_calls[0].arguments == r#"{"a":1}"#)
+    assert(r.finish_reason == .Some("tool_calls"))
+    assert(r.usage.prompt == 12 && r.usage.cached == 3 && r.usage.completion == 4 && r.usage.cache_reported)
+    assert(r.unread_fields.len() == 0)
+
+    let multi = r#"{"choices":[{"message":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}],"custom_x":1},"finish_reason":"stop"}]}"#
+    let r2 = parse_complete_body(.OpenAi, multi)?
+    assert(r2.text == "ab")
+    assert(r2.unread_fields == ["custom_x"])
+
+    let refb1 = r#"{"choices":[{"message":{"content":"no","refusal":"cannot"},"finish_reason":"content_filter"}]}"#
+    assert(match try parse_complete_body(.OpenAi, refb1) { .Err(e) => match e { .Refused { .. } => true, _ => false }, .Ok(_) => false })
+}
+
+test "wire complete openai refusal and malformed errors" {
+    let refb = r#"{"choices":[{"message":{"refusal":"no"},"finish_reason":"stop"}]}"#
+    let rr = try parse_complete_body(.OpenAi, refb)
+    assert(match rr { .Err(e) => match e { .Refused { .. } => true, _ => false }, .Ok(_) => false })
+
+    assert((try parse_complete_body(.OpenAi, "not json")).is_err())
+    assert((try parse_complete_body(.OpenAi, "")).is_err())
+    assert((try parse_complete_body(.OpenAi, "[]")).is_err())
+    assert((try parse_complete_body(.OpenAi, r#"{"error":{"message":"bad","code":400}}"#)).is_err())
+}
+
+test "wire complete anthropic body" {
+    let body = r#"{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"thinking","thinking":"plan","signature":"sig"},{"type":"text","text":"Answer"},{"type":"tool_use","id":"t1","name":"bash","input":{"cmd":"ls"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"cache_read_input_tokens":20,"cache_creation_input_tokens":5,"output_tokens":7}}"#
+    let r = parse_complete_body(.Anthropic, body)?
+    assert(r.text == "Answer")
+    assert(r.reasoning == "plan")
+    assert(r.reasoning_items.len() == 1)
+    assert(r.reasoning_items[0].get("signature")?.as_str() == .Some("sig"))
+    assert(r.tool_calls.len() == 1)
+    assert(r.tool_calls[0].id == "t1")
+    assert(r.tool_calls[0].arguments == r#"{"cmd":"ls"}"#)
+    assert(r.finish_reason == .Some("tool_calls"))
+    assert(r.usage.prompt == 35 && r.usage.cached == 20 && r.usage.cache_reported && r.usage.completion == 7)
+}
+
+test "wire complete responses body" {
+    let body = r#"{"status":"completed","output":[{"type":"reasoning","id":"rs1","summary":[{"type":"summary_text","text":"thought"}],"encrypted_content":"enc"},{"type":"message","content":[{"type":"output_text","text":"Hi"}]},{"type":"function_call","call_id":"c9","name":"grep","arguments":"{\"q\":\"x\"}"}],"usage":{"input_tokens":30,"input_tokens_details":{"cached_tokens":12},"output_tokens":9,"output_tokens_details":{"reasoning_tokens":4}}}"#
+    let r = parse_complete_body(.Responses, body)?
+    assert(r.text == "Hi")
+    assert(r.reasoning == "thought")
+    assert(r.reasoning_items.len() == 1)
+    assert(r.tool_calls.len() == 1 && r.tool_calls[0].name == "grep" && r.tool_calls[0].arguments == r#"{"q":"x"}"#)
+    assert(r.finish_reason == .Some("tool_calls"))
+    assert(r.usage.prompt == 30 && r.usage.cached == 12 && r.usage.reasoning == 4)
+
+    let inc = r#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]}]}"#
+    let ri = parse_complete_body(.Responses, inc)?
+    assert(ri.finish_reason == .Some("length") && ri.text == "partial")
+}
+
+test "wire complete commandcode and sse bodies" {
+    let cc = r#"{"text":"hello","finishReason":"stop","totalUsage":{"inputTokens":5,"outputTokens":2}}"#
+    let r = parse_complete_body(.CommandCode, cc)?
+    assert(r.text == "hello" && r.finish_reason == .Some("stop") && r.usage.prompt == 5)
+
+    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"B\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+    let rs = parse_complete_body(.OpenAi, sse)?
+    assert(rs.text == "AB" && rs.finish_reason == .Some("stop"))
+
+    let ndjson = "{\"type\":\"text-delta\",\"text\":\"x\"}\n{\"type\":\"finish\",\"finishReason\":\"stop\",\"totalUsage\":{\"inputTokens\":1}}\n"
+    let rn = parse_complete_body(.CommandCode, ndjson)?
+    assert(rn.text == "x" && rn.usage.prompt == 1)
+}

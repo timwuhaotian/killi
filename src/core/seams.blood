@@ -1,0 +1,95 @@
+namespace killi.core
+
+@derive(Copy, Eq)
+pub enum FailureKind {
+    Auth,
+    RateLimit,
+    Overloaded,
+    ContextOverflow,
+    InvalidRequest,
+    Network,
+    Server,
+    Cancelled,
+    Timeout,
+}
+
+pub struct ProviderFailure {
+    pub kind: FailureKind = .Network
+    pub status: u64 = 0
+    pub message: str = ""
+    pub retry_after_ms: u64 = 0
+}
+
+pub struct LlmReply {
+    pub text: str = ""
+    pub reasoning: str = ""
+    pub reasoning_key: str = ""
+    pub reasoning_items: Vec<std.json.Value> = []
+    pub tool_calls: Vec<ToolCall> = []
+    pub finish_reason: Option<str> = .None
+    pub usage: Usage = Usage {}
+    pub unread_fields: Vec<str> = []
+}
+
+pub enum Delta {
+    Text { text: str }
+    Reasoning { text: str }
+    Tool { name: str }
+    Retry { attempt: u64, wait_ms: u64, reason: str }
+}
+
+pub struct SearchSettings {
+    pub provider: str = ""
+    pub url: Option<str> = .None
+    pub api_key: Option<str> = .None
+}
+
+pub struct ToolContext {
+    pub cwd: str = ""
+    pub spill_dir: str = ""
+    pub images: bool = true
+    pub read_only: bool = false
+    pub search: SearchSettings = SearchSettings {}
+    pub session_id: str = ""
+    pub session_dir: str = ""
+}
+
+pub struct McpServerConfig {
+    pub name: str
+    pub command: str = ""
+    pub args: Vec<str> = []
+    pub env: Map<str, str> = Map.new()
+    pub url: Option<str> = .None
+    pub headers: Map<str, str> = Map.new()
+    pub disabled: bool = false
+}
+
+pub struct McpToolInfo {
+    pub server: str = ""
+    pub name: str = ""
+    pub full_name: str = ""
+    pub description: str = ""
+    pub input_schema: std.json.Value = std.json.Value.Null
+}
+
+pub struct SessionLog {
+    pub id: str = ""
+    pub path: str = ""
+    pub dir: str = ""
+    pub cwd: str = ""
+}
+
+pub struct SessionInfo {
+    pub id: str = ""
+    pub path: str = ""
+    pub title: str = ""
+    pub updated_ms: u64 = 0
+    pub prompts: Vec<str> = []
+}
+
+pub struct SkillInfo {
+    pub name: str = ""
+    pub description: str = ""
+    pub path: str = ""
+    pub folder: str = ""
+}

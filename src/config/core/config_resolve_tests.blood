@@ -1,0 +1,267 @@
+namespace killi.config
+
+fn cfgt_env(pairs: Vec<(str, str)>) -> std.sys.EnvMap {
+    std.sys.EnvMap.from(pairs) ?? std.sys.EnvMap.empty()
+}
+
+fn cfgt_resolve_err(cfg: killi.core.Config, alias: Option<str>) -> str needs { std.sys.Env } {
+    try {
+        let m = cfgc_resolve_with(cfg, alias, true)?
+        m.alias
+    } catch { e => e.message() }
+}
+
+test "thinking follows the model and ignores a former global effort" {
+    let base = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n"
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/home/tester")])) } {
+        let off = parse_toml_config("[thinking]\nenabled = false\n${base}")?
+        assert (resolve_model(off, "test/model")?).thinking is .Off
+
+        let legacy = parse_toml_config("[thinking]\neffort = \"high\"\n${base}")?
+        assert (resolve_model(legacy, "test/model")?).thinking is .On
+
+        let own = parse_toml_config("${base}default_effort = \"low\"\nsupport_efforts = [\"low\", \"medium\", \"high\"]\n")?
+        match (resolve_model(own, "test/model")?).thinking {
+            .Effort { effort } => assert effort == "low",
+            _ => assert false,
+        }
+
+        let middle = parse_toml_config("${base}support_efforts = [\"low\", \"medium\", \"high\"]\n")?
+        match (resolve_model(middle, "test/model")?).thinking {
+            .Effort { effort } => assert effort == "medium",
+            _ => assert false,
+        }
+
+        let explicit = parse_toml_config("${base}default_effort = \"high\"\n")?
+        match (resolve_model(explicit, "test/model")?).thinking {
+            .Effort { effort } => assert effort == "high",
+            _ => assert false,
+        }
+    }
+}
+
+test "default effort off degrades on always thinking models" {
+    let base = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"test/always\"]\nprovider = \"test\"\nmodel = \"always\"\ncapabilities = [\"tool_use\", \"thinking\", \"always_thinking\"]\ndefault_effort = \"off\"\n"
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/home/tester")])) } {
+        let m = resolve_model(parse_toml_config(base)?, "test/always")?
+        assert m.thinking is .On
+
+        let declared = resolve_model(parse_toml_config("${base}support_efforts = [\"low\", \"high\"]\n")?, "test/always")?
+        match declared.thinking {
+            .Effort { effort } => assert effort == "high",
+            _ => assert false,
+        }
+
+        let disabled = resolve_model(parse_toml_config("[thinking]\nenabled = false\n${base}")?, "test/always")?
+        assert !(disabled.thinking is .Off)
+
+        let plain = resolve_model(parse_toml_config("[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"test/plain\"]\nprovider = \"test\"\nmodel = \"plain\"\ndefault_effort = \"off\"\n")?, "test/plain")?
+        assert plain.thinking is .Off
+    }
+}
+
+test "effort choices follow the capability matrix" {
+    let src = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"test/plain\"]\nprovider = \"test\"\nmodel = \"plain\"\ncapabilities = { tool_use = true, thinking = false }\n[models.\"test/always\"]\nprovider = \"test\"\nmodel = \"always\"\ncapabilities = [\"tool_use\", \"thinking\", \"always_thinking\"]\n[models.\"test/legacy\"]\nprovider = \"test\"\nmodel = \"legacy\"\n[models.\"test/own\"]\nprovider = \"test\"\nmodel = \"own\"\nsupport_efforts = [\"minimal\", \"max\"]\n"
+    let cfg = parse_toml_config(src)?
+    assert efforts_for(cfg, "test/plain") == ["off"]
+    assert efforts_for(cfg, "test/always") == ["on", "low", "medium", "high"]
+    assert efforts_for(cfg, "test/legacy") == ["off", "on", "low", "medium", "high"]
+    assert efforts_for(cfg, "test/own") == ["off", "minimal", "max"]
+    assert efforts_for(cfg, "missing/x") == ["off", "on", "low", "medium", "high"]
+}
+
+test "chatgpt plan needs no key and speaks responses" {
+    let source = "[providers.plan]\ntype = \"chatgpt\"\n\n[models.\"plan/gpt-a\"]\nprovider = \"plan\"\nmodel = \"gpt-a\"\nmax_output_size = 1000\n"
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let cfg = parse_toml_config(source)?
+        let model = resolve_model(cfg, "plan/gpt-a")?
+        assert model.protocol == .Responses
+        assert model.plan == .Some(.ChatGpt)
+        assert model.api_key.is_empty()
+        assert model.base_url == "https://api.openai.com/v1"
+        assert model.max_output == .Some(1000)
+        assert !missing_key(cfg, .Some("plan/gpt-a"))
+        assert chatgpt_model(cfg, .Some("plan/gpt-a")) == .Some("plan/gpt-a")
+        assert chatgpt_model(cfg, .None).is_none()
+
+        let chat = parse_toml_config("${source}protocol = \"openai\"\n")?
+        assert cfgt_resolve_err(chat, .Some("plan/gpt-a")).contains("only the Responses API")
+        assert first_keyed(cfg).is_none()
+    }
+}
+
+test "grok plan needs no key and token goes only to xai" {
+    let source = "[providers.grok]\ntype = \"grok\"\nbase_url = \"https://gateway.example/v1\"\n\n[models.\"grok/grok-4.7\"]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n"
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let cfg = parse_toml_config(source)?
+        let model = resolve_model(cfg, "grok/grok-4.7")?
+        assert model.protocol == .Responses
+        assert model.plan == .Some(.Grok)
+        assert model.api_key.is_empty()
+        assert model.base_url == GROK_BASE_URL
+        assert !missing_key(cfg, .Some("grok/grok-4.7"))
+        assert first_keyed(cfg).is_none()
+        let chat = parse_toml_config("${source}protocol = \"openai\"\n")?
+        assert cfgt_resolve_err(chat, .Some("grok/grok-4.7")).contains("only the Responses API")
+    }
+}
+
+test "model can answer on its own url and protocol" {
+    let source = "[providers.go]\ntype = \"openai\"\nbase_url = \"https://gateway.example/openai/v1/\"\napi_key = \"k\"\nsession_header = \"x-opencode-session\"\ncustom_headers = { \"x-foo\" = \"bar\" }\ntool_names = { bash = \"shell\" }\n\n[models.\"go/kimi\"]\nprovider = \"go\"\nmodel = \"kimi\"\n\n[models.\"go/haiku\"]\nprovider = \"go\"\nmodel = \"haiku\"\nprotocol = \"anthropic\"\nbase_url = \"https://gateway.example/anthropic\"\n"
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let cfg = parse_toml_config(source)?
+        let kimi = resolve_model(cfg, "go/kimi")?
+        assert kimi.protocol == .OpenAi
+        assert kimi.base_url == "https://gateway.example/openai/v1"
+        assert kimi.session_header == .Some("x-opencode-session")
+        assert kimi.headers.lookup("x-foo") == .Some("bar")
+        assert kimi.tool_names.lookup("bash") == .Some("shell")
+        assert kimi.api_key == "k"
+        let haiku = resolve_model(cfg, "go/haiku")?
+        assert haiku.protocol == .Anthropic
+        assert haiku.base_url == "https://gateway.example/anthropic"
+        assert haiku.api_key == "k"
+    }
+}
+
+test "default base urls and anthropic defaults" {
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let a = parse_toml_config("[providers.a]\ntype = \"anthropic\"\napi_key = \"k\"\n[models.\"a/m\"]\nprovider = \"a\"\nmodel = \"m\"\n")?
+        assert (resolve_model(a, "a/m")?).base_url == "https://api.anthropic.com"
+        let cc = parse_toml_config("[providers.c]\ntype = \"commandcode\"\napi_key = \"k\"\n[models.\"c/m\"]\nprovider = \"c\"\nmodel = \"m\"\n")?
+        let cm = resolve_model(cc, "c/m")?
+        assert cm.base_url == "https://api.commandcode.ai"
+        assert cm.protocol == .CommandCode
+        assert commandcode_model(cc, .None).is_none()
+        assert commandcode_model(cc, .Some("c/m")) == .Some("c/m")
+
+        let o = parse_toml_config("[providers.o]\ntype = \"openai\"\napi_key = \"k\"\n[models.\"o/m\"]\nprovider = \"o\"\nmodel = \"m\"\n")?
+        assert (resolve_model(o, "o/m")?).base_url == "https://api.openai.com/v1"
+    }
+}
+
+test "provider ca file reaches model expanded" {
+    let source = "[providers.local]\ntype = \"openai\"\nbase_url = \"https://10.0.0.9:8443/v1\"\napi_key = \"k\"\nca_file = \"~/ca.pem\"\n[models.\"local/m\"]\nprovider = \"local\"\nmodel = \"m\"\n"
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/Users/alice")])) } {
+        let model = resolve_model(parse_toml_config(source)?, "local/m")?
+        assert model.ca_file == .Some("/Users/alice/ca.pem")
+    }
+}
+
+test "debug redacts the key" {
+    let source = "[providers.test]\ntype = \"openai\"\nbase_url = \"https://api.openai.com/v1\"\napi_key = \"sk-live-key-material\"\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n"
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let model = resolve_model(parse_toml_config(source)?, "test/model")?
+        let redacted = model.redacted_key()
+        assert redacted == "<redacted 20 chars>"
+        assert !redacted.contains("sk-live-key-material")
+        assert model.redacted_key() == "<redacted 20 chars>"
+    }
+}
+
+test "missing key error names variable and advice" {
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h"), ("EMPTY_VAR", "")])) } {
+        let env_cfg = parse_toml_config("default_model = \"test/model\"\n\n[providers.test]\ntype = \"openai\"\napi_key_env = \"KILLI_TEST_ABSENT_KEY\"\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n")?
+        let err = cfgt_resolve_err(env_cfg, .None)
+        assert err.contains("model `test/model`")
+        assert err.contains("$$KILLI_TEST_ABSENT_KEY")
+        assert err.contains("[providers.test]")
+        assert err.contains("~/.killi/config.toml")
+        assert err.contains("model `test/model` needs a key, but $$KILLI_TEST_ABSENT_KEY isn't set: export it, or set api_key under [providers.test] in ~/.killi/config.toml, or start with -m <provider/model>")
+        assert missing_key(env_cfg, .None)
+
+        let no_key_err = cfgt_resolve_err(parse_toml_config("default_model = \"test/model\"\n[providers.test]\ntype = \"openai\"\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n")?, .None)
+        assert no_key_err.contains("no api_key or api_key_env")
+        assert no_key_err.contains("set api_key under [providers.test] in ~/.killi/config.toml")
+
+        let blank_err = cfgt_resolve_err(parse_toml_config("default_model = \"test/model\"\n[providers.test]\ntype = \"openai\"\napi_key = \"\"\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n")?, .None)
+        assert blank_err.contains("api_key is blank")
+
+        let env_win = parse_toml_config("default_model = \"test/model\"\n[providers.test]\ntype = \"openai\"\napi_key = \"sk-inline\"\napi_key_env = \"EMPTY_VAR\"\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n")?
+        assert cfgt_resolve_err(env_win, .None).contains("$$EMPTY_VAR isn't set")
+
+        let without = resolve_without_key(env_cfg, .None)?
+        assert without.alias == "test/model"
+        assert without.api_key.is_empty()
+    }
+}
+
+test "resolution errors for unknown model, provider and protocol" {
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let empty = parse_toml_config("")?
+        assert cfgt_resolve_err(empty, .None).contains("no model chosen")
+        assert cfgt_resolve_err(empty, .Some("nope/m")).contains("unknown model `nope/m`")
+        let no_prov = parse_toml_config("[models.\"a/m\"]\nprovider = \"ghost\"\nmodel = \"m\"\n")?
+        assert cfgt_resolve_err(no_prov, .Some("a/m")).contains("model `a/m` names provider `ghost`, which isn't configured")
+        let bad_proto = parse_toml_config("[providers.p]\ntype = \"weird\"\napi_key = \"k\"\n[models.\"p/m\"]\nprovider = \"p\"\nmodel = \"m\"\n")?
+        let msg = cfgt_resolve_err(bad_proto, .Some("p/m"))
+        assert msg.contains("uses the `weird` API, which killi doesn't support")
+        assert msg.contains("commandcode")
+    }
+}
+
+test "models filter keeps only included models and first_keyed respects it" {
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let cfg = parse_toml_config("default_model = \"zai/glm-5.3\"\n\n[providers.zai]\ntype = \"openai\"\napi_key = \"k\"\n\n[providers.other]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"zai/glm-5.3\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\n\n[models.\"zai/glm-5.3-flash\"]\nprovider = \"zai\"\nmodel = \"glm-5.3-flash\"\n\n[models.\"zai/glm-4.5\"]\nprovider = \"zai\"\nmodel = \"glm-4.5\"\n\n[models.\"other/x\"]\nprovider = \"other\"\nmodel = \"x\"\n\n[models_filter.zai]\ninclude = [\"glm-5.3\", \"glm-5.3-flash\"]\nexclude = [\"glm-5.3-bad\"]\n")?
+        assert model_allowed(cfg, "zai/glm-5.3")
+        assert model_allowed(cfg, "zai/glm-5.3-flash")
+        assert !model_allowed(cfg, "zai/glm-4.5")
+        assert model_allowed(cfg, "other/x")
+
+        let only_zai = parse_toml_config("default_model = \"zai/glm-4.5\"\n\n[providers.zai]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"zai/glm-4.5\"]\nprovider = \"zai\"\nmodel = \"glm-4.5\"\n\n[models.\"zai/glm-5.3\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\n\n[models_filter.zai]\ninclude = [\"glm-5.3*\"]\n")?
+        assert first_keyed(only_zai) == .Some("zai/glm-5.3")
+
+        let keyed = parse_toml_config("default_model = \"a/model\"\n[providers.a]\ntype = \"openai\"\napi_key_env = \"ABSENT_KEY_X\"\n[providers.b]\ntype = \"openai\"\napi_key = \"sk-b\"\n[providers.plan]\ntype = \"chatgpt\"\n[models.\"a/model\"]\nprovider = \"a\"\nmodel = \"model\"\n[models.\"b/model\"]\nprovider = \"b\"\nmodel = \"model\"\n[models.\"plan/gpt\"]\nprovider = \"plan\"\nmodel = \"gpt\"\n")?
+        assert missing_key(keyed, .None)
+        assert !missing_key(keyed, .Some("b/model"))
+        assert !missing_key(keyed, .Some("unknown/model"))
+        assert first_keyed(keyed) == .Some("b/model")
+        assert display_name_for(keyed, "b/model") == "b/model"
+    }
+}
+
+test "surface resolution rejects missing tools without blocking text roles" {
+    let source = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n[models.\"test/text\"]\nprovider = \"test\"\nmodel = \"text\"\ncapabilities = { tool_use = false }\n[models.\"test/legacy\"]\nprovider = \"test\"\nmodel = \"legacy\"\n"
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let cfg = parse_toml_config(source)?
+        assert !model_supports(cfg, "test/text", .Root)
+        assert !model_supports(cfg, "test/text", .Subagent)
+        assert !model_supports(cfg, "test/text", .Pair)
+        assert model_supports(cfg, "test/text", .Advisor)
+        assert model_supports(cfg, "test/text", .Utility)
+        assert model_supports(cfg, "test/legacy", .Root)
+        assert (try { resolve_for(cfg, .Some("test/text"), .Root)?; true }).is_err()
+        assert (try { !resolve_for(cfg, .Some("test/text"), .Advisor)?.capabilities.tool_use }).ok() == Option.Some(true)
+    }
+}
+
+test "catalog capabilities are below user capabilities in resolution" {
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h")])) } {
+        let cfg = parse_toml_config("[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n[models.\"test/m\"]\nprovider = \"test\"\nmodel = \"m\"\ncapabilities = { image_in = true, fast = \"unknown\", persistent = true }\ncatalog_capabilities = { image_in = false, fast = true, persistent = false }\n")?
+        let caps = (resolve_model(cfg, "test/m")?).capabilities
+        assert caps.tool_use && caps.image_in && caps.thinking
+        assert caps.fast == .Unknown
+        assert caps.persistent == .Supported
+
+        let dyn_only = parse_toml_config("[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n[models.\"test/m\"]\nprovider = \"test\"\nmodel = \"m\"\ncatalog_capabilities = [\"image_in\", \"fast_supported\", \"persistent_unsupported\"]\n")?
+        let caps2 = (resolve_model(dyn_only, "test/m")?).capabilities
+        assert caps2.image_in
+        assert caps2.fast == .Supported
+        assert caps2.persistent == .Unsupported
+    }
+}
+
+test "guidance and search settings" {
+    provide { std.sys.Env.Fixed(cfgt_env([("HOME", "/h"), ("SEARCH_KEY", "s-key")])) } {
+        let cfg = parse_toml_config("[prompt]\nsystem = \"my guidance\"\n[search]\nprovider = \"brave\"\napi_key_env = \"SEARCH_KEY\"\n")?
+        assert guidance_for(cfg) == "my guidance"
+        let s = search_settings(cfg)
+        assert s.provider == "brave"
+        assert s.api_key == .Some("s-key")
+
+        let blank = parse_toml_config("[prompt]\nsystem = \"  \"\n[search]\napi_key = \"direct\"\napi_key_env = \"SEARCH_KEY\"\n")?
+        assert guidance_for(blank) == killi.core.SYSTEM_PROMPT
+        assert search_settings(blank).api_key == .Some("direct")
+        assert search_settings(parse_toml_config("")?).api_key.is_none()
+    }
+}

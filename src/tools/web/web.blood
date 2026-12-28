@@ -1,0 +1,11 @@
+namespace killi.tools
+
+pub fn exec_web_tool(name: str, args: std.json.Value, mut ctx: killi.core.ToolContext) -> Option<killi.core.ToolOutput> needs { std.sys.Fs, std.sys.Process, std.sys.Env, http.Client } {
+    if name == "fetch_url" {
+        return .Some(webx_fetch_url(ctx, args))
+    }
+    if name == "web_search" {
+        return .Some(webx_web_search(ctx, args))
+    }
+    .None
+}

@@ -1,0 +1,375 @@
+namespace killi.config
+
+pub struct ProviderFilter {
+    pub include: Vec<str> = []
+    pub exclude: Vec<str> = []
+}
+
+fn cfgc_match_value(pattern: str, value: str) -> bool {
+    if pattern.ends_with("*") {
+        return value.starts_with(pattern[0..pattern.len() - 1])
+    }
+    pattern == value
+}
+
+fn fn_match_one(pattern: str, alias: str, id: str) -> bool {
+    cfgc_match_value(pattern, alias) || cfgc_match_value(pattern, id)
+}
+
+pub fn ProviderFilter.allows(f: ProviderFilter, alias: str) -> bool {
+    let found: Option<u64> = (try { alias.find("/")? }).ok()
+    let id = match found {
+        .Some(at) => alias[at + 1..alias.len()],
+        .None => alias,
+    }
+    for pattern in f.exclude {
+        if fn_match_one(pattern, alias, id) { return false }
+    }
+    if f.include.is_empty() { return true }
+    for pattern in f.include {
+        if fn_match_one(pattern, alias, id) { return true }
+    }
+    false
+}
+
+fn cfgc_provider_part(alias: str) -> str {
+    let found: Option<u64> = (try { alias.find("/")? }).ok()
+    match found {
+        .Some(at) => alias[0..at].clone(),
+        .None => alias.clone(),
+    }
+}
+
+fn cfgc_json_str_list(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if !v.is_array() { return out }
+    let n = v.len()
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        let item = v.at(i) catch { std.NotFound { .. } => std.json.Value.Null }
+        if item.as_str() is .Some(s) { out.push(s.clone()) }
+        continue(i + 1)
+    }
+    out
+}
+
+fn cfgc_filter_from_json(v: std.json.Value) -> ProviderFilter {
+    ProviderFilter {
+        include: cfgc_json_str_list(killi.core.jget(v, "include")),
+        exclude: cfgc_json_str_list(killi.core.jget(v, "exclude")),
+    }
+}
+
+pub fn model_allowed(cfg: killi.core.Config, alias: str) -> bool {
+    let filters = killi.core.jget(cfg.extra, "models_filter")
+    if !filters.is_object() { return true }
+    let provider = cfgc_provider_part(alias)
+    let fval = filters.get(provider) catch { std.NotFound { .. } => return true }
+    if fval.is_null() { return true }
+    cfgc_filter_from_json(fval).allows(alias)
+}
+
+pub fn provider_key(p: killi.core.ProviderConfig) -> Option<str> needs { std.sys.Env } {
+    let raw: Option<str> = match p.api_key_env {
+        .Some(var) => std.sys.Env.var(var),
+        .None => p.api_key.clone(),
+    }
+    match raw {
+        .Some(k) => {
+            if k.is_empty() { Option.None } else { Option.Some(k) }
+        },
+        .None => Option.None,
+    }
+}
+
+pub fn plan_of(kind: str) -> Option<killi.core.PlanKind> {
+    if kind == "chatgpt" { return .Some(.ChatGpt) }
+    if kind == "grok" { return .Some(.Grok) }
+    .None
+}
+
+pub fn cfgc_trim_end_char(s: str, ch: u8) -> str {
+    let end = s.len()
+    loop {
+        if end == 0 { break }
+        if s.byte(end - 1) != ch { break }
+        end -= 1
+    }
+    s[0..end].clone()
+}
+
+fn cfgc_thinking_parse(effort: str) -> killi.core.Thinking {
+    if effort == "on" { return .On }
+    if effort == "off" { return .Off }
+    .Effort { effort: effort.clone() }
+}
+
+fn cfgc_thinking_fallback(efforts: Vec<str>) -> killi.core.Thinking {
+    if efforts.is_empty() { return .On }
+    let mid = efforts.len() / 2
+    cfgc_thinking_parse(efforts[mid])
+}
+
+pub fn thinking_for(cfg: killi.core.Config, model: killi.core.ModelConfig) -> killi.core.Thinking {
+    let caps = model_config_capabilities(model)
+    let global_off = match cfg.thinking_enabled { .Some(b) => !b, .None => false }
+    if global_off && !caps.always_thinking { return .Off }
+    if !caps.thinking { return .Off }
+    let effort = match model.default_effort {
+        .Some(e) => cfgc_thinking_parse(e),
+        .None => cfgc_thinking_fallback(model.support_efforts),
+    }
+    match effort {
+        .Off => {
+            if caps.always_thinking { return cfgc_thinking_fallback(model.support_efforts) }
+            .Off
+        },
+        other => other,
+    }
+}
+
+fn cfgc_key_reason(p: killi.core.ProviderConfig) -> str {
+    match p.api_key_env {
+        .Some(var) => return "$$${var} isn't set",
+        .None => {},
+    }
+    if p.api_key.is_some() { return "api_key is blank" }
+    "no api_key or api_key_env"
+}
+
+pub fn no_key_error(alias: str, name: str, p: killi.core.ProviderConfig) -> killi.core.Error {
+    let head = "model `${alias}` needs a key, but ${cfgc_key_reason(p)}"
+    let advice = match p.api_key_env {
+        .Some(_) => "export it, or set api_key under [providers.${name}] in ~/.killi/config.toml, or start with -m <provider/model>",
+        .None => "set api_key under [providers.${name}] in ~/.killi/config.toml",
+    }
+    killi.core.Error.invalid("${head}: ${advice}")
+}
+
+pub fn cfgc_resolve_with(cfg: killi.core.Config, requested: Option<str>, key_required: bool) -> killi.core.ResolvedModel needs { std.sys.Env } fails { killi.core.Error } {
+    let alias = match requested {
+        .Some(a) => a.clone(),
+        .None => match cfg.default_model {
+            .Some(d) => d.clone(),
+            .None => fail killi.core.Error.invalid("no model chosen: pass -m <provider/model> or set default_model in ~/.killi/config.toml"),
+        },
+    }
+    let model = match cfg.models.lookup(alias) {
+        .Some(m) => m,
+        .None => fail killi.core.Error.invalid("unknown model `${alias}`; models are listed under [models.\"...\"] in ~/.killi/config.toml"),
+    }
+    let provider = match cfg.providers.lookup(model.provider) {
+        .Some(p) => p,
+        .None => fail killi.core.Error.invalid("model `${alias}` names provider `${model.provider}`, which isn't configured"),
+    }
+    let plan = plan_of(provider.kind)
+    let proto_name = match model.protocol {
+        .Some(p) => p.clone(),
+        .None => provider.kind.clone(),
+    }
+    let protocol: killi.core.Protocol = if proto_name == "openai" {
+        .OpenAi
+    } else if proto_name == "anthropic" {
+        .Anthropic
+    } else if proto_name == "openai_responses" || proto_name == "chatgpt" || proto_name == "grok" {
+        .Responses
+    } else if proto_name == "commandcode" {
+        .CommandCode
+    } else {
+        fail killi.core.Error.invalid("model `${alias}` uses the `${proto_name}` API, which killi doesn't support; use openai, anthropic, openai_responses, commandcode, chatgpt or grok")
+    }
+    if plan.is_some() && protocol != .Responses {
+        fail killi.core.Error.invalid("model `${alias}` runs on a `${provider.kind}` plan, which takes only the Responses API; remove its `protocol`")
+    }
+    let is_grok_plan = match plan { .Some(.Grok) => true, _ => false }
+    let raw_url: Option<str> = match model.base_url {
+        .Some(u) => Option.Some(u.clone()),
+        .None => provider.base_url.clone(),
+    }
+    let base_url: str = if is_grok_plan {
+        GROK_BASE_URL
+    } else {
+        match raw_url {
+            .Some(u) => u.clone(),
+            .None => match protocol {
+                .Anthropic => "https://api.anthropic.com",
+                .CommandCode => "https://api.commandcode.ai",
+                _ => "https://api.openai.com/v1",
+            },
+        }
+    }
+    let api_key: str = if plan.is_some() {
+        ""
+    } else if key_required {
+        match provider_key(provider) {
+            .Some(k) => k.clone(),
+            .None => fail no_key_error(alias, model.provider, provider),
+        }
+    } else {
+        provider_key(provider) ?? ""
+    }
+    let ca_file: Option<str> = .None
+    if provider.ca_file is .Some(cf) {
+        ca_file = .Some(expand_home(cf))
+    }
+    killi.core.ResolvedModel {
+        alias: alias.clone(),
+        model: model.model.clone(),
+        display_name: model.display_name.clone(),
+        protocol,
+        base_url: cfgc_trim_end_char(base_url, 47),
+        api_key,
+        headers: provider.custom_headers.clone(),
+        tool_names: provider.tool_names.clone(),
+        session_header: provider.session_header.clone(),
+        ca_file,
+        max_output: model.max_output_size,
+        context_window: model.max_context_size,
+        capabilities: model_config_capabilities(model),
+        thinking: thinking_for(cfg, model),
+        cache_control: model.cache_control,
+        plan,
+    }
+}
+
+pub fn expand_home(path: str) -> str needs { std.sys.Env } {
+    if path.starts_with("~/") {
+        let rest = path[2..path.len()].clone()
+        return std.path.join(killi.core.home_dir(), rest)
+    }
+    path.clone()
+}
+
+pub fn first_keyed(cfg: killi.core.Config) -> Option<str> needs { std.sys.Env } {
+    let keys: Vec<str> = []
+    for k in cfg.models.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    for alias in keys {
+        if !model_allowed(cfg, alias) { continue }
+        let model = match cfg.models.lookup(alias) { .Some(m) => m, .None => continue }
+        let caps = model_config_capabilities(model)
+        if !capabilities_supports(caps, .Root) { continue }
+        let provider = match cfg.providers.lookup(model.provider) { .Some(p) => p, .None => continue }
+        if plan_of(provider.kind).is_some() { continue }
+        if provider_key(provider).is_some() { return .Some(alias.clone()) }
+    }
+    .None
+}
+
+pub fn missing_key(cfg: killi.core.Config, requested: Option<str>) -> bool needs { std.sys.Env } {
+    let alias = match requested {
+        .Some(a) => a.clone(),
+        .None => match cfg.default_model {
+            .Some(d) => d.clone(),
+            .None => return false,
+        },
+    }
+    let model = match cfg.models.lookup(alias) { .Some(m) => m, .None => return false }
+    let provider = match cfg.providers.lookup(model.provider) { .Some(p) => p, .None => return false }
+    if plan_of(provider.kind).is_some() { return false }
+    provider_key(provider).is_none()
+}
+
+pub fn model_supports(cfg: killi.core.Config, alias: str, surface: Surface) -> bool needs { std.sys.Env } {
+    let m: Option<killi.core.ResolvedModel> = (try { cfgc_resolve_with(cfg, Option.Some(alias.clone()), false)? }).ok()
+    match m {
+        .Some(r) => capabilities_supports(r.capabilities, surface),
+        .None => false,
+    }
+}
+
+pub fn commandcode_model(cfg: killi.core.Config, requested: Option<str>) -> Option<str> {
+    let alias = match requested {
+        .Some(a) => a.clone(),
+        .None => match cfg.default_model { .Some(d) => d.clone(), .None => return .None },
+    }
+    let model = match cfg.models.lookup(alias) { .Some(m) => m, .None => return .None }
+    let provider = match cfg.providers.lookup(model.provider) { .Some(p) => p, .None => return .None }
+    if provider.kind == "commandcode" { .Some(alias.clone()) } else { .None }
+}
+
+pub fn chatgpt_model(cfg: killi.core.Config, requested: Option<str>) -> Option<str> {
+    let alias = match requested {
+        .Some(a) => a.clone(),
+        .None => match cfg.default_model { .Some(d) => d.clone(), .None => return .None },
+    }
+    let model = match cfg.models.lookup(alias) { .Some(m) => m, .None => return .None }
+    let provider = match cfg.providers.lookup(model.provider) { .Some(p) => p, .None => return .None }
+    if provider.kind == "chatgpt" { .Some(alias.clone()) } else { .None }
+}
+
+pub fn efforts_for(cfg: killi.core.Config, alias: str) -> Vec<str> {
+    let model = match cfg.models.lookup(alias) {
+        .Some(m) => m,
+        .None => {
+            let out: Vec<str> = []
+            for s in ["off", "on", "low", "medium", "high"] { out.push(s.clone()) }
+            return out
+        },
+    }
+    let caps = model_config_capabilities(model)
+    if !caps.thinking { return ["off"] }
+    let out: Vec<str> = []
+    if !caps.always_thinking { out.push("off") }
+    if model.support_efforts.is_empty() {
+        for s in ["on", "low", "medium", "high"] { out.push(s.clone()) }
+    } else {
+        for s in model.support_efforts { out.push(s.clone()) }
+    }
+    out
+}
+
+pub fn display_name_for(cfg: killi.core.Config, alias: str) -> str {
+    match cfg.models.lookup(alias) {
+        .Some(m) => match m.display_name { .Some(d) => d.clone(), .None => alias.clone() },
+        .None => alias.clone(),
+    }
+}
+
+pub fn guidance_for(cfg: killi.core.Config) -> str {
+    match cfg.prompt_system {
+        .Some(s) => {
+            if s.trim().is_empty() { killi.core.SYSTEM_PROMPT } else { s.clone() }
+        },
+        .None => killi.core.SYSTEM_PROMPT,
+    }
+}
+
+pub fn agent_max_steps(a: killi.core.AgentSettings) -> Option<u64> {
+    let n = a.max_steps ?? DEFAULT_MAX_STEPS
+    if n > 0 { .Some(n) } else { .None }
+}
+
+pub fn agent_max_steps_interactive(a: killi.core.AgentSettings) -> Option<u64> {
+    match a.max_steps_interactive {
+        .Some(n) => { if n > 0 { .Some(n) } else { .None } },
+        .None => .None,
+    }
+}
+
+pub fn agent_swarm_on(a: killi.core.AgentSettings) -> bool { a.swarm ?? true }
+
+pub fn agent_peers_on(a: killi.core.AgentSettings) -> bool { a.peers ?? true }
+
+pub fn agent_mode(a: killi.core.AgentSettings) -> killi.core.Mode { a.mode ?? .Focus }
+
+pub fn agent_verbosity(a: killi.core.AgentSettings) -> killi.core.Verbosity { a.verbosity ?? .Normal }
+
+pub fn search_settings(cfg: killi.core.Config) -> killi.core.SearchSettings needs { std.sys.Env } {
+    let raw: Option<str> = match cfg.search_api_key {
+        .Some(k) => Option.Some(k.clone()),
+        .None => match cfg.search_api_key_env {
+            .Some(var) => std.sys.Env.var(var),
+            .None => Option.None,
+        },
+    }
+    let key: Option<str> = match raw {
+        .Some(k) => { if k.is_empty() { Option.None } else { Option.Some(k) } },
+        .None => Option.None,
+    }
+    killi.core.SearchSettings {
+        provider: match cfg.search_provider { .Some(p) => p.clone(), .None => "" },
+        url: cfg.search_url.clone(),
+        api_key: key,
+    }
+}

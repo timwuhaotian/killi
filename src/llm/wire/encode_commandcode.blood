@@ -1,0 +1,205 @@
+namespace killi.llm
+
+priv fn wire_cc_detail_text(item: std.json.Value) -> str {
+    let parts: Vec<str> = []
+    for k in ["text", "thinking"] {
+        let s = killi.core.jstr(item, k)
+        if !s.is_empty() { parts.push(s) }
+    }
+    let summary = killi.core.jget(item, "summary")
+    if summary.is_array() {
+        loop (i: u64 = 0) {
+            if i >= summary.len() { break }
+            let s = killi.core.jstr(summary.at(i) ?? std.json.Value.Null, "text")
+            if !s.is_empty() { parts.push(s) }
+            continue(i + 1)
+        }
+    }
+    std.text.join(parts, "\n")
+}
+
+priv fn wire_cc_image_block(url: str) -> std.json.Value {
+    if url.starts_with("data:") {
+        let rest = url[5..].clone()
+        if rest.contains(";base64,") {
+            let at = rest.find(";base64,") ?? 0
+            return wire_obj([
+                ("type", .Str { value: "image" }),
+                ("image", .Str { value: url.clone() }),
+                ("mimeType", .Str { value: rest[0..at].clone() }),
+            ])
+        }
+    }
+    wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: "[image: ${wire_truncate(url, 200)}]" })])
+}
+
+priv fn wire_cc_thread_id(cache_key: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str(cache_key))
+    let b = std.bytes.Bytes.new()
+    loop (i: u64 = 0) {
+        if i >= 16 { break }
+        let byte = if i == 6 { (digest[i] & 15) | 64 } else if i == 8 { (digest[i] & 63) | 128 } else { digest[i] }
+        b.push_hex(byte.to_u64(), 2, .Lower)
+        continue(i + 1)
+    }
+    let hex = b.into_str_lossy()
+    "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+}
+
+priv fn wire_cc_traceparent(seed: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str(seed))
+    let b = std.bytes.Bytes.new()
+    for byte in digest { b.push_hex(byte.to_u64(), 2, .Lower) }
+    let hex = b.into_str_lossy()
+    "00-${hex[0..32]}-${hex[32..48]}-01"
+}
+
+priv fn wire_cc_tools(tools: Vec<killi.core.ToolSpec>, names: Map<str, str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for t in tools {
+        out.push(wire_obj([
+            ("name", .Str { value: wire_name(names, t.name) }),
+            ("description", .Str { value: t.description.clone() }),
+            ("input_schema", t.parameters.clone()),
+        ]))
+    }
+    out
+}
+
+priv fn wire_cc_messages(history: Vec<std.json.Value>, image_in: bool, tool_names: Map<str, str>) -> Vec<std.json.Value> {
+    let wire: Vec<std.json.Value> = []
+    let names: Map<str, str> = Map.new()
+    for m in history {
+        let role = killi.core.jrole(m)
+        if role == "assistant" {
+            let content: Vec<std.json.Value> = []
+            let rc = killi.core.jstr(m, "reasoning_content")
+            if !rc.is_empty() { content.push(wire_obj([("type", .Str { value: "reasoning" }), ("text", .Str { value: rc })])) }
+            let details = killi.core.jget(m, "reasoning_details")
+            if details.is_array() {
+                loop (i: u64 = 0) {
+                    if i >= details.len() { break }
+                    let t = wire_cc_detail_text(details.at(i) ?? std.json.Value.Null)
+                    if !t.is_empty() { content.push(wire_obj([("type", .Str { value: "reasoning" }), ("text", .Str { value: t })])) }
+                    continue(i + 1)
+                }
+            }
+            let text = wire_content_text(m)
+            if !text.is_empty() { content.push(wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: text })])) }
+            let calls = killi.core.jget(m, "tool_calls")
+            if calls.is_array() {
+                loop (i: u64 = 0) {
+                    if i >= calls.len() { break }
+                    let call = calls.at(i) ?? std.json.Value.Null
+                    let id = wire_id(killi.core.jstr(call, "id"))
+                    let f = killi.core.jget(call, "function")
+                    let fname = match killi.core.jstr_opt(f, "name") {
+                        .Some(n) => n,
+                        .None => "unknown",
+                    }
+                    let wn = wire_name(tool_names, fname)
+                    names.insert(id.clone(), wn.clone())
+                    content.push(wire_obj([
+                        ("type", .Str { value: "tool-call" }),
+                        ("toolCallId", .Str { value: id }),
+                        ("toolName", .Str { value: wn }),
+                        ("input", wire_arguments_object(killi.core.jstr(f, "arguments"))),
+                    ]))
+                    continue(i + 1)
+                }
+            }
+            wire.push(wire_obj([("role", .Str { value: "assistant" }), ("content", wire_arr(content))]))
+        } else if role == "tool" {
+            let id = wire_id(killi.core.jstr(m, "tool_call_id"))
+            let text = wire_content_text(m)
+            let tname = names.get(id.clone()) ?? "unknown"
+            wire.push(wire_obj([
+                ("role", .Str { value: "tool" }),
+                ("content", wire_arr([
+                    wire_obj([
+                        ("type", .Str { value: "tool-result" }),
+                        ("toolCallId", .Str { value: id }),
+                        ("toolName", .Str { value: tname }),
+                        ("output", wire_obj([("type", .Str { value: "text" }), ("value", .Str { value: if text.is_empty() { "(empty)" } else { text } })])),
+                    ]),
+                ])),
+            ]))
+        } else {
+            let content: Vec<std.json.Value> = []
+            let mc = killi.core.jget(m, "content")
+            if mc.is_str() {
+                let text = mc.as_str() ?? ""
+                if !text.is_empty() { content.push(wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: text })])) }
+            } else if mc.is_array() {
+                loop (i: u64 = 0) {
+                    if i >= mc.len() { break }
+                    let part = mc.at(i) ?? std.json.Value.Null
+                    let ty = killi.core.jstr(part, "type")
+                    if ty == "text" {
+                        let t = killi.core.jstr(part, "text")
+                        if !t.is_empty() { content.push(wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: t })])) }
+                    } else if ty == "image_url" {
+                        if !image_in { content.push(wire_omitted_image("text")) }
+                        else if wire_image_url(part) is .Some(u) { content.push(wire_cc_image_block(u)) }
+                        else { content.push(wire_omitted_image("text")) }
+                    }
+                    continue(i + 1)
+                }
+            }
+            if content.len() > 0 { wire.push(wire_obj([("role", .Str { value: "user" }), ("content", wire_arr(content))])) }
+        }
+    }
+    wire
+}
+
+priv fn wire_commandcode_body(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, stream: bool, cache_key: str) -> std.json.Value {
+    let (sys, history) = wire_system_part(messages)
+    let tools_arr = wire_cc_tools(tools, model.tool_names)
+    let tools_json = wire_arr(tools_arr)
+    let mt = match model.max_output {
+        .Some(n) => wire_clamp(wire_cap_output(model, messages, tools_json, n), 1, 131072),
+        .None => 64000,
+    }
+    let params = wire_obj([
+        ("model", .Str { value: model.model.clone() }),
+        ("messages", wire_arr(wire_cc_messages(history, model.capabilities.image_in, model.tool_names))),
+        ("tools", tools_json),
+        ("system", wire_cc_system_array(sys)),
+        ("max_tokens", std.json.Value.from_u64(mt)),
+        ("stream", .Bool { value: stream }),
+    ])
+    match model.thinking {
+        .Effort { effort: e } => {
+            params = wire_set(params, "reasoning", wire_obj([("effort", .Str { value: e.clone() })]))
+            params = wire_set(params, "reasoning_effort", .Str { value: e.clone() })
+        },
+        _ => {},
+    }
+    let env_name = if std.os.target() is .MacOs { "darwin" } else { "linux" }
+    let config = wire_obj([
+        ("workingDir", .Str { value: "." }),
+        ("date", .Str { value: "2026-01-01" }),
+        ("environment", .Str { value: env_name }),
+        ("structure", wire_arr([])),
+        ("isGitRepo", .Bool { value: false }),
+        ("currentBranch", .Str { value: "" }),
+        ("mainBranch", .Str { value: "" }),
+        ("gitStatus", .Str { value: "" }),
+        ("recentCommits", wire_arr([])),
+    ])
+    wire_obj([
+        ("config", config),
+        ("memory", .Null),
+        ("taste", .Null),
+        ("skills", .Null),
+        ("permissionMode", .Str { value: "auto-accept" }),
+        ("threadId", .Str { value: wire_cc_thread_id(cache_key) }),
+        ("params", params),
+    ])
+}
+
+priv fn wire_cc_system_array(sys: str) -> std.json.Value {
+    if sys.is_empty() { return wire_arr([]) }
+    let item = wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: sys.clone() })])
+    wire_arr([item])
+}

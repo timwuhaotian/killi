@@ -1,0 +1,483 @@
+namespace killi.tools
+
+pub struct TlocEdit {
+    pub old: str = ""
+    pub new: str = ""
+    pub all: bool = false
+}
+
+pub struct TlocApplied {
+    pub text: str = ""
+    pub count: u64 = 0
+    pub added: u64 = 0
+    pub removed: u64 = 0
+    pub diff: str = ""
+}
+
+@derive(Copy)
+pub struct TlocRange {
+    pub start: u64 = 0
+    pub end: u64 = 0
+    pub idx: u64 = 0
+}
+
+pub struct TlocOp {
+    pub sign: u64 = 32
+    pub text: str = ""
+}
+
+pub struct TlocDiffOut {
+    pub text: str = ""
+    pub added: u64 = 0
+    pub removed: u64 = 0
+}
+
+pub struct TlocNorm {
+    pub text: str = ""
+    pub map: Vec<u64> = []
+}
+
+pub fn tloc_parse_edits(args: std.json.Value) -> Result<Vec<TlocEdit>, str> {
+    let list_opt = tloc_get_opt(args, "edits")
+    let .Some(raw_list) = list_opt else {
+        let .Some(one) = tloc_one_edit(args) else {
+            return .Err("edit needs `edits`: a list of {old_string, new_string}.")
+        }
+        return .Ok([one])
+    }
+    let list = if raw_list.as_str() is .Some(s) {
+        let parsed = std.json.Value.parse(s) catch {
+            std.json.Bad { .. } => return .Err("`edits` is not valid JSON. Send `edits` as a list of {old_string, new_string} objects, not as a string."),
+        }
+        parsed
+    } else {
+        raw_list
+    }
+    if !list.is_array() || list.len() == 0 {
+        return .Err("`edits` must be a non-empty list of {old_string, new_string}.")
+    }
+    let out: Vec<TlocEdit> = []
+    loop (i: u64 = 0) {
+        if i >= list.len() { break }
+        let item = list.at(i) ?? std.json.Value.Null
+        let .Some(e) = tloc_one_edit(item) else {
+            return .Err("edits[${i}] needs string `old_string` and `new_string`.")
+        }
+        out.push(e)
+        continue(i + 1)
+    }
+    return .Ok(out)
+}
+
+fn tloc_one_edit(v: std.json.Value) -> Option<TlocEdit> {
+    let .Some(old) = killi.core.jstr_opt(v, "old_string") else { return .None }
+    let .Some(new) = killi.core.jstr_opt(v, "new_string") else { return .None }
+    let all = killi.core.jbool(v, "replace_all", false)
+    .Some(TlocEdit { old, new, all })
+}
+
+fn tloc_edit_label(n: u64, i: u64) -> str {
+    if n == 1 { "old_string" } else { "edits[${i}].old_string" }
+}
+
+pub fn tloc_find_all(hay: str, needle: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if needle.is_empty() { return out }
+    let nl = needle.len()
+    loop (from: u64 = 0) {
+        if from > hay.len() { break out }
+        let pos = std.text.find_from(hay, needle, from) catch { std.NotFound { .. } => break out }
+        out.push((pos, pos + nl))
+        continue(pos + nl)
+    }
+    out
+}
+
+fn tloc_fold_cp(cp: u64) -> u64 {
+    if cp == 0x2018 || cp == 0x2019 || cp == 0x201A || cp == 0x201B { return 39 }
+    if cp == 0x201C || cp == 0x201D || cp == 0x201E || cp == 0x201F { return 34 }
+    if (cp >= 0x2010 && cp <= 0x2015) || cp == 0x2212 { return 45 }
+    if cp == 0x00A0 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F || cp == 0x3000 { return 32 }
+    cp
+}
+
+pub fn tloc_normalized(src: str) -> TlocNorm {
+    let text_b = std.text.Builder.new()
+    let map: Vec<u64> = []
+    let lines = tloc_split_inclusive_nl(src)
+    let pos: u64 = 0
+    for line in lines {
+        let body_len = if line.ends_with("\n") { line.len() - 1 } else { line.len() }
+        let body = line[0..body_len]
+        let trimmed = std.text.trim_end(body)
+        let tlen = trimmed.len()
+        loop (off: u64 = 0) {
+            if off >= tlen { break }
+            let (cp, w) = tloc_cp_at(body, off)
+            let folded = tloc_fold_cp(cp)
+            if folded == cp {
+                text_b.push_str(body[off..off + w])
+            } else if folded == 39 {
+                text_b.push_str("'")
+            } else if folded == 34 {
+                text_b.push_str("\"")
+            } else if folded == 45 {
+                text_b.push_str("-")
+            } else {
+                text_b.push_str(" ")
+            }
+            let target_len = text_b.len()
+            loop (m: u64 = map.len()) {
+                if m >= target_len { break }
+                map.push(pos + off)
+                continue(m + 1)
+            }
+            continue(off + w)
+        }
+        if body_len < line.len() {
+            text_b.push_str("\n")
+            map.push(pos + body_len)
+        }
+        pos += line.len()
+    }
+    map.push(src.len())
+    TlocNorm { text: text_b.to_str(), map }
+}
+
+pub fn tloc_apply(text: str, edits: Vec<TlocEdit>, path: str) -> Result<TlocApplied, str> {
+    let ranges: Vec<TlocRange> = []
+    let norm_text: str = ""
+    let norm_map: Vec<u64> = []
+    let norm_ready = false
+    loop (ei: u64 = 0) {
+        if ei >= edits.len() { break }
+        let edit = edits[ei]
+        let old = std.text.replace(edit.old, "\r\n", "\n")
+        let lbl = tloc_edit_label(edits.len(), ei)
+        if old.is_empty() {
+            return .Err("${lbl} must not be empty in ${path}.")
+        }
+        let found = tloc_find_all(text, old)
+        if found.is_empty() {
+            let nt = tloc_normalized(old)
+            if !nt.text.is_empty() {
+                if !norm_ready {
+                    let nm = tloc_normalized(text)
+                    norm_text = nm.text
+                    norm_map = nm.map
+                    norm_ready = true
+                }
+                let nfound = tloc_find_all(norm_text, nt.text)
+                let mapped: Vec<(u64, u64)> = []
+                for pair in nfound {
+                    let a = pair.0
+                    let b = pair.1
+                    if a < norm_map.len() && b < norm_map.len() {
+                        mapped.push((norm_map[a], norm_map[b]))
+                    }
+                }
+                found = mapped
+            }
+        }
+        if found.is_empty() {
+            let hint = tloc_closest_hint(text, old)
+            return .Err("Could not find ${lbl} in ${path}. It must match the file exactly, including indentation and line breaks; read the file again if unsure.${hint}")
+        }
+        if found.len() > 1 && !edit.all {
+            let where_s = tloc_where_found(text, found)
+            return .Err("Found ${found.len()} matches for ${lbl} in ${path}${where_s}. Include more surrounding lines to make it unique, or set replace_all.")
+        }
+        for pair in found {
+            ranges.push(TlocRange { start: pair.0, end: pair.1, idx: ei })
+        }
+        continue(ei + 1)
+    }
+    ranges.sort_by { a, b => if a.start != b.start { a.start.cmp(b.start) } else if a.end != b.end { a.end.cmp(b.end) } else { a.idx.cmp(b.idx) } }
+    loop (i: u64 = 1) {
+        if i >= ranges.len() { break }
+        if ranges[i].start < ranges[i - 1].end {
+            let cut = ranges[i].start
+            let line = std.text.count(text[0..cut], "\n") + 1
+            return .Err("edits[${ranges[i - 1].idx}] and edits[${ranges[i].idx}] overlap in ${path} at line ${line}. Merge them into one edit.")
+        }
+        continue(i + 1)
+    }
+    let news: Vec<str> = []
+    for e in edits { news.push(std.text.replace(e.new, "\r\n", "\n")) }
+    let out_b = std.text.Builder.new()
+    let diff_b = std.text.Builder.new()
+    let added: u64 = 0
+    let removed: u64 = 0
+    let copied: u64 = 0
+    let line: u64 = 1
+    let hunks: u64 = 0
+    loop (ri: u64 = 0) {
+        if ri >= ranges.len() { break }
+        let r = ranges[ri]
+        let start = r.start
+        let end = r.end
+        line += std.text.count(text[copied..start], "\n")
+        out_b.push_str(text[copied..start])
+        out_b.push_str(news[r.idx])
+        copied = end
+        let shift = added.to_i64() - removed.to_i64()
+        let new_line = if shift >= 0 { line + shift.to_u64() } else { if line > (-shift).to_u64() { line - (-shift).to_u64() } else { 0 } }
+        let d = tloc_line_diff(text[start..end], news[r.idx], line, new_line)
+        if hunks < 100 {
+            if hunks > 0 { diff_b.push_str("⋮\n") }
+            diff_b.push_str(d.text)
+            hunks += 1
+        }
+        added += d.added
+        removed += d.removed
+        continue(ri + 1)
+    }
+    out_b.push_str(text[copied..])
+    if ranges.len() > hunks {
+        diff_b.push_str("⋮\n${ranges.len() - hunks} more changes not shown\n")
+    }
+    let out_s = out_b.to_str()
+    if out_s == text {
+        return .Err("No changes made to ${path}: the replacement produced identical content.")
+    }
+    .Ok(TlocApplied { text: out_s, count: ranges.len(), added, removed, diff: diff_b.to_str() })
+}
+
+fn tloc_where_found(text: str, found: Vec<(u64, u64)>) -> str {
+    let lines: Vec<u64> = []
+    let line: u64 = 1
+    let counted: u64 = 0
+    for pair in found {
+        line += std.text.count(text[counted..pair.0], "\n")
+        counted = pair.0
+        let prev = if lines.is_empty() { 0 } else { lines[lines.len() - 1] }
+        if lines.is_empty() || prev != line { lines.push(line) }
+    }
+    if lines.len() == 1 {
+        return ", all on line ${lines[0]}"
+    }
+    let shown: Vec<str> = []
+    for n in lines { shown.push(std.text.show(n)) }
+    let list = if lines.len() > 8 {
+        let head: Vec<str> = []
+        loop (i: u64 = 0) {
+            if i >= 8 { break }
+            head.push(shown[i].clone())
+            continue(i + 1)
+        }
+        "${std.text.join(head, ", ")} and ${lines.len() - 8} more"
+    } else {
+        let head: Vec<str> = []
+        loop (i: u64 = 0) {
+            if i >= shown.len() - 1 { break }
+            head.push(shown[i].clone())
+            continue(i + 1)
+        }
+        "${std.text.join(head, ", ")} and ${shown[shown.len() - 1]}"
+    }
+    " at lines ${list}"
+}
+
+pub fn tloc_line_diff(old: str, new: str, old_line: u64, new_line: u64) -> TlocDiffOut {
+    let a = tloc_rust_lines(old)
+    let b = tloc_rust_lines(new)
+    let ops: Vec<TlocOp> = []
+    if a.len() * b.len() > 250000 {
+        for l in a { ops.push(TlocOp { sign: 45, text: l.clone() }) }
+        for l in b { ops.push(TlocOp { sign: 43, text: l.clone() }) }
+    } else {
+        let cols = b.len() + 1
+        let rows = a.len() + 1
+        let lcs: Vec<u64> = []
+        loop (k: u64 = 0) {
+            if k >= rows * cols { break }
+            lcs.push(0)
+            continue(k + 1)
+        }
+        loop (i: u64 = a.len()) {
+            if i == 0 { break }
+            let ii = i - 1
+            loop (j: u64 = b.len()) {
+                if j == 0 { break }
+                let jj = j - 1
+                let v = if a[ii] == b[jj] { lcs[(ii + 1) * cols + jj + 1] + 1 } else { std.num.max(lcs[(ii + 1) * cols + jj], lcs[ii * cols + jj + 1]) }
+                lcs[ii * cols + jj] = v
+                continue(j - 1)
+            }
+            continue(i - 1)
+        }
+        let i: u64 = 0
+        let j: u64 = 0
+        loop {
+            if i >= a.len() && j >= b.len() { break }
+            if i < a.len() && j < b.len() && a[i] == b[j] {
+                ops.push(TlocOp { sign: 32, text: a[i].clone() })
+                i += 1
+                j += 1
+            } else if j == b.len() || (i < a.len() && lcs[(i + 1) * cols + j] >= lcs[i * cols + j + 1]) {
+                ops.push(TlocOp { sign: 45, text: a[i].clone() })
+                i += 1
+            } else {
+                ops.push(TlocOp { sign: 43, text: b[j].clone() })
+                j += 1
+            }
+        }
+    }
+    let out_b = std.text.Builder.new()
+    let folded = false
+    let old_no = old_line
+    let new_no = new_line
+    loop (k: u64 = 0) {
+        if k >= ops.len() { break }
+        let op = ops[k]
+        let lo = if k > 2 { k - 2 } else { 0 }
+        let hi = std.num.min(k + 3, ops.len())
+        let near = false
+        loop (m: u64 = lo) {
+            if m >= hi { break }
+            if ops[m].sign != 32 { near = true; break }
+            continue(m + 1)
+        }
+        let number = if op.sign == 45 { old_no } else { new_no }
+        if near {
+            if op.sign == 45 { out_b.push_str("-") } else if op.sign == 43 { out_b.push_str("+") } else { out_b.push_str(" ") }
+            out_b.push_u64(number)
+            out_b.push_str("\t")
+            out_b.push_str(op.text)
+            out_b.push_str("\n")
+            folded = false
+        } else if !folded {
+            out_b.push_str("⋮\n")
+            folded = true
+        }
+        if op.sign == 45 { old_no += 1 } else if op.sign == 43 { new_no += 1 } else { old_no += 1; new_no += 1 }
+        continue(k + 1)
+    }
+    TlocDiffOut { text: out_b.to_str(), added: count_sign(ops, 43), removed: count_sign(ops, 45) }
+}
+
+fn count_sign(ops: Vec<TlocOp>, sign: u64) -> u64 {
+    let n: u64 = 0
+    for op in ops { if op.sign == sign { n += 1 } }
+    n
+}
+
+fn tloc_edit_distance(a: str, b: str) -> u64 {
+    let bc = tloc_chars_u64(b)
+    let row: Vec<u64> = []
+    loop (k: u64 = 0) {
+        if k > bc.len() { break }
+        row.push(k)
+        continue(k + 1)
+    }
+    let ac = tloc_chars_u64(a)
+    loop (i: u64 = 0) {
+        if i >= ac.len() { break }
+        let diagonal = row[0]
+        row[0] = i + 1
+        loop (j: u64 = 0) {
+            if j >= bc.len() { break }
+            let above = row[j + 1]
+            row[j + 1] = if ac[i] == bc[j] { diagonal } else { 1 + std.num.min(diagonal, std.num.min(row[j], above)) }
+            diagonal = above
+            continue(j + 1)
+        }
+        continue(i + 1)
+    }
+    row[bc.len()]
+}
+
+fn tloc_candidates(lines: Vec<str>, needle: str) -> Vec<u64> {
+    let chars = tloc_chars_u64(needle)
+    let n = chars.len()
+    if n < 9 { let all: Vec<u64> = []; for i in 0..lines.len() { all.push(i) }; return all }
+    let limit = n / 2
+    let edge = std.num.min(6, n / 2)
+    let head = tloc_chars_u64_slice(chars, 0, edge)
+    let tail = tloc_chars_u64_slice(chars, n - edge, n)
+    let middle = tloc_chars_u64_slice(chars, n / 4, n - n / 4)
+    let out: Vec<u64> = []
+    loop (i: u64 = 0) {
+        if i >= lines.len() { break out }
+        let line = std.text.trim(lines[i])
+        let lc = std.text.char_count(line)
+        let diff = if lc > n { lc - n } else { n - lc }
+        if diff <= limit && (line.starts_with(head) || line.ends_with(tail) || line.contains(middle)) {
+            out.push(i)
+        }
+        continue(i + 1)
+    }
+}
+
+fn tloc_nearest_line(text: str, old: str) -> Option<u64> {
+    let old_lines = tloc_rust_lines(old)
+    let needle: Option<str> = .None
+    for l in old_lines {
+        let t = std.text.trim(l)
+        if !t.is_empty() { needle = .Some(t.clone()); break }
+    }
+    let .Some(needle_s) = needle else { return .None }
+    let lines = tloc_rust_lines(text)
+    loop (i: u64 = 0) {
+        if i >= lines.len() { break }
+        if lines[i].contains(needle_s) { return .Some(i + 1) }
+        continue(i + 1)
+    }
+    let limit = std.num.max(1, std.text.char_count(needle_s) / 2)
+    let cands = tloc_candidates(lines, needle_s)
+    let best_idx: u64 = 0
+    let best_dist: u64 = std.u64.MAX
+    for idx in cands {
+        let d = tloc_edit_distance(needle_s, std.text.trim(lines[idx]))
+        if d < best_dist { best_dist = d; best_idx = idx }
+    }
+    if best_dist <= limit { return .Some(best_idx + 1) }
+    .None
+}
+
+pub fn tloc_closest_hint(text: str, old: str) -> str {
+    let .Some(start) = tloc_nearest_line(text, old) else { return "" }
+    let expected: Vec<str> = []
+    let raw_exp = tloc_rust_lines(old)
+    let skip = true
+    for l in raw_exp {
+        if skip && std.text.trim(l).is_empty() { continue }
+        skip = false
+        expected.push(l.clone())
+    }
+    if expected.len() < 2 {
+        return " The closest line is line ${start}; read from there."
+    }
+    let lines = tloc_rust_lines(text)
+    let needle = std.text.trim(expected[0])
+    if start == 0 || start > lines.len() { return "" }
+    let distance = tloc_edit_distance(needle, std.text.trim(lines[start - 1]))
+    let best = start - 1
+    let matched: u64 = 0
+    let cands = tloc_candidates(lines, needle)
+    for index in cands {
+        if tloc_edit_distance(needle, std.text.trim(lines[index])) != distance { continue }
+        let prefix: u64 = 0
+        loop (p: u64 = 0) {
+            if p >= expected.len() || index + p >= lines.len() { break }
+            if expected[p] != lines[index + p] { break }
+            prefix += 1
+            continue(p + 1)
+        }
+        if prefix > matched { best = index; matched = prefix }
+    }
+    if matched == expected.len() {
+        return " The closest line is line ${best + 1}; read from there."
+    }
+    let line = best + matched + 1
+    let detail = if best + matched < lines.len() {
+        let actual = lines[best + matched]
+        let chars = tloc_chars_u64(actual)
+        let excerpt = if chars.len() > 160 { tloc_chars_u64_slice(chars, 0, 160) } else { actual.clone() }
+        let suffix = if chars.len() > 160 { "…" } else { "" }
+        "the file has ${tloc_debug_quote(excerpt)}${suffix}."
+    } else {
+        "the file ends there."
+    }
+    " The closest block starts at line ${best + 1}; first differing line is line ${line}: ${detail}"
+}

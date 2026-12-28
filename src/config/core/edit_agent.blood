@@ -1,0 +1,113 @@
+namespace killi.config
+
+pub fn cfgc_toml_str_opt(v: Option<toml.Value>) -> Option<str> {
+    match v {
+        .Some(val) => match val { .Str { v: s } => .Some(s.clone()), _ => .None },
+        .None => .None,
+    }
+}
+
+pub fn cfgc_raw_agent_mode(text: str) -> Option<str> {
+    let v = toml.parse(text) catch { toml.Error { .. } => return .None }
+    match v.get("agent") { .Some(av) => cfgc_toml_str_opt(av.get("mode")), .None => .None }
+}
+
+fn cfgc_set_agent_lines(text: str, keys: Vec<str>, lines_to_add: Vec<str>) -> str fails { killi.core.Error } {
+    let spans = cfgc_table_spans(text)
+    let first: Option<u64> = .None
+    for s in spans {
+        if s.name == "agent" { first = .Some(s.start); break }
+    }
+    let src: Vec<str> = text.lines()
+    let out: Vec<str> = []
+    let header: Option<u64> = .None
+    loop (n: u64 = 0) {
+        if n >= src.len() { break }
+        let text_line = src[n]
+        if first is .Some(fs) {
+            if n == fs { header = .Some(out.len()) }
+        }
+        let trimmed = text_line.trim()
+        let table = cfgc_table_name_at(spans, n)
+        let replaced = for key in keys {
+            if (table == "agent" && cfgc_sets_key(trimmed, key)) || (table.is_empty() && cfgc_sets_key(trimmed, "agent.${key}")) {
+                break true
+            }
+        } else { false }
+        if !replaced { out.push(text_line.clone()) }
+        continue(n + 1)
+    }
+    if !lines_to_add.is_empty() {
+        let at = match header {
+            .Some(h) => h + 1,
+            .None => {
+                out.push("")
+                out.push("[agent]")
+                out.len()
+            },
+        }
+        for offset in 0..lines_to_add.len() {
+            out.insert(at + offset, lines_to_add[offset].clone()) catch { std.NotFound { .. } => fail killi.core.Error.invalid("insert position out of range") }
+        }
+    }
+    let new_text = "${std.text.join(out, "\n")}\n"
+    parse_toml_config(new_text) catch {
+        e => fail killi.core.Error.invalid("setting [agent] would break the config: ${e.message()}")
+    }
+    new_text
+}
+
+pub fn set_swarm(path: str, on: bool) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let line = if on { "swarm = true" } else { "swarm = false" }
+    let new_text = cfgc_set_agent_lines(text, ["swarm"], [line])?
+    cfgc_write_file(path, new_text)?
+}
+
+pub fn set_swarm_parallel(path: str, parallel: u64) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let p = if parallel < 1 { 1 } else { parallel }
+    let new_text = cfgc_set_agent_lines(text, ["swarm_parallel"], ["swarm_parallel = ${p}"])?
+    cfgc_write_file(path, new_text)?
+}
+
+pub fn set_verbosity(path: str, verbosity: killi.core.Verbosity) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let raw_mode = cfgc_raw_agent_mode(text)
+    let legacy = match raw_mode {
+        .Some(m) => killi.core.Verbosity.parse(m).is_some(),
+        .None => false,
+    }
+    let line = "verbosity = \"${verbosity.name()}\""
+    let new_text = if legacy {
+        cfgc_set_agent_lines(text, ["verbosity", "mode"], [line])?
+    } else {
+        cfgc_set_agent_lines(text, ["verbosity"], [line])?
+    }
+    cfgc_write_file(path, new_text)?
+}
+
+pub fn set_mode(path: str, mode: killi.core.Mode) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let v = toml.parse(text) catch {
+        toml.Error { .. } => fail killi.core.Error.invalid("invalid config"),
+    }
+    let explicit_verb = false
+    let legacy_name: Option<str> = .None
+    if v.get("agent") is .Some(av) {
+        if cfgc_toml_str_opt(av.get("verbosity")).is_some() { explicit_verb = true }
+        if cfgc_toml_str_opt(av.get("mode")) is .Some(m) {
+            if killi.core.Verbosity.parse(m) is .Some(vb) { legacy_name = .Some(vb.name()) }
+        }
+    }
+    let added: Vec<str> = []
+    if !explicit_verb {
+        if legacy_name is .Some(l) { added.push("verbosity = \"${l}\"") }
+    }
+    if mode == .Orchestrate { added.push("mode = \"orchestrate\"") }
+    let keys: Vec<str> = ["mode"]
+    let has_legacy_verb = !explicit_verb && legacy_name.is_some()
+    if has_legacy_verb { keys.push("verbosity") }
+    let new_text = cfgc_set_agent_lines(text, keys, added)?
+    cfgc_write_file(path, new_text)?
+}

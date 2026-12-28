@@ -1,0 +1,9 @@
+namespace killi.core
+
+test "seam signatures resolve" {
+    let c = killi.config.parse_toml_config("")?
+    assert c.advisor_orchestrate
+    assert killi.llm.estimate_tokens("abcd") == 1
+    assert killi.tools.specs([], true).len() == 0
+    assert killi.skills.match_command([], "x") is .None
+}

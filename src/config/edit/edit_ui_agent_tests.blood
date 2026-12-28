@@ -1,0 +1,156 @@
+namespace killi.config
+
+test "edit_setting_the_ui_theme_replaces_adds_and_keeps_rest" {
+    provide { std.sys.SystemFs } {
+        let dir = editt_tst_tmp()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(std.r#test.TempDir.path(dir), "config.toml")
+        editt_tst_write(path, "# my config\ndefault_model = \"test/model\"\n\n[ui]\ntheme = \"dark\"\nfullscreen = true\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n")?
+        edit_set_ui_theme(path, "batman")?
+        let text = editt_tst_read(path)?
+        assert(text.starts_with("# my config"))
+        assert(text.contains("fullscreen = true"))
+        assert(!text.contains("\"dark\""))
+        assert(editt_tst_tbl(toml.parse(text)?, "ui").get_str("theme") == .Some("batman"))
+
+        editt_tst_write(path, "ui.theme = \"light\"\ndefault_model = \"test/model\"\n")?
+        edit_set_ui_theme(path, "iced-coffee")?
+        assert(editt_ui_theme_of(editt_tst_read(path)?) == "iced-coffee")
+
+        let bare = edit_ui_theme_text("", "solarized")?
+        assert(bare == "\n[ui]\ntheme = \"solarized\"\n")
+    }
+}
+
+fn editt_ui_theme_of(text: str) -> str {
+    editt_tst_tbl(toml.parse(text) catch { toml.Error { .. } => toml.Value.Table { entries: [] } }, "ui").get_str("theme") ?? ""
+}
+
+test "edit_setting_search_replaces_and_adds_table" {
+    provide { std.sys.SystemFs } {
+        let dir = editt_tst_tmp()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(std.r#test.TempDir.path(dir), "config.toml")
+        editt_tst_write(path, "# my config\ndefault_model = \"test/model\"\n\n[search]\nprovider = \"tavily\"\napi_key_env = \"TAVILY_KEY\"\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n")?
+        edit_set_search(path, "searxng", Option.Some("http://localhost:8080"), Option.None)?
+        let text = editt_tst_read(path)?
+        assert(text.starts_with("# my config\ndefault_model = \"test/model\"\n\n[search]\nprovider = \"searxng\"\nurl = \"http://localhost:8080\"\n"))
+        assert(!text.contains("TAVILY_KEY"))
+        assert(text.contains("[models.\"test/model\"]"))
+        let s = editt_tst_tbl(toml.parse(text)?, "search")
+        assert(s.get_str("provider") == .Some("searxng"))
+        assert(s.get_str("url") == .Some("http://localhost:8080"))
+
+        editt_tst_write(path, "default_model = \"test/model\"\n")?
+        edit_set_search(path, "brave", Option.None, Option.Some("the-key"))?
+        let s2 = editt_tst_tbl(toml.parse(editt_tst_read(path)?)?, "search")
+        assert(s2.get_str("provider") == .Some("brave"))
+        assert(s2.get_str("url") == .None)
+        assert(s2.get_str("api_key") == .Some("the-key"))
+    }
+}
+
+test "edit_setting_image_adds_then_replaces_and_keeps_rest" {
+    provide { std.sys.SystemFs } {
+        let dir = editt_tst_tmp()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(std.r#test.TempDir.path(dir), "config.toml")
+        editt_tst_write(path, "# my config\ndefault_model = \"test/model\"\n")?
+        edit_set_image(path, "https://api.openai.com/v1", "gpt-image-1", Option.Some("the-key"), Option.Some("1024x1024"))?
+        let im1 = editt_tst_tbl(toml.parse(editt_tst_read(path)?)?, "image")
+        assert(im1.get_str("base_url") == .Some("https://api.openai.com/v1"))
+        assert(im1.get_str("model") == .Some("gpt-image-1"))
+        assert(im1.get_str("api_key") == .Some("the-key"))
+        assert(im1.get_str("size") == .Some("1024x1024"))
+
+        edit_set_image(path, "http://localhost:8080/v1", "flux", Option.None, Option.None)?
+        let text = editt_tst_read(path)?
+        assert(text.starts_with("# my config\n"))
+        assert(!text.contains("the-key"))
+        let im2 = editt_tst_tbl(toml.parse(text)?, "image")
+        assert(im2.get_str("model") == .Some("flux"))
+        assert(im2.get_str("api_key") == .None)
+        assert(im2.get_str("size") == .None)
+        assert(im2.get_str("base_url") == .Some("http://localhost:8080/v1"))
+    }
+}
+
+test "edit_verbosity_mode_legacy_migration_exact_strings" {
+    let t1 = edit_verbosity_text("[agent]\nswarm = true\n", killi.core.Verbosity.UltraConcise)?
+    assert(t1 == "[agent]\nverbosity = \"ultra-concise\"\nswarm = true\n")
+    let t2 = edit_verbosity_text(t1, killi.core.Verbosity.Normal)?
+    assert(t2 == "[agent]\nverbosity = \"normal\"\nswarm = true\n")
+
+    let s1 = edit_verbosity_text("[agent]\nmode = \"ultra-concise\"\nswarm = true\n", killi.core.Verbosity.Normal)?
+    assert(s1 == "[agent]\nverbosity = \"normal\"\nswarm = true\n")
+
+    let m1 = edit_mode_text("[agent]\nmode = \"ultra-concise\"\nswarm = true\n", killi.core.Mode.Orchestrate)?
+    assert(m1 == "[agent]\nverbosity = \"ultra-concise\"\nmode = \"orchestrate\"\nswarm = true\n")
+    let m2 = edit_mode_text(m1, killi.core.Mode.Focus)?
+    assert(m2 == "[agent]\nverbosity = \"ultra-concise\"\nswarm = true\n")
+    let m3 = edit_mode_text("[agent]\nmode = \"normal\"\n", killi.core.Mode.Focus)?
+    assert(m3 == "[agent]\nverbosity = \"normal\"\n")
+    let m4 = edit_mode_text("", killi.core.Mode.Orchestrate)?
+    assert(m4 == "\n[agent]\nmode = \"orchestrate\"\n")
+    let bad = editt_tst_err(try edit_swarm_text("[agent]\nmode = \"fast\"\n", true))
+    assert(!bad.is_empty())
+}
+
+test "edit_compact_at_and_generic_agent_values" {
+    let c1 = edit_compact_at_text("default_model = \"a/b\"\n", toml.Value.Int { v: 80000 })?
+    assert(editt_tst_tbl(toml.parse(c1)?, "agent").get_int("compact_at") == .Some(80000))
+    let c2 = edit_compact_at_text(c1, toml.Value.Str { v: "80%" })?
+    assert(editt_tst_tbl(toml.parse(c2)?, "agent").get_str("compact_at") == .Some("80%"))
+    let c3 = edit_compact_at_text("agent.compact_at = 50000\n", toml.Value.Str { v: "50%" })?
+    assert(!c3.contains("agent.compact_at"))
+    assert(editt_tst_tbl(toml.parse(c3)?, "agent").get_str("compact_at") == .Some("50%"))
+    let bad = editt_tst_err(try edit_compact_at_text("", toml.Value.Str { v: "150%" }))
+    assert(bad.contains("would break the config"))
+    let bad2 = editt_tst_err(try edit_compact_at_text("", toml.Value.Str { v: "-5%" }))
+    assert(!bad2.is_empty())
+
+    let n = edit_agent_value_text("[agent]\nmax_steps = 10\n", "max_steps", toml.Value.Int { v: 50 })?
+    assert(n.contains("max_steps = 50") && !n.contains("max_steps = 10"))
+}
+
+test "edit_full_neighbours_reparse_and_refused_search_write" {
+    provide { std.sys.SystemFs } {
+        let dir = editt_tst_tmp()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(std.r#test.TempDir.path(dir), "config.toml")
+        let prompt_block = "system = '''\nYou are kil.\n[models.deep]\n[ providers.other ]\napi_key = \"not a table\"\n'''"
+        let text = "# my config\ndefault_model = \"test/model\"\nproviders.other.type = \"openai\"\nproviders.other.api_key = \"keep\"\n\n[ providers.test ]  # spaces and a comment\ntype = \"openai\"\napi_key_env = \"KILLI_TEST_ABSENT_KEY\"\n\n[models.\"test/model\"]  # my model\nprovider = \"test\"\nmodel = \"model\"\n\n[prompt]\n${prompt_block}\n\n[providers.second]\ntype = \"openai\"\napi_key = \"keep2\"\nbase_url = \"https://second.example\"\n"
+        editt_tst_write(path, text)?
+
+        let fields: Vec<toml.Entry> = [toml.Entry { key: "api_key", value: toml.Value.Str { v: "sk-pasted" } }]
+        let (edited, changed) = edit_with_provider_fields(text, "test", fields)?
+        assert(changed.len() == 1 && changed[0] == "api_key")
+        editt_tst_write(path, edited)?
+        assert(edit_remove_provider_key(path, "test")?)
+        let after_key = editt_tst_read(path)?
+        let cfg = toml.parse(after_key)?
+        assert(editt_tst_prov_str(cfg, "test", "api_key") == "")
+        assert(editt_tst_prov_str(cfg, "test", "api_key_env") == "")
+        assert(editt_tst_prov_str(cfg, "second", "api_key") == "keep2")
+        assert(editt_tst_prov_str(cfg, "other", "api_key") == "keep")
+        assert(after_key.contains("[prompt]\n${prompt_block}"))
+        assert(!edit_remove_provider_key(path, "test")?)
+
+        edit_set_default_model(path, "test/second")?
+        let after_def = editt_tst_read(path)?
+        assert(toml.parse(after_def)?.get_str("default_model") == .Some("test/second"))
+        assert(editt_tst_prov_str(toml.parse(after_def)?, "second", "api_key") == "keep2")
+        assert(after_def.contains("[prompt]\n${prompt_block}"))
+
+        edit_set_search(path, "searxng", Option.Some("http://localhost:8080"), Option.None)?
+        let after_search = editt_tst_read(path)?
+        assert(after_search.ends_with("\n[search]\nprovider = \"searxng\"\nurl = \"http://localhost:8080\"\n"))
+        assert(after_search.contains("[prompt]\n${prompt_block}"))
+
+        let conflict = "default_model = \"test/model\"\nsearch.provider = \"brave\"\n\n[ providers.test ]  # note\ntype = \"openai\"\n"
+        editt_tst_write(path, conflict)?
+        let err = editt_tst_err(try edit_set_search(path, "tavily", Option.None, Option.Some("tvly-key")))
+        assert(err.contains("would break the config"))
+        assert(editt_tst_read(path)? == conflict)
+    }
+}

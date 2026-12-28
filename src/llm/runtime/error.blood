@@ -1,0 +1,483 @@
+namespace killi.llm
+
+pub const LLMRT_LONGEST_WAIT_MS: u64 = 60000
+pub const LLMRT_MAX_WAIT_MS: u64 = 180000
+pub const LLMRT_MAX_ATTEMPTS: u64 = 10
+pub const LLMRT_TRANSPORT_ATTEMPTS: u64 = 3
+pub const LLMRT_HARD_ATTEMPTS: u64 = 20
+pub const LLMRT_EXCERPT_BYTES: u64 = 8192
+pub const LLMRT_QUOTA_RECHECK_MS: u64 = 30000
+
+@derive(Copy, Eq)
+pub enum LlmRtErrorKind {
+    Overflow,
+    Auth,
+    Quota,
+    RateLimited,
+    Media,
+    Refused,
+    Invalid,
+    Transport,
+    BadResponse,
+    Other,
+}
+
+pub struct LlmRtFailure {
+    pub kind: LlmRtErrorKind = .Other
+    pub status: Option<u64> = .None
+    pub retryable: bool = false
+    pub retry_after_ms: Option<u64> = .None
+    pub max_attempts: Option<u64> = .None
+    pub pre_stream: bool = false
+    pub message: str = ""
+}
+
+pub fn llmrt_failure_of(kind: LlmRtErrorKind, status: Option<u64>, retryable: bool, message: str) -> LlmRtFailure {
+    LlmRtFailure { kind: kind, status: status, retryable: retryable, message: message.clone() }
+}
+
+pub fn llmrt_retryable_status(status: u64) -> bool {
+    status == 408 || status == 409 || status == 425 || status == 429 || (status >= 500 && status <= 599)
+}
+
+pub fn llmrt_status_label(status: u64) -> str {
+    let reason = match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        402 => "Payment Required",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
+        422 => "Unprocessable Entity",
+        425 => "Too Early",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => ""
+    }
+    if reason.is_empty() { return std.text.show(status) }
+    "${status} ${reason}"
+}
+
+pub fn llmrt_truncate(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    let end = text.floor_char_boundary(max)
+    text[0..end].clone()
+}
+
+pub fn llmrt_is_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11 || b == 12
+}
+
+pub fn llmrt_collapse_ws(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    let n = s.len()
+    let first = true
+    while i < n {
+        while i < n && llmrt_is_space(s.byte(i)) { i += 1 }
+        let start = i
+        while i < n && !llmrt_is_space(s.byte(i)) { i += 1 }
+        if i > start {
+            if !first { out.push(" ") }
+            first = false
+            out.push(s[start..i])
+        }
+    }
+    out
+}
+
+pub fn llmrt_excerpt(body: str) -> str {
+    let raw: Vec<u8> = []
+    let tag = false
+    for i in 0..body.len() {
+        let b = body.byte(i)
+        if b == '<' {
+            tag = true
+        } else if b == '>' {
+            tag = false
+        } else if !tag {
+            raw.push(b)
+        }
+    }
+    llmrt_truncate(llmrt_collapse_ws(std.text.from_utf8_lossy(raw)), 500)
+}
+
+pub fn llmrt_body_excerpt(bytes: [u8]) -> str {
+    let n = if bytes.len() > LLMRT_EXCERPT_BYTES { LLMRT_EXCERPT_BYTES } else { bytes.len() }
+    let slice: Vec<u8> = []
+    for i in 0..n { slice.push(bytes[i]) }
+    let text = std.text.from_utf8_lossy(slice)
+    text.trim().clone()
+}
+
+pub fn llmrt_error_chain(parts: Vec<str>) -> str {
+    let out: str = ""
+    for p in parts {
+        if !p.trim().is_empty() {
+            if !out.is_empty() { out.push(": ") }
+            out.push(p)
+        }
+    }
+    out
+}
+
+priv fn llmrt_contains_any(lower: str, words: [str]) -> bool {
+    for w in words {
+        if lower.contains(w) { return true }
+    }
+    false
+}
+
+pub fn llmrt_has_word(lower: str, word: str) -> bool {
+    if word.is_empty() { return false }
+    let from: u64 = 0
+    while from < lower.len() {
+        let at = lower.find_from(word, from) ?? std.u64.MAX
+        if at == std.u64.MAX { return false }
+        let before_ok = if at == 0 { true } else { !std.text.is_ascii_alpha(lower.byte(at - 1)) }
+        let after = at + word.len()
+        while after < lower.len() && lower.byte(after) == 's' { after += 1 }
+        let after_ok = if after >= lower.len() { true } else { !std.text.is_ascii_alpha(lower.byte(after)) }
+        if before_ok && after_ok { return true }
+        from = at + 1
+    }
+    false
+}
+
+pub fn llmrt_spent_quota(text: str) -> bool {
+    let lower = std.text.lower(text)
+    llmrt_contains_any(lower, ["usage limit", "quota", "budget_exceeded", "budget has been exceeded", "reset at", "exceeded your current", "usage_limit_exceeded", "用量上限", "使用上限"])
+}
+
+priv fn llmrt_model_specific(lower: str) -> bool {
+    if lower.contains("模型不存在") { return true }
+    if lower.contains("invalid `signature` in `thinking` block") { return true }
+    if !lower.contains("model") { return false }
+    llmrt_contains_any(lower, ["not found", "not_found", "not exist", "unknown", "no such", "not supported", "unsupported", "not available", "invalid model"])
+}
+
+priv fn llmrt_out_of_credit(lower: str) -> bool {
+    llmrt_contains_any(lower, ["credit balance", "insufficient credit", "insufficient balance", "insufficient_balance", "余额不足", "billing", "payment required"])
+}
+
+priv fn llmrt_insufficient_quota(body: str) -> bool {
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return false }
+    let ev = killi.core.jget(v, "error")
+    let target = if ev is .Null { v.clone() } else { ev }
+    killi.core.jstr(target, "code") == "insufficient_quota" || killi.core.jstr(target, "type") == "insufficient_quota"
+}
+
+priv fn llmrt_overflow_words() -> Vec<str> {
+    ["context length", "context_length", "maximum context", "context window", "prompt is too long", "too many tokens", "input is too long", "context limit", "token limit", "maximum number of tokens", "exceeds the context", "request_too_large"]
+}
+
+priv fn llmrt_refusal_words() -> Vec<str> {
+    ["refusal", "content_filter", "content_policy", "content policy"]
+}
+
+priv fn llmrt_server_codes() -> Vec<str> {
+    ["server_error", "overloaded", "api_error", "timeout", "unavailable", "internal", "upstream", "gateway", "network"]
+}
+
+pub fn llmrt_classify(status: u64, retry_after_ms: Option<u64>, body: str) -> LlmRtFailure {
+    let lower = std.text.lower(body)
+    let quota = status == 429 && llmrt_spent_quota(body)
+    let too_long = match retry_after_ms {
+        .Some(w) => w > LLMRT_LONGEST_WAIT_MS,
+        .None => false
+    }
+    let kind: LlmRtErrorKind = if status == 429 && quota {
+        .Quota
+    } else if status == 429 {
+        .RateLimited
+    } else if (status == 400 || status == 403) && (llmrt_out_of_credit(lower) || llmrt_insufficient_quota(body)) {
+        .Quota
+    } else if status == 401 || status == 403 {
+        .Auth
+    } else if status == 402 {
+        .Quota
+    } else if (status == 400 || status == 413 || status == 422) && llmrt_contains_any(lower, llmrt_overflow_words()) {
+        .Overflow
+    } else if (status == 400 || status == 415) && (llmrt_has_word(lower, "image") || llmrt_has_word(lower, "media")) {
+        .Media
+    } else if (status == 400 || status == 422) && !llmrt_model_specific(lower) {
+        .Invalid
+    } else {
+        .Other
+    }
+    let retry_after: Option<u64> = if quota { Option.Some(retry_after_ms ?? LLMRT_QUOTA_RECHECK_MS) } else { retry_after_ms }
+    let message = if body.starts_with("<") {
+        "HTTP ${llmrt_status_label(status)}: ${llmrt_excerpt(body)}"
+    } else {
+        "HTTP ${llmrt_status_label(status)}: ${llmrt_truncate(body, 2000)}"
+    }
+    LlmRtFailure {
+        kind: kind,
+        status: .Some(status),
+        retryable: llmrt_retryable_status(status) && !too_long,
+        retry_after_ms: retry_after,
+        max_attempts: if quota { .Some(2) } else { .None },
+        pre_stream: true,
+        message: message
+    }
+}
+
+pub fn llmrt_classify_stream_error(code: Option<std.json.Value>, message: str) -> LlmRtFailure {
+    llmrt_classify_stream_status(.None, code, message)
+}
+
+pub fn llmrt_classify_stream_status(status_opt: Option<u64>, code_val: Option<std.json.Value>, message: str) -> LlmRtFailure {
+    let numbered: Option<u64> = .None
+    if code_val is .Some(cv) {
+        if cv.as_u64() is .Some(n) {
+            numbered = .Some(n)
+        } else if cv.as_str() is .Some(s) {
+            let t = s.trim()
+            if llmrt_all_digits(t) { numbered = llmrt_parse_u64_opt(t) }
+        }
+    }
+    let raw_status: Option<u64> = match status_opt {
+        .Some(s) => Option.Some(s),
+        .None => numbered
+    }
+    let status: Option<u64> = .None
+    if raw_status is .Some(s) {
+        if s >= 100 && s < 600 && s <= 65535 { status = .Some(s) }
+    }
+    let code: str = ""
+    if code_val is .Some(cv) {
+        if cv.as_str() is .Some(s) {
+            let t = s.trim()
+            if !llmrt_all_digits(t) { code = std.text.lower(t) }
+        }
+    }
+    let lower = std.text.lower(message)
+    let known_server = llmrt_contains_any(code, llmrt_server_codes())
+    let known_rate = code.contains("rate_limit")
+    let known_quota = llmrt_contains_any(code, ["usage_limit", "billing"])
+    let code_quota_text = llmrt_spent_quota(code)
+    let known_overflow = llmrt_contains_any(code, llmrt_overflow_words())
+    let known_refusal = llmrt_contains_any(code, llmrt_refusal_words())
+    let known_auth = llmrt_contains_any(code, ["authentication", "invalid_api_key", "permission"])
+    let known_invalid = code.contains("invalid_request")
+    let recognised = known_server || known_rate || known_invalid || known_quota || code_quota_text || known_overflow || known_refusal || known_auth
+    let heard = status is .None && !recognised
+    let is_429 = match status { .Some(s) => s == 429, .None => false }
+    let is_402 = match status { .Some(s) => s == 402, .None => false }
+    let is_401_403 = match status { .Some(s) => s == 401 || s == 403, .None => false }
+    let is_400_422 = match status { .Some(s) => s == 400 || s == 422, .None => false }
+    let is_400_413_422 = match status { .Some(s) => s == 400 || s == 413 || s == 422, .None => false }
+    let server_side = known_server || (match status { .Some(s) => s >= 500, .None => false })
+    let rate = known_rate || is_429 || (heard && llmrt_contains_any(lower, ["rate limit", "rate_limit", "too many requests", "速率限制"]))
+    let decision: (LlmRtErrorKind, bool) = if known_quota || code_quota_text || is_402 || ((heard || rate) && llmrt_spent_quota(lower)) || (!server_side && !rate && llmrt_out_of_credit(lower)) {
+        (.Quota, false)
+    } else if rate {
+        (.RateLimited, true)
+    } else if known_overflow || (!server_side && (status is .None || is_400_413_422) && llmrt_contains_any(lower, llmrt_overflow_words())) {
+        (.Overflow, false)
+    } else if known_refusal || (heard && llmrt_contains_any(lower, llmrt_refusal_words())) {
+        (.Refused, false)
+    } else if known_auth || is_401_403 || (heard && (lower.contains("invalid api key") || lower.contains("invalid_api_key"))) {
+        (.Auth, false)
+    } else if known_invalid || is_400_422 {
+        if llmrt_model_specific(lower) { (.Other, false) } else { (.Invalid, false) }
+    } else if server_side {
+        (.Other, true)
+    } else if status is .Some(s) {
+        (.Other, llmrt_retryable_status(s))
+    } else {
+        (.Other, code.is_empty())
+    }
+    LlmRtFailure { kind: decision.0, status: status, retryable: decision.1, message: message.clone() }
+}
+
+priv fn llmrt_parse_u64_opt(s: str) -> Option<u64> {
+    let v = std.num.parse_u64(s) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    Option.Some(v)
+}
+
+priv fn llmrt_all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+pub fn llmrt_backoff_ms(attempt: u64, seed: u64) -> u64 {
+    let shift: u64 = if attempt == 0 { 0 } else if attempt - 1 > 6 { 6 } else { attempt - 1 }
+    let raw: u64 = 500 * (1u64 << shift)
+    let base = if raw > 32000 { 32000 } else { raw }
+    let jitter = base * (seed % 26) / 100
+    base + jitter
+}
+
+pub fn llmrt_transport_failure(chain: str, fatal: bool, timeout: bool) -> LlmRtFailure {
+    LlmRtFailure {
+        kind: .Transport,
+        status: .None,
+        retryable: !fatal,
+        max_attempts: if !fatal && !timeout { .Some(LLMRT_TRANSPORT_ATTEMPTS) } else { .None },
+        message: "request failed: ${chain}"
+    }
+}
+
+pub fn llmrt_client_error_is_timeout(err: http.ClientError) -> bool {
+    match err {
+        .Request { kind, .. } => (match kind { .Timeout { .. } => true, _ => false }),
+        .Response { .. } => false
+    }
+}
+
+priv fn llmrt_client_error_is_fatal_transport(err: http.ClientError) -> bool {
+    match err {
+        .Request { kind, .. } => (match kind {
+            .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure | .BadRedirect { .. } => true,
+            .Tls { detail, .. } => std.text.lower(detail).contains("certificate"),
+            _ => false
+        }),
+        .Response { .. } => false
+    }
+}
+
+pub fn llmrt_classify_client_error(err: http.ClientError) -> LlmRtFailure {
+    match err {
+        .Request { .. } => {
+            let chain = http.ClientError.describe(err)
+            llmrt_transport_failure(chain, llmrt_client_error_is_fatal_transport(err), llmrt_client_error_is_timeout(err))
+        }
+        .Response { status, headers, body, .. } => {
+            let retry = llmrt_retry_after_ms(headers.get("retry-after-ms"), headers.get("retry-after"))
+            let text = llmrt_body_excerpt(body)
+            llmrt_classify(status.to_u64(), retry, text)
+        }
+    }
+}
+
+pub fn llmrt_retry_after_ms(ms_header: Option<str>, sec_header: Option<str>) -> Option<u64> {
+    if ms_header is .Some(ms_raw) {
+        if llmrt_parse_delay_ms(ms_raw, 1.0) is .Some(v) { return .Some(v) }
+    }
+    if sec_header is .Some(sec_raw) {
+        if llmrt_parse_delay_ms(sec_raw, 1000.0) is .Some(v) { return .Some(v) }
+    }
+    .None
+}
+
+priv fn llmrt_parse_delay_ms(raw: str, unit: f64) -> Option<u64> {
+    let v = std.num.parse_f64(raw.trim()) catch { std.Malformed { .. } => return .None }
+    let ms = v * unit
+    if !(ms >= 0.0) || ms > 1e15 { return .None }
+    .Some(ms.to_u64())
+}
+
+pub fn llmrt_redact_key(text: str, key: str) -> str {
+    if key.is_empty() { return text.clone() }
+    text.replace(key, "[redacted]")
+}
+
+pub fn llmrt_redact_secrets(reason: str) -> str {
+    let flat = llmrt_collapse_ws(reason)
+    let lower = std.text.ascii_lower_str(flat)
+    let keys = ["api_key", "apikey", "access_token"]
+    let out: str = ""
+    let cursor: u64 = 0
+    while cursor < flat.len() {
+        let b_hit = lower.find_from("bearer ", cursor) ?? std.u64.MAX
+        let has_hit = b_hit != std.u64.MAX
+        let hit_at = b_hit
+        let hit_len: u64 = 7
+        let is_key = false
+        for key in keys {
+            let from = cursor
+            while from < lower.len() {
+                let at = lower.find_from(key, from) ?? std.u64.MAX
+                if at == std.u64.MAX { break }
+                let i = at + key.len()
+                while i < lower.len() && (llmrt_is_space(lower.byte(i)) || lower.byte(i) == '"' || lower.byte(i) == '\'' || lower.byte(i) == '\\') { i += 1 }
+                if i < lower.len() && (lower.byte(i) == '=' || lower.byte(i) == ':') {
+                    if !has_hit || at < hit_at {
+                        has_hit = true
+                        hit_at = at
+                        hit_len = i - at
+                        is_key = true
+                    }
+                    break
+                }
+                from = at + key.len()
+            }
+        }
+        if !has_hit {
+            out.push(flat[cursor..])
+            break
+        }
+        let vstart = hit_at + hit_len
+        if is_key {
+            vstart += 1
+            while vstart < flat.len() && llmrt_is_space(flat.byte(vstart)) { vstart += 1 }
+            if vstart < flat.len() {
+                let b = flat.byte(vstart)
+                if b == '\\' && vstart + 1 < flat.len() && (flat.byte(vstart + 1) == '"' || flat.byte(vstart + 1) == '\'') {
+                    vstart += 2
+                } else if b == '"' || b == '\'' {
+                    vstart += 1
+                }
+            }
+        }
+        if vstart > flat.len() { vstart = flat.len() }
+        out.push(flat[cursor..vstart])
+        let vlen: u64 = 0
+        while vstart + vlen < flat.len() && llmrt_secret_byte(flat.byte(vstart + vlen)) { vlen += 1 }
+        if vlen == 0 {
+            cursor = vstart
+        } else {
+            out.push("[redacted]")
+            cursor = vstart + vlen
+        }
+    }
+    out
+}
+
+priv fn llmrt_secret_byte(b: u8) -> bool {
+    std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' || b == '%' || b == '+' || b == '/' || b == '='
+}
+
+pub fn llmrt_shares_cooldown(f: LlmRtFailure) -> bool {
+    f.kind == .RateLimited || (match f.status { .Some(s) => s == 429, .None => false })
+}
+
+pub fn llmrt_failure_to_error(f: LlmRtFailure) -> killi.core.Error {
+    match f.status {
+        .Some(s) => {
+            let msg = f.message.clone()
+            let stripped = if msg.starts_with("HTTP ") {
+                let pos = msg.find(": ") ?? std.u64.MAX
+                if pos != std.u64.MAX && pos < 32 { msg[pos + 2..].clone() } else { msg }
+            } else { msg }
+            return killi.core.Error.http(s, stripped)
+        }
+        .None => {}
+    }
+    match f.kind {
+        .Refused => .Refused { msg: f.message.clone() },
+        .Invalid | .Media => .Invalid { msg: f.message.clone() },
+        _ => .Io { msg: f.message.clone() }
+    }
+}
+
+pub fn llmrt_provider_error_display(message: str, attempts: u64, advice: str) -> str {
+    "${message} (after ${attempts} attempt(s))${advice}"
+}

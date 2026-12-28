@@ -1,0 +1,96 @@
+namespace killi.tools
+
+pub fn tloc_image_type(path: str) -> Option<str> {
+    let slash = path.rfind("/") ?? std.u64.MAX
+    let base_from = if slash == std.u64.MAX { 0 } else { slash + 1 }
+    let dot = path.rfind(".") ?? std.u64.MAX
+    if dot == std.u64.MAX || dot <= base_from { return .None }
+    let ext = std.text.ascii_lower_str(path[dot + 1..].clone())
+    if ext == "png" { return .Some("image/png") }
+    if ext == "jpg" || ext == "jpeg" { return .Some("image/jpeg") }
+    if ext == "gif" { return .Some("image/gif") }
+    if ext == "webp" { return .Some("image/webp") }
+    .None
+}
+
+fn tloc_detected_kind(head: [u8]) -> str {
+    if head.len() >= 4 && head[0].to_u64() == 137 && head[1].to_u64() == 80 && head[2].to_u64() == 78 && head[3].to_u64() == 71 { return "PNG" }
+    if head.len() >= 3 && head[0].to_u64() == 255 && head[1].to_u64() == 216 && head[2].to_u64() == 255 { return "JPEG" }
+    if head.len() >= 4 && head[0].to_u64() == 71 && head[1].to_u64() == 73 && head[2].to_u64() == 70 && head[3].to_u64() == 56 { return "GIF" }
+    if head.len() >= 12 && head[0].to_u64() == 82 && head[1].to_u64() == 73 && head[2].to_u64() == 70 && head[3].to_u64() == 70 && head[8].to_u64() == 87 && head[9].to_u64() == 69 && head[10].to_u64() == 66 && head[11].to_u64() == 80 {
+        return "WebP"
+    }
+    ""
+}
+
+fn tloc_magic_error(name: str, head: [u8], media_type: str) -> str {
+    let expected = if media_type == "image/png" {
+        "PNG"
+    } else if media_type == "image/jpeg" {
+        "JPEG"
+    } else if media_type == "image/gif" {
+        "GIF"
+    } else if media_type == "image/webp" {
+        "WebP"
+    } else {
+        ""
+    }
+    if expected.is_empty() { return "" }
+    let head_str = std.text.from_utf8_lossy(head)
+    if head_str.starts_with("version https://git-lfs") {
+        return "${name} is a Git LFS pointer, not the image itself; fetch it with `git lfs pull` and try again."
+    }
+    let found = tloc_detected_kind(head)
+    if !found.is_empty() {
+        if found == expected { return "" }
+        return "${name} claims to be ${media_type} but its bytes look like ${found}; rename it or save it in the right format."
+    }
+    let all_text = tloc_all_ascii_text(head)
+    if all_text {
+        return "${name} claims to be ${media_type} but its contents look like text; save it in the right format or fix the extension."
+    }
+    "${name} claims to be ${media_type} but its magic bytes don't match; save it in the right format or fix the extension."
+}
+
+fn tloc_all_ascii_text(head: [u8]) -> bool {
+    for b in head {
+        let v = b.to_u64()
+        if (v >= 33 && v <= 126) || v == 32 || v == 9 || v == 10 || v == 12 || v == 13 {
+            continue
+        }
+        return false
+    }
+    true
+}
+
+pub fn tloc_image_data_url(name: str, full: str, media_type: str) -> Result<(str, u64), str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(full) catch {
+        std.sys.IoError { .. } => return .Err("Could not read ${name}: I/O error"),
+    }
+    let head_n = if bytes.len() < 256 { bytes.len() } else { 256 }
+    let msg = tloc_magic_error(name, bytes[0..head_n], media_type)
+    if !msg.is_empty() { return .Err(msg) }
+    let size = bytes.len()
+    if size > 4 * 1024 * 1024 && size > 500 * 1024 {
+        return .Err("${name} (${size / 1024} KB) could not be shrunk and is too large to send whole; shrink it with bash first (e.g. `convert big.png -resize '1568x1568>' small.jpg`) and read that.")
+    }
+    let b64 = std.enc.base64_str(bytes, std.enc.Base64.Standard)
+    .Ok(("data:${media_type};base64,${b64}", size))
+}
+
+pub fn tloc_read_image(ctx: killi.core.ToolContext, path: str, full: str, media_type: str) -> killi.core.ToolOutput needs { std.sys.Fs } {
+    if !ctx.images {
+        return tloc_err("${path} is an image, and this model can't see images.")
+    }
+    match tloc_image_data_url(path, full, media_type) {
+        .Ok(pair) => {
+            let url = pair.0
+            let size = pair.1
+            let mut_out = killi.core.ToolOutput.ok("${path} is an image (${size / 1024} KB); it is attached below.")
+            mut_out.brief = "image, ${size / 1024} KB"
+            mut_out.image = .Some(url)
+            mut_out
+        },
+        .Err(why) => tloc_err(why),
+    }
+}

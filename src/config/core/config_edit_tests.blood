@@ -1,0 +1,270 @@
+namespace killi.config
+
+test "with_provider_fields replaces in place and merges tables" {
+    let text = "# top\n[providers.p]  # mine\ntype = \"openai\"\ntool_names.bash = \"old\"\ntool_names.keep = \"mine\"\napi_key_env = \"P_KEY\"\n\n# next\n[providers.q]\ntype = \"openai\"\napi_key = \"q\"\n"
+    let tool_map = toml.parse("bash = \"run_command\"")?
+    let fields: Map<str, toml.Value> = Map.new()
+    fields.insert("type", .Str { v: "openai_responses" })
+    fields.insert("tool_names", tool_map)
+    fields.insert("api_key", .Str { v: "new" })
+    let (out, changed) = with_provider_fields(text, "p", fields)?
+    assert changed == ["api_key", "tool_names", "type"]
+    assert out == "# top\n[providers.p]  # mine\ntype = \"openai_responses\"\ntool_names = { bash = \"run_command\", keep = \"mine\" }\napi_key = \"new\"\n\n# next\n[providers.q]\ntype = \"openai\"\napi_key = \"q\"\n"
+
+    let (again, none) = with_provider_fields(out, "p", fields)?
+    assert again == out
+    assert none.is_empty()
+}
+
+test "with_provider_fields adds new field and collapses key pair" {
+    let text = "[providers.p]\ntype = \"openai\"\napi_key = \"same\"\napi_key_env = \"P_KEY\"\n"
+    let fields: Map<str, toml.Value> = Map.new()
+    fields.insert("api_key", .Str { v: "same" })
+    fields.insert("session_header", .Str { v: "x-session" })
+    let (out, changed) = with_provider_fields(text, "p", fields)?
+    assert changed == ["api_key", "session_header"]
+    assert out == "[providers.p]\nsession_header = \"x-session\"\ntype = \"openai\"\napi_key = \"same\"\n"
+
+    let msg = try {
+        let _ = with_provider_fields("providers.p.type = \"openai\"\n", "p", fields)?
+        "ok"
+    } catch { e => e.message() }
+    assert msg.contains("no [providers.p] table")
+}
+
+test "with_model_field replaces multiline value whole" {
+    let source = "[providers.test]\ntype = \"openai\"\napi_key = \"k\"\n[models.\"test/m\"]\nprovider = \"test\"\nmodel = \"m\"\ncapabilities = [\n  \"image_in\",\n  \"tool_use\",\n]\ndefault_effort = \"high\"\n"
+    let updated = with_model_field(source, "test/m", "capabilities", .Array { items: [.Str { v: "thinking" }] })?
+    assert updated.contains("capabilities = [\"thinking\"]")
+    assert updated.contains("default_effort = \"high\"")
+    assert !updated.contains("\"tool_use\",")
+}
+
+test "set verbosity and mode migrate legacy lines exactly" {
+    provide { std.sys.MemFs } {
+        let p = "/cfg.toml"
+        std.sys.Fs.write(p, std.bytes.of_str("[agent]\nswarm = true\n"))?
+        set_verbosity(p, .UltraConcise)?
+        set_verbosity(p, .Normal)?
+        assert std.sys.Fs.read_text(p)? == "[agent]\nverbosity = \"normal\"\nswarm = true\n"
+
+        std.sys.Fs.write(p, std.bytes.of_str("[agent]\nmode = \"ultra-concise\"\nswarm = true\n"))?
+        set_verbosity(p, .Normal)?
+        assert std.sys.Fs.read_text(p)? == "[agent]\nverbosity = \"normal\"\nswarm = true\n"
+
+        std.sys.Fs.write(p, std.bytes.of_str("[agent]\nmode = \"ultra-concise\"\nswarm = true\n"))?
+        set_mode(p, .Orchestrate)?
+        assert std.sys.Fs.read_text(p)? == "[agent]\nverbosity = \"ultra-concise\"\nmode = \"orchestrate\"\nswarm = true\n"
+        set_mode(p, .Focus)?
+        assert std.sys.Fs.read_text(p)? == "[agent]\nverbosity = \"ultra-concise\"\nswarm = true\n"
+        let c = parse_toml_config(std.sys.Fs.read_text(p)?)?
+        assert agent_verbosity(c.agent) == .UltraConcise
+        assert agent_mode(c.agent) == .Focus
+
+        std.sys.Fs.write(p, std.bytes.of_str("[agent]\nmode = \"normal\"\n"))?
+        set_mode(p, .Focus)?
+        assert std.sys.Fs.read_text(p)? == "[agent]\nverbosity = \"normal\"\n"
+    }
+}
+
+test "swarm and swarm parallel edit in place and keep comments" {
+    provide { std.sys.MemFs } {
+        let p = "/swarm.toml"
+        std.sys.Fs.write(p, std.bytes.of_str("# my config\n\n[agent]\nswarm = true\npeers = false # keep\n"))?
+        set_swarm(p, false)?
+        let t1 = std.sys.Fs.read_text(p)?
+        assert t1.contains("# my config")
+        assert t1.contains("swarm = false")
+        assert t1.contains("peers = false # keep")
+        set_swarm_parallel(p, 16)?
+        let c = parse_toml_config(std.sys.Fs.read_text(p)?)?
+        assert c.agent.swarm_parallel == .Some(16)
+        assert c.agent.swarm == .Some(false)
+        set_swarm(p, true)?
+        assert std.sys.Fs.read_text(p)?.contains("swarm_parallel = 16")
+
+        let bare = "/bare.toml"
+        std.sys.Fs.write(bare, std.bytes.of_str("default_model = \"test/model\"\n"))?
+        set_swarm(bare, false)?
+        assert std.sys.Fs.read_text(bare)?.contains("[agent]\nswarm = false")
+    }
+}
+
+test "remove provider key and ui theme and search" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/h")])?) } {
+        let p = "/uk.toml"
+        std.sys.Fs.write(p, std.bytes.of_str("# mine\n[providers.go]\ntype = \"openai\"\napi_key = \"secret\"\nbase_url = \"u\"\n\n[providers.other]\ntype = \"openai\"\napi_key = \"keep\"\n"))?
+        assert remove_provider_key(p, "go")?
+        let t = std.sys.Fs.read_text(p)?
+        assert !t.contains("secret")
+        assert t.contains("keep") && t.contains("base_url = \"u\"") && t.contains("# mine")
+        assert !remove_provider_key(p, "go")?
+
+        let ui = "/ui.toml"
+        std.sys.Fs.write(ui, std.bytes.of_str("# my config\ndefault_model = \"test/model\"\n\n[ui]\ntheme = \"dark\"\nfullscreen = true\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n"))?
+        set_ui_theme(ui, "batman")?
+        let tu = std.sys.Fs.read_text(ui)?
+        assert tu.starts_with("# my config")
+        assert tu.contains("fullscreen = true")
+        assert !tu.contains("\"dark\"")
+        assert parse_toml_config(tu)?.ui_theme == .Some("batman")
+
+        std.sys.Fs.write(ui, std.bytes.of_str("ui.theme = \"light\"\ndefault_model = \"test/model\"\n"))?
+        set_ui_theme(ui, "iced-coffee")?
+        assert parse_toml_config(std.sys.Fs.read_text(ui)?)?.ui_theme == .Some("iced-coffee")
+
+        let sp = "/search.toml"
+        std.sys.Fs.write(sp, std.bytes.of_str("# my config\ndefault_model = \"test/model\"\n\n[search]\nprovider = \"tavily\"\napi_key_env = \"TAVILY_KEY\"\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n"))?
+        set_search(sp, "searxng", .Some("http://localhost:8080"), .None)?
+        let ts = std.sys.Fs.read_text(sp)?
+        assert ts.contains("[search]\nprovider = \"searxng\"\nurl = \"http://localhost:8080\"")
+        assert !ts.contains("TAVILY_KEY")
+
+        let dotted = "/dotted.toml"
+        let original = "default_model = \"test/model\"\nsearch.provider = \"brave\"\n\n[ providers.test ]  # note\ntype = \"openai\"\n"
+        std.sys.Fs.write(dotted, std.bytes.of_str(original))?
+        let msg = try {
+            set_search(dotted, "tavily", .None, .Some("tvly-key"))?
+            "ok"
+        } catch { e => e.message() }
+        assert msg.contains("would break the config")
+        assert std.sys.Fs.read_text(dotted)? == original
+    }
+}
+
+test "remove models handles keep, default and refusal" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/h")])?) } {
+        let p = "/rm.toml"
+        std.sys.Fs.write(p, std.bytes.of_str("# my config\ndefault_model = \"zai/glm-5.3\"\n\n[providers.zai]\ntype = \"openai\"\napi_key = \"k\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n# keep\n[models.\"zai/glm-5.3\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\n\n# stale\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n\n# served\n[models.\"go/kept\"]\nprovider = \"go\"\nmodel = \"kept\"\n"))?
+        let dropped = remove_models(p, "go", ["go/kept"])?
+        assert dropped == ["go/gone"]
+        let t = std.sys.Fs.read_text(p)?
+        let c = parse_toml_config(t)?
+        assert c.models.contains("go/kept")
+        assert !c.models.contains("go/gone")
+        assert c.models.contains("zai/glm-5.3")
+        assert t.contains("# keep")
+        assert t.contains("\n\n# served\n[models.\"go/kept\"]")
+
+        let p2 = "/rm2.toml"
+        std.sys.Fs.write(p2, std.bytes.of_str("default_model = \"zai/fast\"\n\n[providers.zai]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"zai/fast\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\nmax_context_size = 123456\n\n[models.\"zai/hidden\"]\nprovider = \"zai\"\nmodel = \"glm-5.3\"\n\n[models.\"zai/old\"]\nprovider = \"zai\"\nmodel = \"glm-4.5\"\n\n[models_filter.zai]\nexclude = [\"zai/hidden\"]\n"))?
+        let cfg2 = load_from(p2)?
+        assert kept_models(cfg2, "zai", ["glm-5.3"]) == ["zai/fast"]
+        let dropped2 = remove_models(p2, "zai", kept_models(cfg2, "zai", ["glm-5.3"]))?
+        assert dropped2 == ["zai/hidden", "zai/old"]
+        let cfg2_after = load_from(p2)?
+        assert cfg2_after.default_model == .Some("zai/fast")
+        assert cfg2_after.models.get("zai/fast")?.max_context_size == .Some(123456)
+
+        let p3 = "/rm3.toml"
+        std.sys.Fs.write(p3, std.bytes.of_str("default_model = \"go/gone\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n\n[models.\"go/kept\"]\nprovider = \"go\"\nmodel = \"kept\"\n"))?
+        remove_models(p3, "go", ["go/kept"])?
+        assert load_from(p3)?.default_model == .Some("go/kept")
+
+        let p4 = "/rm4.toml"
+        let original = "default_model = \"go/gone\"\n\n[providers.go]\ntype = \"openai\"\napi_key = \"k\"\n\n[models.\"go/gone\"]\nprovider = \"go\"\nmodel = \"gone\"\n"
+        std.sys.Fs.write(p4, std.bytes.of_str(original))?
+        let msg = try {
+            let _ = remove_models(p4, "go", [])?
+            "ok"
+        } catch { e => e.message() }
+        assert msg.contains("default_model")
+        assert std.sys.Fs.read_text(p4)? == original
+    }
+}
+
+test "set default model, backup, advisor and effort" {
+    provide { std.sys.MemFs } {
+        let p = "/dm.toml"
+        std.sys.Fs.write(p, std.bytes.of_str("default_model = \"a/b\"\nproviders.p.type = \"openai\"\n\n[models.\"test/model\"]\nprovider = \"test\"\nmodel = \"model\"\n"))?
+        set_default_model(p, "test/model")?
+        assert load_from(p)?.default_model == .Some("test/model")
+        set_backup_model(p, .Some("p/b"))?
+        assert load_from(p)?.backup_model == .Some("p/b")
+        set_backup_model(p, .None)?
+        assert load_from(p)?.backup_model.is_none()
+        set_advisor_model(p, .Some("p/adv"))?
+        assert load_from(p)?.advisor_model == .Some("p/adv")
+        set_model_effort(p, "test/model", "high")?
+        assert parse_toml_config(std.sys.Fs.read_text(p)?)?.models.get("test/model")?.default_effort == .Some("high")
+    }
+}
+
+test "load, load_from, load_from settings hooks, last and save choice, config init" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/home/u")])?) } {
+        let missing = try {
+            let _ = load()?
+            "ok"
+        } catch { e => e.message() }
+        assert missing.contains("no config yet at /home/u/.killi/config.toml")
+        assert missing.contains("killi init")
+
+        let home_cfg = "/home/u/.killi/config.toml"
+        std.sys.Fs.make_dir_all("/home/u/.killi")?
+        std.sys.Fs.write(home_cfg, std.bytes.of_str("default_model = \"p/m\"\n[providers.p]\ntype = \"openai\"\napi_key = \"k\"\n[models.\"p/m\"]\nprovider = \"p\"\nmodel = \"m\"\n[hooks]\nPreToolUse = [{ command = \"one\" }]\n"))?
+        std.sys.Fs.write("/home/u/.killi/settings.json", std.bytes.of_str("{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"two\",\"timeout\":5},{\"type\":\"prompt\",\"command\":\"skip\"},{\"command\":\"   \"}]}]}}"))?
+        let cfg = load()?
+        assert cfg.default_model == .Some("p/m")
+        let pret = killi.core.jget(cfg.hooks, "PreToolUse")
+        assert pret.len() == 2
+
+        std.sys.Fs.write(home_cfg, std.bytes.of_str("invalid = ["))?
+        let bad = try {
+            let _ = load()?
+            "ok"
+        } catch { e => e.message() }
+        assert bad.contains("invalid config in /home/u/.killi/config.toml")
+
+        assert last_choice() is .None
+        save_choice("p/m")
+        assert last_choice() == .Some("p/m")
+        save_choice("anthropic/claude")
+        assert last_choice() == .Some("anthropic/claude")
+
+        let custom = "/elsewhere.toml"
+        std.sys.Fs.write(custom, std.bytes.of_str("default_model = \"x/y\"\n"))?
+        assert load_from(custom)?.default_model == .Some("x/y")
+        let missing_lf = try {
+            let _ = load_from("/nope.toml")?
+            "ok"
+        } catch { e => e.message() }
+        assert missing_lf.contains("could not read")
+
+    }
+}
+
+test "add_models persists and appends prompt section on first write" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/home/u")])?) } {
+        let added = add_models(anthropic_additions("sk-ant-1"))?
+        assert added.provider == "anthropic"
+        assert added.aliases == ["anthropic/claude-sonnet-5-5"]
+        assert added.starts_on == .Some("anthropic/claude-sonnet-5-5")
+        let rep = added.report()
+        assert rep.contains("Added to /home/u/.killi/config.toml")
+        let text = std.sys.Fs.read_text("/home/u/.killi/config.toml")?
+        assert text.contains("[prompt]\nsystem = '''")
+        let cfg = load()?
+        assert cfg.default_model == .Some("anthropic/claude-sonnet-5-5")
+        assert (resolve_default(cfg)?).api_key == "sk-ant-1"
+    }
+}
+
+test "config init writes template and appends prompt" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/home/u")])?) } {
+        config_init()?
+        let home_cfg = "/home/u/.killi/config.toml"
+        assert std.sys.Fs.exists(home_cfg)?
+        let c1 = load()?
+        assert c1.prompt_system == .Some(killi.core.SYSTEM_PROMPT)
+        let second_init = try {
+            config_init()?
+            "ok"
+        } catch { e => e.message() }
+        assert second_init.contains("already exists and has a [prompt] table")
+
+        std.sys.Fs.write(home_cfg, std.bytes.of_str("default_model = \"p/m\""))?
+        config_init()?
+        assert load()?.prompt_system == .Some(killi.core.SYSTEM_PROMPT)
+        assert load()?.default_model == .Some("p/m")
+    }
+}

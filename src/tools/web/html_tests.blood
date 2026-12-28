@@ -1,0 +1,30 @@
+namespace killi.tools
+
+test "webx html readable basics" {
+    let html = r#"<html><head><title>Notes</title></head><body>
+            <nav><a href="/">Home</a> <a href="/about">About</a></nav>
+            <article><h1>Ring buffers</h1><p>A ring buffer keeps the newest items and drops the oldest
+            once it is full. It is useful for logs, metrics and audio, where only recent data matters
+            and memory must stay bounded. This paragraph is long enough to count as content.</p>
+            <p>Writes wrap around to the start of the storage.</p></article>
+        <footer>Copyright</footer></body></html>"#
+    let text = readable_text(html, "https://example.test/notes")
+    assert text.starts_with("# Notes")
+    assert text.contains("A ring buffer keeps the newest items")
+    assert !text.contains("Copyright")
+
+    let html2 = r##"<html><head><title>Home</title></head><body><nav>
+            <a href="/timetable/">Timetable</a> <a href="https://other.test/x">Other</a>
+            <a href="#top">Top</a> <a href="/timetable/">Again</a></nav>
+        <p>Welcome.</p></body></html>"##
+    let t2 = readable_text(html2, "https://example.test/")
+    assert t2.contains("[Timetable](https://example.test/timetable/)")
+    assert t2.contains("[Other](https://other.test/x)")
+    assert !t2.contains("- [Top]")
+    assert std.text.count(t2, "- [Timetable]") == 1
+
+    assert webx_html_title("<html><head><title>404 Not Found</title></head><body><h1>Not Found</h1></body></html>") == .Some("404 Not Found")
+    assert webx_html_title("<p>none</p>") == .None
+    assert webx_plain("<p>A &amp; B&nbsp;<b>x</b></p>") == "A & B x"
+    assert webx_resolve_url("https://example.test/a/b/", "../c?q=1") == .Some("https://example.test/a/c?q=1")
+}

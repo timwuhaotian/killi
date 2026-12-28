@@ -1,0 +1,101 @@
+namespace killi.llm
+
+priv fn wire_has_new_image(messages: Vec<std.json.Value>) -> bool {
+    let start: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= messages.len() { break }
+        if killi.core.jrole(messages[i]) == "assistant" { start = i + 1 }
+        continue(i + 1)
+    }
+    loop (i: u64 = start) {
+        if i >= messages.len() { break }
+        let c = killi.core.jget(messages[i], "content")
+        if c.is_array() {
+            loop (j: u64 = 0) {
+                if j >= c.len() { break }
+                if killi.core.jstr(c.at(j) ?? std.json.Value.Null, "type") == "image_url" { return true }
+                continue(j + 1)
+            }
+        }
+        continue(i + 1)
+    }
+    false
+}
+
+priv fn wire_validate_request(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>) fails { killi.core.Error } {
+    let thinking_off = model.thinking is .Off
+    if !thinking_off && !model.capabilities.thinking {
+        fail killi.core.Error.invalid("model `${model.alias}` does not support thinking; use effort off")
+    }
+    if thinking_off && model.capabilities.always_thinking {
+        fail killi.core.Error.invalid("model `${model.alias}` is always thinking; effort off is unavailable")
+    }
+    if tools.len() > 0 && !model.capabilities.tool_use {
+        fail killi.core.Error.invalid("model `${model.alias}` does not support tool use")
+    }
+    if !model.capabilities.image_in && wire_has_new_image(messages) {
+        fail killi.core.Error.invalid("model `${model.alias}` does not support image input; remove the new attachment or switch models")
+    }
+}
+
+pub fn endpoint_url(model: killi.core.ResolvedModel) -> str {
+    match model.protocol {
+        .OpenAi => "${model.base_url}/chat/completions",
+        .Anthropic => "${model.base_url}/v1/messages",
+        .Responses => "${model.base_url}/responses",
+        .CommandCode => "${model.base_url}/alpha/generate",
+    }
+}
+
+pub fn header_pairs(model: killi.core.ResolvedModel, stream: bool) -> Vec<(str, str)> {
+    let _ = stream
+    let out: Vec<(str, str)> = []
+    match model.protocol {
+        .OpenAi => {
+            out.push(("authorization", "Bearer ${model.api_key}"))
+            out.push(("content-type", "application/json"))
+        },
+        .Anthropic => {
+            out.push(("x-api-key", model.api_key.clone()))
+            out.push(("anthropic-version", "2023-06-01"))
+            out.push(("content-type", "application/json"))
+            if wire_anthropic_budget(model) && !(model.thinking is .Off) {
+                out.push(("anthropic-beta", "interleaved-thinking-2025-05-14"))
+            }
+        },
+        .Responses => {
+            out.push(("content-type", "application/json"))
+            if model.plan is .None { out.push(("authorization", "Bearer ${model.api_key}")) }
+        },
+        .CommandCode => {
+            let thread = wire_cc_thread_id(model.alias)
+            out.push(("authorization", "Bearer ${model.api_key}"))
+            out.push(("content-type", "application/json"))
+            out.push(("user-agent", "cli"))
+            out.push(("x-command-code-version", WIRE_CC_VERSION))
+            out.push(("x-cli-environment", "production"))
+            out.push(("x-project-slug", "private-killi"))
+            out.push(("x-taste-learning", "false"))
+            out.push(("x-session-id", thread))
+            out.push(("traceparent", wire_cc_traceparent(model.alias)))
+        },
+    }
+    if model.protocol != .CommandCode { out.push(("user-agent", WIRE_USER_AGENT)) }
+    for key in model.headers.keys() {
+        out.push((key.clone(), model.headers.get(key) ?? ""))
+    }
+    if model.session_header is .Some(sh) { out.push((sh.clone(), model.alias.clone())) }
+    out
+}
+
+pub fn encode_request(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, stream: bool) -> str fails { killi.core.Error } {
+    wire_validate_request(model, messages, tools)?
+    let cache_key = if model.alias.is_empty() { model.model.clone() } else { model.alias.clone() }
+    let body = match model.protocol {
+        .OpenAi => wire_openai_body(model, messages, tools, stream, cache_key),
+        .Anthropic => wire_anthropic_body(model, messages, tools, stream),
+        .Responses => wire_responses_body(model, messages, tools, stream, cache_key),
+        .CommandCode => wire_commandcode_body(model, messages, tools, stream, cache_key),
+    }
+    std.json.encode(body)
+}

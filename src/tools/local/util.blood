@@ -1,0 +1,313 @@
+namespace killi.tools
+
+pub const LOCAL_MAX_LINES: u64 = 2000
+pub const LOCAL_MAX_BYTES: u64 = 51200
+pub const LOCAL_MAX_READ: u64 = 10485760
+
+pub fn tloc_truncate(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes { return s.clone() }
+    s[0..s.floor_char_boundary(max_bytes)].clone()
+}
+
+pub fn tloc_err(text: str) -> killi.core.ToolOutput {
+    let first = text.lines().get(0) ?? ""
+    let short = tloc_truncate(first, 80)
+    let brief = if short.len() == first.len() {
+        short
+    } else {
+        let sp = s_rfind_space(short)
+        let head = if sp == std.u64.MAX { short.clone() } else { short[0..sp].clone() }
+        "${head}…"
+    }
+    killi.core.ToolOutput { text: text.clone(), is_error: true, brief }
+}
+
+fn s_rfind_space(s: str) -> u64 {
+    std.text.rfind(s, " ") catch { std.NotFound { .. } => std.u64.MAX }
+}
+
+pub fn tloc_ok(text: str) -> killi.core.ToolOutput {
+    killi.core.ToolOutput { text: text.clone(), is_error: false }
+}
+
+pub fn tloc_get_opt(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let got = v.get(key) catch { std.NotFound { .. } => return .None }
+    .Some(got)
+}
+
+pub fn tloc_uint(args: std.json.Value, key: str) -> Option<u64> {
+    let v = killi.core.jget(args, key)
+    if v.is_number() { return v.as_u64() }
+    if v.as_str() is .Some(s) {
+        let t = std.text.trim(s)
+        let n = std.text.parse_u64(t) catch {
+            std.Malformed { .. } => return .None,
+            std.Overflow { .. } => return .None,
+        }
+        return .Some(n)
+    }
+    .None
+}
+
+pub fn tloc_count(n: u64, noun: str) -> str {
+    let plural = if n == 1 { "" } else { "s" }
+    "${n} ${noun}${plural}"
+}
+
+pub fn tloc_split_terminator_nl(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.is_empty() { return out }
+    let n = s.len()
+    let end = if s.ends_with("\n") { n - 1 } else { n }
+    let nl: u8 = 10
+    let start: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= end { break }
+        if s.byte(i) == nl {
+            out.push(s[start..i].clone())
+            start = i + 1
+        }
+        continue(i + 1)
+    }
+    out.push(s[start..end].clone())
+    out
+}
+
+pub fn tloc_rust_lines(s: str) -> Vec<str> {
+    if s.is_empty() { return [] }
+    let raw = tloc_split_terminator_nl(s)
+    let out: Vec<str> = []
+    for line in raw {
+        let body = if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.clone() }
+        out.push(body)
+    }
+    out
+}
+
+pub fn tloc_split_inclusive_nl(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = s.len()
+    let start: u64 = 0
+    let nl: u8 = 10
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        if s.byte(i) == nl {
+            out.push(s[start..i + 1].clone())
+            start = i + 1
+        }
+        continue(i + 1)
+    }
+    if start < n { out.push(s[start..n].clone()) }
+    out
+}
+
+pub fn tloc_char_width_at(s: str, i: u64) -> u64 {
+    let b: u64 = s.byte(i).to_u64()
+    if b < 0x80 { return 1 }
+    if b & 0xE0 == 0xC0 { return 2 }
+    if b & 0xF0 == 0xE0 { return 3 }
+    if b & 0xF8 == 0xF0 { return 4 }
+    1
+}
+
+pub fn tloc_cp_at(s: str, i: u64) -> (u64, u64) {
+    let b0: u64 = s.byte(i).to_u64()
+    let w = tloc_char_width_at(s, i)
+    if w == 1 { return (b0, 1) }
+    if w == 2 && i + 1 < s.len() {
+        let b1 = s.byte(i + 1).to_u64() & 63
+        return ((b0 & 31) * 64 + b1, 2)
+    }
+    if w == 3 && i + 2 < s.len() {
+        let b1 = s.byte(i + 1).to_u64() & 63
+        let b2 = s.byte(i + 2).to_u64() & 63
+        return ((b0 & 15) * 4096 + b1 * 64 + b2, 3)
+    }
+    if w == 4 && i + 3 < s.len() {
+        let b1 = s.byte(i + 1).to_u64() & 63
+        let b2 = s.byte(i + 2).to_u64() & 63
+        let b3 = s.byte(i + 3).to_u64() & 63
+        return ((b0 & 7) * 262144 + b1 * 4096 + b2 * 64 + b3, 4)
+    }
+    (b0, w)
+}
+
+pub fn tloc_chars_u64(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = s.len()
+    loop (i: u64 = 0) {
+        if i >= n { break out }
+        let (cp, w) = tloc_cp_at(s, i)
+        out.push(cp)
+        continue(i + w)
+    }
+}
+
+pub fn tloc_chars_u64_slice(cps: Vec<u64>, from: u64, to: u64) -> str {
+    let b = std.text.Builder.new()
+    loop (i: u64 = from) {
+        if i >= to || i >= cps.len() { break }
+        tloc_push_cp(mut b, cps[i])
+        continue(i + 1)
+    }
+    b.to_str()
+}
+
+fn tloc_push_cp(mut b: std.text.Builder, cp: u64) {
+    let c1: u8 = 128
+    let c2: u8 = 192
+    let c3: u8 = 224
+    let c4: u8 = 240
+    if cp < 0x80 {
+        b.push_byte(cp.to_u8())
+    } else if cp < 0x800 {
+        b.push_byte(c2 | ((cp / 64) & 31).to_u8())
+        b.push_byte(c1 | (cp & 63).to_u8())
+    } else if cp < 0x10000 {
+        b.push_byte(c3 | ((cp / 4096) & 15).to_u8())
+        b.push_byte(c1 | ((cp / 64) & 63).to_u8())
+        b.push_byte(c1 | (cp & 63).to_u8())
+    } else {
+        b.push_byte(c4 | ((cp / 262144) & 7).to_u8())
+        b.push_byte(c1 | ((cp / 4096) & 63).to_u8())
+        b.push_byte(c1 | ((cp / 64) & 63).to_u8())
+        b.push_byte(c1 | (cp & 63).to_u8())
+    }
+}
+
+pub fn tloc_is_binary(bytes: [u8]) -> bool {
+    let n = if bytes.len() < 8000 { bytes.len() } else { 8000 }
+    let zero: u8 = 0
+    loop (i: u64 = 0) {
+        if i >= n { break false }
+        if bytes[i] == zero { break true }
+        continue(i + 1)
+    }
+}
+
+pub fn tloc_resolve(cwd: str, path: str) -> str needs { std.sys.Env } {
+    let expanded = if path.starts_with("~/") {
+        std.path.join(killi.core.home_dir(), path[2..].clone())
+    } else {
+        path.clone()
+    }
+    if expanded.starts_with("/") { return expanded }
+    std.path.join(cwd, expanded)
+}
+
+pub fn tloc_rel_path(path: str, cwd: str) -> str {
+    if cwd == "/" {
+        if path.starts_with("/") { return path[1..].clone() }
+        return path.clone()
+    }
+    if path == cwd { return "" }
+    let pre = "${cwd}/"
+    if path.starts_with(pre) { return path[pre.len()..].clone() }
+    path.clone()
+}
+
+pub fn tloc_debug_quote(s: str) -> str {
+    let b = std.text.Builder.new()
+    b.push_str("\"")
+    for c in s.chars() {
+        if c == 34 {
+            b.push_str("\\\"")
+        } else if c == 92 {
+            b.push_str("\\\\")
+        } else if c == 10 {
+            b.push_str("\\n")
+        } else if c == 13 {
+            b.push_str("\\r")
+        } else if c == 9 {
+            b.push_str("\\t")
+        } else {
+            b.push_scalar(c)
+        }
+    }
+    b.push_str("\"")
+    b.to_str()
+}
+
+pub fn summary(name: str, args: std.json.Value, cwd: str) -> str {
+    let detail = match name {
+        "read" | "write" | "edit" => killi.core.jstr(args, "path"),
+        "bash" => {
+            let command = tloc_rust_lines(killi.core.jstr(args, "command")).get(0) ?? ""
+            let p1 = "cd ${cwd} && "
+            let p2 = "cd \"${cwd}\" && "
+            let p3 = "cd '${cwd}' && "
+            let cmd = if command.starts_with(p1) {
+                command[p1.len()..].clone()
+            } else if command.starts_with(p2) {
+                command[p2.len()..].clone()
+            } else if command.starts_with(p3) {
+                command[p3.len()..].clone()
+            } else {
+                command
+            }
+            let dir = killi.core.jstr(args, "cwd")
+            if dir.is_empty() { cmd } else { "[${dir}] ${cmd}" }
+        },
+        "grep" => "${tloc_debug_quote(killi.core.jstr(args, "pattern"))} ${killi.core.jstr(args, "path")}",
+        "glob" => "${killi.core.jstr(args, "pattern")} ${killi.core.jstr(args, "path")}",
+        "task_output" | "task_stop" | "agent_message" => {
+            let idstr = if tloc_get_opt(args, "id") is .Some(v) { std.json.encode(v) } else { "" }
+            "task ${idstr}"
+        },
+        "fetch_url" => killi.core.jstr(args, "url"),
+        "web_search" => killi.core.jstr(args, "query"),
+        "skydive" => tloc_skydive_summary(args),
+        "agent" => killi.core.jstr(args, "description"),
+        "agent_swarm" => {
+            let items = killi.core.jget(args, "items")
+            let n = if items.is_array() { items.len() } else { 0 }
+            "${killi.core.jstr(args, "description")} (${tloc_count(n, "item")})"
+        },
+        "skill" => "${killi.core.jstr(args, "name")}${killi.core.jstr(args, "query")}",
+        "mcp" => "${killi.core.jstr(args, "server")} ${killi.core.jstr(args, "tool")}",
+        "ask_user_question" => killi.core.jstr(args, "question"),
+        "memory" => {
+            if killi.core.jstr_opt(args, "old") is .Some(old) {
+                "edit ${old}"
+            } else if !killi.core.jstr(args, "add").is_empty() {
+                killi.core.jstr(args, "add")
+            } else {
+                "list"
+            }
+        },
+        _ => "",
+    }
+    let stripped = tloc_strip_cwd(detail, cwd)
+    std.text.trim_end("${name} ${tloc_truncate(stripped, 120)}")
+}
+
+fn tloc_skydive_summary(args: std.json.Value) -> str {
+    let action = killi.core.jstr(args, "action")
+    if action == "key" { return "key ${killi.core.jstr(args, "key")}" }
+    if action == "open" { return "open ${killi.core.jstr(args, "app")}" }
+    let x = std.json.encode(killi.core.jget(args, "x"))
+    let y = std.json.encode(killi.core.jget(args, "y"))
+    if action == "drag" {
+        let tx = std.json.encode(killi.core.jget(args, "to_x"))
+        let ty = std.json.encode(killi.core.jget(args, "to_y"))
+        return "drag (${x}, ${y}) to (${tx}, ${ty})"
+    }
+    if action == "scroll" {
+        return "scroll (${x}, ${y}) dy=${std.json.encode(killi.core.jget(args, "dy"))}"
+    }
+    if action == "click" || action == "double_click" || action == "right_click" || action == "move" {
+        return "${action} (${x}, ${y})"
+    }
+    action
+}
+
+fn tloc_strip_cwd(detail: str, cwd: str) -> str {
+    if detail == cwd { return "." }
+    if cwd == "/" {
+        if detail.starts_with("/") { return detail[1..].clone() }
+        return detail.clone()
+    }
+    let pre = "${cwd}/"
+    if detail.starts_with(pre) { return detail[pre.len()..].clone() }
+    detail.clone()
+}

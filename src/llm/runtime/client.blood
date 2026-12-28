@@ -1,0 +1,197 @@
+namespace killi.llm
+
+priv fn llmrt_failure_from_core_error(e: killi.core.Error, pre_stream: bool) -> LlmRtFailure {
+    let msg = killi.core.Error.message(e.clone())
+    match e {
+        .Refused { .. } => LlmRtFailure { kind: .Refused, retryable: false, pre_stream: pre_stream, message: msg },
+        .Invalid { .. } => LlmRtFailure { kind: .Invalid, retryable: false, pre_stream: pre_stream, message: msg },
+        .Http { status, .. } => llmrt_classify(status, .None, msg),
+        .Timeout => LlmRtFailure { kind: .Transport, retryable: true, pre_stream: pre_stream, message: msg },
+        _ => LlmRtFailure { kind: .Other, retryable: false, pre_stream: pre_stream, message: msg }
+    }
+}
+
+priv fn llmrt_bad_request_failure(message: str, retryable: bool) -> LlmRtFailure {
+    LlmRtFailure { kind: .BadResponse, status: .None, retryable: retryable, pre_stream: false, message: message.clone() }
+}
+
+priv fn llmrt_build_request(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, stream: bool) -> Result<http.ClientRequest, LlmRtFailure> {
+    let body = killi.llm.encode_request(model, messages, tools, stream) catch { e => return .Err(llmrt_failure_from_core_error(e, true)) }
+    let url = killi.llm.endpoint_url(model)
+    let req: http.ClientRequest = http.ClientRequest.post(url).with_json_body(body)
+    let pairs = killi.llm.header_pairs(model, stream)
+    for p in pairs {
+        req = req.with_header(p.0, p.1) catch { e => return .Err(llmrt_bad_request_failure("invalid HTTP header ${p.0}: ${std.text.show(e)}", false)) }
+    }
+    let keys = model.headers.keys_view()
+    for k in keys {
+        if model.headers.lookup(k) is .Some(v) {
+            req = req.with_header(k, v) catch { e => return .Err(llmrt_bad_request_failure("invalid HTTP header ${k}: ${std.text.show(e)}", false)) }
+        }
+    }
+    .Ok(req)
+}
+
+pub fn llmrt_validate_reply(reply: killi.core.LlmReply) -> Result<killi.core.LlmReply, LlmRtFailure> {
+    let r = reply.clone()
+    if r.finish_reason is .Some(reason) {
+        if reason != "stop" && reason != "length" && reason != "tool_calls" {
+            let message = "response terminated abnormally: ${reason}"
+            if reason == "model_length" || reason == "model_context_window_exceeded" {
+                if r.text.trim().is_empty() && r.tool_calls.len() == 0 {
+                    return .Err(LlmRtFailure { kind: .Overflow, status: .None, retryable: false, message: message })
+                }
+                r.finish_reason = .Some("length")
+            } else if reason == "insufficient_system_resource" || reason == "error" || reason == "overloaded" {
+                return .Err(LlmRtFailure { kind: .Other, status: .None, retryable: true, message: message })
+            } else if reason == "refusal" || reason == "content_filter" || reason == "content-filter" || reason == "safety" || reason == "sensitive" {
+                return .Err(LlmRtFailure { kind: .Refused, status: .None, retryable: false, message: message })
+            } else {
+                return .Err(LlmRtFailure { kind: .Other, status: .None, retryable: false, message: message })
+            }
+        }
+    }
+    let no_length = match r.finish_reason {
+        .Some(reason) => reason != "length",
+        .None => true
+    }
+    if r.text.trim().is_empty() && r.tool_calls.len() == 0 && no_length {
+        let what = if !r.reasoning.is_empty() || r.reasoning_items.len() > 0 { "reasoning-only response" } else { "empty response" }
+        let ended = match r.finish_reason {
+            .Some(reason) => " with finish reason `${reason}`",
+            .None => " without a termination reason"
+        }
+        let cost = " (${r.usage.completion} output tokens, ${r.usage.reasoning} reasoning)"
+        return .Err(LlmRtFailure { kind: .Other, status: .None, retryable: true, message: "${what}${ended}${cost}" })
+    }
+    .Ok(r)
+}
+
+priv fn llmrt_handle_sse_data(protocol: killi.core.Protocol, data: str, mut reply: killi.core.LlmReply, on_delta: (killi.core.Delta) -> ()) -> Result<bool, LlmRtFailure> {
+    let finished = killi.llm.apply_sse_data(protocol, data, mut reply, on_delta) catch { e => return .Err(llmrt_failure_from_core_error(e, false)) }
+    .Ok(finished)
+}
+
+priv fn llmrt_consume_sse_body(protocol: killi.core.Protocol, ndjson: bool, body: [u8], status: u64, ct_media: str, on_delta: (killi.core.Delta) -> ()) -> Result<killi.core.LlmReply, LlmRtFailure> {
+    let reply = killi.core.LlmReply {}
+    let lines = SseLines {}
+    let off: u64 = 0
+    while off < body.len() {
+        let end = if off + 4096 < body.len() { off + 4096 } else { body.len() }
+        lines.push(body[off..end])
+        off = end
+    }
+    let saw_data = false
+    let done = false
+    while lines.next_line() is .Some(line) {
+        let data_opt = if ndjson { llmrt_ndjson_data_from_line(line) } else { llmrt_sse_data_from_line(line) }
+        if data_opt is .Some(data) {
+            if !ndjson && data == "[DONE]" {
+                done = true
+                break
+            }
+            saw_data = true
+            let finished = llmrt_handle_sse_data(protocol, data, mut reply, on_delta)?
+            if finished {
+                done = true
+                break
+            }
+        }
+    }
+    let tail_bytes = lines.rest()
+    let tail_str = std.text.from_utf8_lossy(tail_bytes).trim().clone()
+    let tail_read = false
+    if !done && !tail_str.is_empty() {
+        let data_opt: Option<str> = if ndjson { Option.Some(tail_str.clone()) } else { llmrt_sse_data_from_line(tail_bytes) }
+        if data_opt is .Some(data) {
+            if !ndjson && data == "[DONE]" {
+                done = true
+                saw_data = true
+                tail_read = true
+            } else if llmrt_arguments_valid(data) {
+                let _ = llmrt_handle_sse_data(protocol, data, mut reply, on_delta)?
+                saw_data = true
+                tail_read = true
+            }
+        }
+    }
+    if !saw_data {
+        let noted = if ct_media.is_empty() { "" } else { " (content-type ${ct_media})" }
+        let head_end = if body.len() > LLMRT_EXCERPT_BYTES { LLMRT_EXCERPT_BYTES } else { body.len() }
+        let message = "HTTP ${llmrt_status_label(status)}: the stream carried no events${noted}: ${llmrt_excerpt(std.text.from_utf8_lossy(body[0..head_end]))}"
+        return .Err(llmrt_bad_request_failure(message, false))
+    }
+    if !tail_read && !llmrt_ensure_stream_consumed(tail_bytes) {
+        return .Err(llmrt_bad_request_failure("stream ended with unconsumed data", true))
+    }
+    llmrt_validate_reply(reply)
+}
+
+priv fn llmrt_attempt_once(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, stream: bool, on_delta: (killi.core.Delta) -> ()) -> Result<killi.core.LlmReply, LlmRtFailure> needs { http.Client } {
+    let req = llmrt_build_request(model, messages, tools, stream)?
+    let res = http.Client.execute(req) catch { e => return .Err(llmrt_classify_client_error(e)) }
+    let status = res.status.to_u64()
+    let ct_raw = res.header("content-type")
+    let ct_media = match ct_raw {
+        .Some(v) => llmrt_content_type_media(v),
+        .None => ""
+    }
+    if status < 200 || status >= 300 {
+        let retry_ms = llmrt_retry_after_ms(res.header("retry-after-ms"), res.header("retry-after"))
+        let body_str = llmrt_redact_key(llmrt_body_excerpt(res.body), model.api_key)
+        return .Err(llmrt_classify(status, retry_ms, body_str))
+    }
+    if stream {
+        if !ct_media.is_empty() && ct_media != "text/event-stream" && model.protocol != .CommandCode {
+            if llmrt_is_json_ct(ct_raw) {
+                let text = std.text.from_utf8_lossy(res.body)
+                let parsed = killi.llm.parse_complete_body(model.protocol, text) catch { e => return .Err(llmrt_failure_from_core_error(e, true)) }
+                return .Ok(parsed)
+            }
+            let excerpt = llmrt_redact_key(llmrt_excerpt(std.text.from_utf8_lossy(res.body)), model.api_key)
+            let msg = "HTTP ${llmrt_status_label(status)}: content-type is ${ct_media}, not an event stream: ${excerpt}"
+            let failure: LlmRtFailure = LlmRtFailure { kind: .BadResponse, status: .Some(status), retryable: false, pre_stream: true, message: msg }
+            return .Err(failure)
+        }
+        return llmrt_consume_sse_body(model.protocol, model.protocol == .CommandCode, res.body, status, ct_media, on_delta)
+    }
+    if ct_media == "text/event-stream" {
+        return llmrt_consume_sse_body(model.protocol, false, res.body, status, ct_media, on_delta)
+    }
+    let text = std.text.from_utf8_lossy(res.body)
+    let parsed = killi.llm.parse_complete_body(model.protocol, text) catch { e => return .Err(llmrt_failure_from_core_error(e, true)) }
+    .Ok(parsed)
+}
+
+pub fn llmrt_send_engine(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, stream: bool, on_delta: (killi.core.Delta) -> ()) -> killi.core.LlmReply needs { http.Client, std.sys.Clock } fails { killi.core.Error } {
+    if model.alias.is_empty() {
+        fail killi.core.Error.invalid("no model is configured yet; type /provider to add one, then /model picks it")
+    }
+    if model.plan.is_none() && model.api_key.is_empty() {
+        fail killi.core.Error.invalid("model `${model.alias}` has no API key yet; type /provider to add one, or run `killi login` for a subscription")
+    }
+    loop (attempt: u64 = 1, burns: u64 = 0, waited_ms: u64 = 0) {
+        if waited_ms >= LLMRT_MAX_WAIT_MS || attempt >= LLMRT_HARD_ATTEMPTS { break }
+        let result = llmrt_attempt_once(model, messages, tools, stream, on_delta)
+        match move result {
+            .Ok(reply) => return reply,
+            .Err(f) => {
+                let cap = f.max_attempts ?? LLMRT_MAX_ATTEMPTS
+                let spent = if f.max_attempts is .Some { attempt } else { burns + 1 }
+                if !f.retryable || spent >= cap || attempt >= LLMRT_HARD_ATTEMPTS || waited_ms >= LLMRT_MAX_WAIT_MS {
+                    let err = llmrt_failure_to_error(f)
+                    fail err
+                }
+                let raw_wait = f.retry_after_ms ?? llmrt_backoff_ms(attempt, std.sys.Clock.now())
+                let remaining = LLMRT_MAX_WAIT_MS - waited_ms
+                let wait_ms = if raw_wait < remaining { raw_wait } else { remaining }
+                on_delta(killi.core.Delta.Retry { attempt: attempt, wait_ms: wait_ms, reason: f.message.clone() })
+                if wait_ms > 0 {
+                    std.time.sleep(std.time.millis(wait_ms.to_i64()))
+                }
+                continue(attempt + 1, burns + 1, waited_ms + wait_ms)
+            }
+        }
+    }
+    fail killi.core.Error.invalid("request retries exhausted")
+}

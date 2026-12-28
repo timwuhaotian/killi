@@ -1,0 +1,320 @@
+namespace killi.config
+
+fn cfgt_parse_err(text: str) -> str {
+    try { (parse_toml_config(text)?).default_model ?? "no-default" } catch { e => e.message() }
+}
+
+test "defaults are the documented numbers" {
+    assert DEFAULT_MAX_STEPS == 200
+    assert DEFAULT_SWARM_PARALLEL == 8
+    assert DEFAULT_SUBAGENT_TIMEOUT_MINUTES == 30
+    assert DEFAULT_NOTIFY_AFTER_SECONDS == 10
+    assert DEFAULT_COMPACT_AT == 256000
+    assert DEFAULT_RECAP
+}
+
+test "compact_at accepts tokens or a percent and rejects invalid values" {
+    let tokens = parse_toml_config("[agent]\ncompact_at = 300000\n")?
+    match tokens.agent.compact_at {
+        .Some(.Tokens { tokens: t }) => assert t == 300000,
+        _ => assert false,
+    }
+    let eighty = parse_toml_config("[agent]\ncompact_at = 80\n")?
+    match eighty.agent.compact_at {
+        .Some(.Tokens { tokens: t }) => assert t == 80,
+        _ => assert false,
+    }
+    let pct = parse_toml_config("[agent]\ncompact_at = \"80%\"\n")?
+    match pct.agent.compact_at {
+        .Some(.Percent { percent: p }) => assert p == 80,
+        _ => assert false,
+    }
+    let spaces = parse_toml_config("[agent]\ncompact_at = \" 80 % \"\n")?
+    match spaces.agent.compact_at {
+        .Some(.Percent { percent: p }) => assert p == 80,
+        _ => assert false,
+    }
+    let zero = parse_toml_config("[agent]\ncompact_at = \"0%\"\n")?
+    match zero.agent.compact_at {
+        .Some(.Percent { percent: p }) => assert p == 0,
+        _ => assert false,
+    }
+    let full = parse_toml_config("[agent]\ncompact_at = \"100%\"\n")?
+    match full.agent.compact_at {
+        .Some(.Percent { percent: p }) => assert p == 100,
+        _ => assert false,
+    }
+    for bad in ["\"101%\"", "\"80\"", "\"80.5%\"", "\"%\"", "\"-5%\"", "80.5", "-5"] {
+        let msg = cfgt_parse_err("[agent]\ncompact_at = ${bad}\n")
+        assert msg != "no-default"
+        assert msg.contains("compact_at")
+    }
+}
+
+test "template parses cleanly and quotes the defaults" {
+    let cfg = parse_toml_config(config_template())?
+    assert cfg.models.is_empty()
+    assert cfg.providers.is_empty()
+    assert cfg.default_model.is_none()
+    assert cfg.agent.swarm == .Some(true)
+    assert cfg.agent.swarm_parallel == .Some(8)
+    assert cfg.agent.subagent_timeout == .Some(30)
+    assert cfg.agent.verbosity == .Some(.Normal)
+    let t = config_template()
+    assert t.contains("swarm_parallel = 8 ")
+    assert t.contains("subagent_timeout = 30 ")
+    assert t.contains("# max_steps = 200 ")
+    assert t.ends_with("\n")
+    assert t.len() == 2658
+
+}
+
+test "agent settings defaults, modes, verbosity and budgets" {
+    let def = parse_toml_config("")?
+    assert def.advisor_orchestrate
+    assert agent_swarm_on(def.agent)
+    assert agent_peers_on(def.agent)
+    assert agent_max_steps(def.agent) == .Some(200)
+    assert agent_max_steps_interactive(def.agent).is_none()
+    assert agent_mode(def.agent) == .Focus
+    assert agent_verbosity(def.agent) == .Normal
+
+    let off = parse_toml_config("[agent]\nswarm = false\nmax_steps = 0\nmax_steps_interactive = 0\npeers = false\n")?
+    assert !agent_swarm_on(off.agent)
+    assert !agent_peers_on(off.agent)
+    assert agent_max_steps(off.agent).is_none()
+    assert agent_max_steps_interactive(off.agent).is_none()
+
+    let set = parse_toml_config("[agent]\nmax_steps = 50\nmax_steps_interactive = 400\n")?
+    assert agent_max_steps(set.agent) == .Some(50)
+    assert agent_max_steps_interactive(set.agent) == .Some(400)
+
+    let concise = parse_toml_config("[agent]\nverbosity = \"ultra-concise\"\n")?
+    assert agent_verbosity(concise.agent) == .UltraConcise
+
+    let old = parse_toml_config("[agent]\nmode = \"ultra-concise\"\n")?
+    assert agent_verbosity(old.agent) == .UltraConcise
+    assert agent_mode(old.agent) == .Focus
+    let normal = parse_toml_config("[agent]\nmode = \"normal\"\n")?
+    assert agent_verbosity(normal.agent) == .Normal
+    assert agent_mode(normal.agent) == .Focus
+
+    let both = parse_toml_config("[agent]\nmode = \"ultra-concise\"\nverbosity = \"normal\"\n")?
+    assert agent_verbosity(both.agent) == .Normal
+    assert agent_mode(both.agent) == .Focus
+
+    let orch = parse_toml_config("[agent]\nmode = \"orchestrate\"\n")?
+    assert agent_mode(orch.agent) == .Orchestrate
+    assert agent_verbosity(orch.agent) == .Normal
+
+    let wrong = cfgt_parse_err("[agent]\nmode = \"fast\"\n")
+    assert wrong.contains("unknown mode `fast`")
+    assert wrong.contains("focus")
+
+    let budget = parse_toml_config("[agent]\nmax_turn_seconds = 12\nmax_turn_tokens = 5000\nmax_turn_requests = 7\nmax_turn_subagents = 3\n")?
+    assert budget.agent.budget.time_ms == 12000
+    assert budget.agent.budget.tokens == 5000
+    assert budget.agent.budget.requests == 7
+    assert budget.agent.budget.subagents == 3
+
+    let zero_b = parse_toml_config("[agent]\nmax_turn_seconds = 0\nmax_turn_tokens = 0\nmax_turn_requests = 0\nmax_turn_subagents = 0\n")?
+    assert zero_b.agent.budget.time_ms == 0
+    assert zero_b.agent.budget.tokens == 0
+}
+
+test "config sections map into core fields" {
+    let src = """
+default_model = "p/m"
+backup_model = "p/b"
+advisor_model = "p/a"
+advisor_orchestrate = false
+
+[thinking]
+enabled = false
+
+[skills]
+dirs = ["/s1", "/s2"]
+
+[mcp]
+eager = ["srv1"]
+
+[prompt]
+system = "custom guidance"
+
+[ui]
+theme = "dark"
+fullscreen = false
+recap = false
+
+[search]
+provider = "tavily"
+url = "https://search.example"
+api_key_env = "TAVILY_KEY"
+
+[image]
+base_url = "https://img.example"
+model = "img-1"
+api_key = "img-key"
+size = "1024x1024"
+
+[providers.p]
+type = "openai"
+base_url = "https://api.p.example/v1"
+api_key = "sk"
+custom_headers = { "x-team" = "a" }
+tool_names = { bash = "run_command" }
+session_header = "x-session"
+
+[models."p/m"]
+provider = "p"
+model = "m"
+max_context_size = 200000
+max_output_size = 8192
+protocol = "openai_responses"
+cache_control = true
+display_name = "Model M"
+support_efforts = ["low", "high"]
+
+[hooks]
+PreToolUse = [{ command = "echo hi" }]
+"""
+    let cfg = parse_toml_config(src)?
+    assert cfg.default_model == .Some("p/m")
+    assert cfg.backup_model == .Some("p/b")
+    assert cfg.advisor_model == .Some("p/a")
+    assert !cfg.advisor_orchestrate
+    assert cfg.thinking_enabled == .Some(false)
+    assert cfg.skills_dirs == ["/s1", "/s2"]
+    assert cfg.mcp_eager == ["srv1"]
+    assert cfg.prompt_system == .Some("custom guidance")
+    assert cfg.ui_theme == .Some("dark")
+    assert cfg.ui_fullscreen == .Some(false)
+    assert cfg.ui_recap == .Some(false)
+    assert cfg.search_provider == .Some("tavily")
+    let p = cfg.providers.get("p")?
+    assert p.kind == "openai"
+    assert p.custom_headers.lookup("x-team") == .Some("a")
+    assert p.tool_names.lookup("bash") == .Some("run_command")
+    assert p.session_header == .Some("x-session")
+    let m = cfg.models.get("p/m")?
+    assert m.max_context_size == .Some(200000)
+    assert m.max_output_size == .Some(8192)
+    assert m.cache_control
+    assert m.display_name == .Some("Model M")
+    assert m.support_efforts == ["low", "high"]
+}
+
+test "provider and model required fields and types are validated" {
+    assert cfgt_parse_err("[providers.p]\nbase_url = \"u\"\n").contains("type")
+    assert cfgt_parse_err("[models.\"p/m\"]\nmodel = \"m\"\n").contains("provider")
+    assert cfgt_parse_err("[models.\"p/m\"]\nprovider = \"p\"\n").contains("model")
+    assert cfgt_parse_err("[providers.p]\ntype = \"openai\"\n[models.\"m\"]\nprovider = \"p\"\nmodel = \"m\"\nmax_context_size = -1\n").contains("max_context_size")
+    assert cfgt_parse_err("default_model = 42\n").contains("default_model")
+    assert cfgt_parse_err("x = [").contains("TOML parse error")
+}
+
+test "capability defaults and legacy names" {
+    let caps = killi.core.Capabilities {}
+    assert capabilities_supports(caps, .Root)
+    assert !caps.image_in
+    assert caps.fast == .Unknown
+    assert caps.persistent == .Unknown
+
+    let parsed = model_capabilities_from_toml(toml.parse("x = [\"tool_use\", \"audio_in\", \"video_in\"]")?.get("x") ?? toml.Value.Bool { v: false })?
+    let r = model_capabilities_resolved(parsed, killi.core.CapabilityPatch {})
+    assert r.tool_use
+    assert !r.image_in
+    assert r.thinking
+    assert r.fast == .Unknown
+    assert parsed.names == ["tool_use", "audio_in", "video_in"]
+
+    let tbl = model_capabilities_from_toml(toml.parse("x = { image_in = true, fast = false }")?.get("x") ?? toml.Value.Bool { v: false })?
+    let rt = model_capabilities_resolved(tbl, killi.core.CapabilityPatch {})
+    assert rt.tool_use && rt.image_in && rt.thinking
+    assert rt.fast == .Unsupported
+    assert rt.persistent == .Unknown
+}
+
+test "capability overlays and catalog metadata" {
+    let dynamic = killi.core.CapabilityPatch { image_in: .Some(true), fast: .Some(.Supported) }
+    let user = killi.core.CapabilityPatch { image_in: .Some(false), fast: .Some(.Unsupported) }
+    let overlaid = cap_patch_overlay(dynamic, user)
+    let base = killi.core.Capabilities {}
+    let resolved = base.patch(overlaid)
+    assert !resolved.image_in
+    assert resolved.fast == .Unsupported
+    assert resolved.tool_use
+
+    let entry = std.json.Value.parse("{\"id\":\"fast-looking-name\",\"capabilities\":{\"fast\":true,\"persistent\":{\"supported\":false}}}")?
+    let patch = cap_patch_from_catalog(entry)
+    assert patch.fast == .Some(.Supported)
+    assert patch.persistent == .Some(.Unsupported)
+    let empty = cap_patch_from_catalog(std.json.Value.parse("{\"id\":\"fast-persistent\"}")?)
+    assert empty.fast.is_none() && empty.persistent.is_none()
+
+    let via_features = cap_patch_from_catalog(std.json.Value.parse("{\"features\":{\"persistent\":\"unknown\"}}")?)
+    assert via_features.persistent == .Some(.Unknown)
+}
+
+test "capability surfaces and feature requirements" {
+    let mut_c = killi.core.Capabilities { tool_use: false }
+    for s in [Surface.Root, Surface.Subagent, Surface.Pair] {
+        assert !capabilities_supports(mut_c, s)
+        assert (try { capabilities_validate(mut_c, "m", s)?; true }).is_err()
+    }
+    for s in [Surface.Advisor, Surface.Utility] {
+        assert capabilities_supports(mut_c, s)
+    }
+    let ok_adv = (try {
+        capabilities_validate(mut_c, "m", .Advisor)?
+        true
+    }).is_ok()
+    assert ok_adv
+
+    let c0 = killi.core.Capabilities {}
+    let msg_fast = try {
+        capabilities_require(c0, "m", .Fast)?
+        "ok"
+    } catch { killi.core.Error.Invalid { msg } => msg, e => e.message() }
+    assert msg_fast.contains("unknown fast mode")
+    let c_un = killi.core.Capabilities { fast: .Unsupported, persistent: .Unsupported }
+    let msg_un = try {
+        capabilities_require(c_un, "m", .Fast)?
+        "ok"
+    } catch { killi.core.Error.Invalid { msg } => msg, e => e.message() }
+    assert msg_un.contains("does not support fast mode")
+    let msg_per = try {
+        capabilities_require(c_un, "m", .Persistent)?
+        "ok"
+    } catch { killi.core.Error.Invalid { msg } => msg, e => e.message() }
+    assert msg_per.contains("does not support persistent mode")
+    let c_sup = killi.core.Capabilities { fast: .Supported, persistent: .Supported }
+    let ok_req = (try {
+        capabilities_require(c_sup, "m", .Fast)?
+        capabilities_require(c_sup, "m", .Persistent)?
+        true
+    }).is_ok()
+    assert ok_req
+    assert surface_label(.Root) == "the root agent"
+    assert surface_label(.Subagent) == "subagents"
+    assert surface_label(.Advisor) == "the advisor"
+    assert surface_label(.Pair) == "pair agents"
+    assert surface_label(.Utility) == "utility requests"
+    assert feature_label(.Persistent) == "persistent mode"
+}
+
+test "support errors are exact" {
+    let msg = cfgt_parse_err("[providers.p]\ntype = \"openai\"\n[models.\"p/m\"]\nprovider = \"p\"\nmodel = \"m\"\ncapabilities = { fast = \"maybe\" }\n")
+    assert msg.contains("unknown capability support `maybe`")
+}
+
+test "models filter prefix glob rules" {
+    let f = ProviderFilter { include: ["glm-5.3", "glm-5.3*"], exclude: ["zai/glm-5.3-bad", "glm-4*"] }
+    assert f.allows("zai/glm-5.3")
+    assert f.allows("zai/glm-5.3-flash")
+    assert !f.allows("zai/glm-5.3-bad")
+    assert !f.allows("zai/glm-4.5")
+    assert !f.allows("zai/other")
+    let only_star = ProviderFilter { include: ["*"] }
+    assert only_star.allows("anything/x")
+}

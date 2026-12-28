@@ -1,0 +1,171 @@
+namespace killi.tools
+
+fn tloc_run_apply(text: str, args_json: str) -> Result<str, str> {
+    let args = std.json.Value.parse(args_json) catch { std.json.Bad { .. } => return .Err("bad test json") }
+    let edits = match tloc_parse_edits(args) {
+        .Ok(e) => e,
+        .Err(msg) => return .Err(msg),
+    }
+    match tloc_apply(text, edits, "f") {
+        .Ok(a) => .Ok(a.text),
+        .Err(msg) => .Err(msg),
+    }
+}
+
+test "tloc diff shows only changed lines with context and numbers" {
+    let d = tloc_line_diff("a\nb\nc\nd\ne\nf\ng\n", "a\nb\nc\nD\ne\nf\ng\nh\n", 10, 10)
+    assert d.added == 2 && d.removed == 1
+    assert d.text == "⋮\n 11\tb\n 12\tc\n-13\td\n+13\tD\n 14\te\n 15\tf\n 16\tg\n+17\th\n"
+}
+
+test "tloc exact multi edit against original" {
+    let out = tloc_run_apply("a b c", r#"{"edits":[{"old_string":"a","new_string":"b"},{"old_string":"b","new_string":"x"}]}"#)
+    assert out == .Ok("b x c")
+}
+
+test "tloc ambiguous and missing matches are errors" {
+    match tloc_run_apply("x x", r#"{"old_string":"x","new_string":"y"}"#) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("Found 2 matches"),
+    }
+    assert tloc_run_apply("x x", r#"{"old_string":"x","new_string":"y","replace_all":true}"#) == .Ok("y y")
+    match tloc_run_apply("abc", r#"{"old_string":"zzz","new_string":"y"}"#) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("Could not find"),
+    }
+    assert tloc_run_apply("abc", r#"{"old_string":"","new_string":"y"}"#).is_err()
+    match tloc_run_apply("abc", r#"{"old_string":"abc","new_string":"abc"}"#) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == "No changes made to f: the replacement produced identical content.",
+    }
+}
+
+test "tloc ambiguous match names lines found on" {
+    let e1 = match tloc_run_apply("a\nx\nb\nx\nx\n", r#"{"old_string":"x","new_string":"y"}"#) { .Ok(_) => "", .Err(m) => m }
+    assert e1 == "Found 3 matches for old_string in f at lines 2, 4 and 5. Include more surrounding lines to make it unique, or set replace_all."
+    let e2 = match tloc_run_apply("x x\n", r#"{"old_string":"x","new_string":"y"}"#) { .Ok(_) => "", .Err(m) => m }
+    assert e2.contains("in f, all on line 1.")
+    let e3 = match tloc_run_apply(std.text.repeat("x\n", 11), r#"{"old_string":"x","new_string":"y"}"#) { .Ok(_) => "", .Err(m) => m }
+    assert e3.contains("at lines 1, 2, 3, 4, 5, 6, 7, 8 and 3 more.")
+    let loose = match tloc_run_apply("a\nx  \nb\nx\n", r#"{"edits":[{"old_string":"x \n","new_string":"y"},{"old_string":"a","new_string":"c"}]}"#) { .Ok(_) => "", .Err(m) => m }
+    assert loose.contains("edits[0].old_string in f at lines 2 and 4.")
+}
+
+test "tloc missing match points at closest line and block" {
+    let text = "fn main() {\n    let credits_balance = 0;\n}\n"
+    let e1 = match tloc_run_apply(text, r#"{"old_string":"\tlet credits_balanc = 0;","new_string":"x"}"#) { .Ok(_) => "", .Err(m) => m }
+    assert e1.contains("closest line is line 2")
+    let far = match tloc_run_apply(text, r#"{"old_string":"something unrelated entirely","new_string":"x"}"#) { .Ok(_) => "", .Err(m) => m }
+    assert !far.contains("closest line")
+
+    let text2 = "fn main() {\n    render(<div className=\"h-full bg-primary transition-all\">\n}\n"
+    let e2 = match tloc_run_apply(text2, r#"{"old_string":"h-full bg-primary transition-all\">\n    render()","new_string":"h-full bg-muted transition-all\">\n"}"#) { .Ok(_) => "", .Err(m) => m }
+    assert e2.contains("starts at line 2")
+
+    let text3 = "fn a() {\n    let x = 0;\n    let y = 2;\n}\nfn a() {\n    let x = 1;\n    let y = 3;\n}\n"
+    let e3 = match tloc_run_apply(text3, r#"{"old_string":"fn a() {\n    let x = 1;\n    let y = 4;\n}","new_string":"x"}"#) { .Ok(_) => "", .Err(m) => m }
+    assert e3.contains("closest block starts at line 5; first differing line is line 7: the file has \"    let y = 3;\".")
+
+    let e4 = match tloc_run_apply("first\nsecond\n", r#"{"old_string":"first\nsecond\nthird","new_string":"x"}"#) { .Ok(_) => "", .Err(m) => m }
+    assert e4.contains("first differing line is line 3: the file ends there.")
+}
+
+test "tloc each change in diff carries its own line number" {
+    let edits: Vec<TlocEdit> = [TlocEdit { old: "foo", new: "bar", all: true }]
+    let .Ok(a) = tloc_apply("a\nfoo\nb\nfoo\n", edits, "f") else { fail std.NotFound {} }
+    assert a.text == "a\nbar\nb\nbar\n"
+    assert a.diff == "-2\tfoo\n+2\tbar\n⋮\n-4\tfoo\n+4\tbar\n"
+}
+
+test "tloc replace_all over many matches has short diff" {
+    let text = std.text.repeat("let foo = 1;\n", 20000)
+    let edits: Vec<TlocEdit> = [TlocEdit { old: "foo", new: "bar", all: true }]
+    let .Ok(a) = tloc_apply(text, edits, "f") else { fail std.NotFound {} }
+    assert a.text == std.text.replace(text, "foo", "bar")
+    assert a.count == 20000 && a.added == 20000 && a.removed == 20000
+    assert a.diff.ends_with("⋮\n19900 more changes not shown\n")
+    assert a.diff.len() < 20000
+}
+
+test "tloc overlapping edits rejected with line number" {
+    match tloc_run_apply("abcdef", r#"{"edits":[{"old_string":"abcd","new_string":"1"},{"old_string":"cdef","new_string":"2"}]}"#) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("overlap"),
+    }
+    match tloc_run_apply("one\ntwo\nthree\n", r#"{"edits":[{"old_string":"two\nthree","new_string":"1"},{"old_string":"three","new_string":"2"}]}"#) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("at line 3"),
+    }
+}
+
+test "tloc malformed edits strings and shapes rejected" {
+    match tloc_run_apply("abc", r#"{"edits":"[{\"old_string\">abc"}"#) {
+        .Ok(_) => assert false,
+        .Err(e) => {
+            assert e.contains("not valid JSON")
+            assert e.contains("list of {old_string, new_string} objects")
+        },
+    }
+    assert tloc_run_apply("abc", r#"{"edits":[]}"#).is_err()
+    assert tloc_run_apply("abc", r#"{"edits":"[]"}"#).is_err()
+    match tloc_run_apply("abc", r#"{"edits":[{"old_string":1,"new_string":"x"}]}"#) {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("edits[0] needs string `old_string` and `new_string`."),
+    }
+    assert tloc_run_apply("abc", r#"{}"#).is_err()
+}
+
+test "tloc fuzzy match ignores trailing space and smart quotes" {
+    let text = "let s = “hi”;   \nnext\n"
+    assert tloc_run_apply(text, r#"{"old_string":"let s = \"hi\";\nnext","new_string":"let s = \"yo\";\nnext"}"#) == .Ok("let s = \"yo\";\nnext\n")
+}
+
+test "tloc edits sent as json string are accepted" {
+    assert tloc_run_apply("one", r#"{"edits":"[{\"old_string\":\"one\",\"new_string\":\"two\"}]"}"#) == .Ok("two")
+    assert tloc_run_apply("one", r#"{"old_string":"one","new_string":"two"}"#) == .Ok("two")
+}
+
+test "tloc crlf edit preserves crlf on write back" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.write("/w/a.txt", std.bytes.of_str("one\r\ntwo\r\n"))?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_edit(ctx, tloc_test_json(r#"{"path":"a.txt","old_string":"two","new_string":"TWO"}"#))
+        assert !out.is_error
+        assert out.text == "Applied 1 replacement(s) to a.txt."
+        assert out.brief == "+1 −1"
+        assert out.display is .Some
+        assert std.sys.Fs.read_text("/w/a.txt")? == "one\r\nTWO\r\n"
+    }
+}
+
+test "tloc latin1 file is left untouched" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        let raw: Vec<u8> = [99, 97, 102, 233, 32, 97, 117, 32, 108, 97, 105, 116, 10]
+        std.sys.Fs.write("/w/latin1.txt", raw)?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        let out = tloc_edit(ctx, tloc_test_json(r#"{"path":"latin1.txt","old_string":"caf","new_string":"tea"}"#))
+        assert out.is_error
+        assert out.text == "latin1.txt isn't valid UTF-8 (first bad byte at offset 3); edit would rewrite bytes it can't show. Use bash (e.g. iconv) or write."
+        assert std.sys.Fs.read("/w/latin1.txt")? == raw
+    }
+}
+
+test "tloc edit missing binary and large files rejected" {
+    provide { std.sys.MemFs, std.sys.SystemEnv } {
+        std.sys.Fs.make_dir_all("/w")?
+        let ctx = killi.core.ToolContext { cwd: "/w", spill_dir: "/w/spill" }
+        assert tloc_edit(ctx, tloc_test_json(r#"{"path":"nope.txt","old_string":"a","new_string":"b"}"#)).text.contains("To create a file, use write.")
+        let bin: Vec<u8> = [97, 0, 98]
+        std.sys.Fs.write("/w/b.txt", bin)?
+        assert tloc_edit(ctx, tloc_test_json(r#"{"path":"b.txt","old_string":"a","new_string":"b"}"#)).text.contains("is a binary file; edit only works on text.")
+        std.sys.Fs.make_dir_all("/w/dir")?
+        assert tloc_edit(ctx, tloc_test_json(r#"{"path":"dir","old_string":"a","new_string":"b"}"#)).text.contains("not a regular file")
+        let big: Vec<u8> = Vec.filled(LOCAL_MAX_READ + 1, 97)
+        std.sys.Fs.write("/w/big.txt", big)?
+        let out = tloc_edit(ctx, tloc_test_json(r#"{"path":"big.txt","old_string":"a","new_string":"b"}"#))
+        assert out.is_error && out.text.contains("too large to edit whole")
+        assert tloc_edit(ctx, tloc_test_json(r#"{"edits":[]}"#)).text.contains("edit needs `path` and `edits`.")
+    }
+}

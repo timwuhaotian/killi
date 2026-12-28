@@ -1,0 +1,182 @@
+namespace killi.config
+
+pub struct ImportReport {
+    pub config_text: str = "",
+    pub mcp_text: Option<str> = .None,
+    pub mcp_is_raw_copy: bool = false,
+    pub summary: str = "",
+    pub notes: Vec<str> = [],
+    pub skipped: Vec<str> = [],
+    pub provider_count: u64 = 0,
+    pub model_count: u64 = 0,
+}
+
+pub fn import_prompt_section() -> str {
+    "\n# The system prompt's guidance, sent first in every session. Edit it here, then /reload or\n# start a new session; the environment, AGENTS.md files and skill names follow it. While this\n# table is here, killi updates don't change your prompt; delete it to use the built-in text.\n[prompt]\nsystem = '''\n${killi.core.SYSTEM_PROMPT}'''\n"
+}
+
+pub fn editt_toml_str(s: str) -> toml.Value {
+    toml.Value.Str { v: s.clone() }
+}
+
+pub fn editt_toml_u64(n: u64) -> toml.Value {
+    toml.Value.Int { v: n.to_i64() }
+}
+
+pub fn editt_toml_tbl(entries: Vec<toml.Entry>) -> toml.Value {
+    toml.Value.Table { entries: editt_toml_sorted_entries(entries) }
+}
+
+pub fn impt_set_toml_field(t: toml.Value, key: str, val: toml.Value) -> toml.Value {
+    let entries: Vec<toml.Entry> = []
+    match t {
+        .Table { entries: es } => {
+            for e in es { entries.push(toml.Entry { key: e.key.clone(), value: e.value.clone() }) }
+        },
+        _ => {},
+    }
+    entries.push(toml.Entry { key: key.clone(), value: val.clone() })
+    editt_toml_tbl(entries)
+}
+
+pub fn impt_jstr(v: std.json.Value, field: str) -> Option<str> {
+    match killi.core.jstr_opt(v, field) {
+        .Some(s) => if s.is_empty() { .None } else { .Some(s) },
+        .None => .None,
+    }
+}
+
+pub fn impt_ju64(v: std.json.Value, field: str) -> Option<u64> {
+    killi.core.jget(v, field).as_u64()
+}
+
+pub fn impt_jbool(v: std.json.Value, field: str) -> Option<bool> {
+    killi.core.jget(v, field).as_bool()
+}
+
+pub fn impt_env_get(env: Map<str, str>, name: str) -> Option<str> {
+    match env.lookup(name) {
+        .Some(s) => if s.is_empty() { .None } else { .Some(s) },
+        .None => .None,
+    }
+}
+
+pub fn impt_live_env(name: str) -> Option<str> needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(name)
+}
+
+pub fn impt_collect_live_env(names: Vec<str>) -> Map<str, str> needs { std.sys.Env } {
+    let m: Map<str, str> = Map.new()
+    for n in names {
+        match impt_live_env(n) {
+            .Some(v) => m.insert(n.clone(), v),
+            .None => {},
+        }
+    }
+    m
+}
+
+pub fn impt_read_json(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { killi.core.Error } {
+    match editt_read_file_opt(path)? {
+        .Some(text) => {
+            let v = std.json.Value.parse(text) catch {
+                std.json.Bad { .. } => fail killi.core.Error.invalid("invalid JSON in ${path}"),
+            }
+            .Some(v)
+        },
+        .None => .None,
+    }
+}
+
+pub fn impt_read_toml(path: str) -> Option<toml.Value> needs { std.sys.Fs } fails { killi.core.Error } {
+    match editt_read_file_opt(path)? {
+        .Some(text) => .Some(editt_parse_toml(text, "invalid TOML in ${path}")?),
+        .None => .None,
+    }
+}
+
+pub fn impt_mcp_json_string(servers: Map<str, std.json.Value>) -> Option<str> {
+    if servers.len() == 0 { return .None }
+    let root: Map<str, std.json.Value> = Map.new()
+    root.insert("mcpServers", editt_jmap_to_obj(servers))
+    let compact = std.json.encode(editt_jmap_to_obj(root))
+    let pretty = std.json.format_pretty(compact) catch { std.json.Bad { .. } => compact }
+    .Some(pretty)
+}
+
+fn impt_obj_entries_into(v: std.json.Value, mut into: Map<str, std.json.Value>) {
+    match v {
+        .Object { keys, values } => {
+            loop (i: u64 = 0) {
+                if i >= keys.len() { break }
+                into.insert(keys[i].clone(), values[i].clone())
+                continue(i + 1)
+            }
+        },
+        _ => {},
+    }
+}
+
+pub fn impt_mcp_from_claude_state(state: std.json.Value) -> Map<str, std.json.Value> {
+    let m: Map<str, std.json.Value> = Map.new()
+    impt_obj_entries_into(killi.core.jget(state, "mcpServers"), mut m)
+    m
+}
+
+pub fn import_write_report(rep: ImportReport, dst_dir: str, force: bool, mcp_src_path: Option<str>) -> ImportReport needs { std.sys.Fs } fails { killi.core.Error } {
+    let dst = std.path.join(dst_dir, "config.toml")
+    if editt_exists(dst) && !force {
+        fail killi.core.Error.invalid("${dst} already exists; pass --force to overwrite it")
+    }
+    std.sys.Fs.make_dir_all(dst_dir) catch {
+        std.sys.IoError { .. } => fail killi.core.Error.io("could not create ${dst_dir}"),
+    }
+    let full = "${rep.config_text}${import_prompt_section()}"
+    editt_write_file(dst, full)?
+    let out = rep.clone()
+    let mcp_dst = std.path.join(dst_dir, "mcp.json")
+    if out.mcp_is_raw_copy {
+        match mcp_src_path {
+            .Some(src) => {
+                if editt_exists(src) && (!editt_exists(mcp_dst) || force) {
+                    let raw = editt_read_file(src)?
+                    editt_write_file(mcp_dst, raw)?
+                    out.mcp_text = .Some(raw)
+                }
+            },
+            .None => {},
+        }
+    } else {
+        match out.mcp_text {
+            .Some(txt) => {
+                if !editt_exists(mcp_dst) || force {
+                    editt_write_file(mcp_dst, txt)?
+                }
+            },
+            .None => {},
+        }
+    }
+    out
+}
+
+pub fn impt_json_obj_map(v: std.json.Value) -> Map<str, std.json.Value> {
+    let m: Map<str, std.json.Value> = Map.new()
+    impt_obj_entries_into(v, mut m)
+    m
+}
+
+pub fn import_source_ids() -> Vec<str> {
+    ["kimi", "pi", "omp", "opencode", "codex", "claude", "gemini"]
+}
+
+pub fn import_by_id(id: str, force: bool) -> ImportReport needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    if id == "kimi" { return import_kimi(force)? }
+    if id == "pi" { return import_pi(force)? }
+    if id == "omp" { return import_omp(force)? }
+    if id == "opencode" { return import_opencode(force)? }
+    if id == "codex" { return import_codex(force)? }
+    if id == "claude" { return import_claude(force)? }
+    if id == "gemini" { return import_gemini(force)? }
+    let ids = std.text.join(import_source_ids(), ", ")
+    fail killi.core.Error.invalid("unknown tool `${id}`; killi imports from: ${ids}")
+}

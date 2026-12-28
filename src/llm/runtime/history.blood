@@ -1,0 +1,144 @@
+namespace killi.llm
+
+pub const LLMRT_MAX_STREAMED_CALLS: u64 = 128
+
+priv fn llmrt_wire_fit_char(c: u32) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+pub fn llmrt_wire_id(id: str) -> str {
+    let byte_len = id.len()
+    if byte_len >= 1 && byte_len <= 64 {
+        let all_fit = true
+        for c in id.chars() {
+            if !llmrt_wire_fit_char(c) { all_fit = false }
+        }
+        if all_fit { return id.clone() }
+    }
+    let digest = std.crypto.sha256(std.bytes.of_str(id))
+    let hex = "0123456789abcdef"
+    let hex_bytes: Vec<u8> = []
+    for i in 0..8u64 {
+        let b = digest[i]
+        hex_bytes.push(hex.byte(b.to_u64() / 16))
+        hex_bytes.push(hex.byte(b.to_u64() % 16))
+    }
+    let prefix: Vec<u8> = []
+    for c in id.chars() {
+        if prefix.len() >= 47 { break }
+        if llmrt_wire_fit_char(c) { prefix.push(c.to_u8()) } else { prefix.push('_') }
+    }
+    let out = std.text.from_utf8_lossy(prefix)
+    out.push("_")
+    out.push(std.text.from_utf8_lossy(hex_bytes))
+    out
+}
+
+pub fn llmrt_wire_id_value(id: std.json.Value) -> std.json.Value {
+    match id.as_str() {
+        .Some(s) => .Str { value: llmrt_wire_id(s) },
+        .None => .Null
+    }
+}
+
+pub fn llmrt_inverted_names(tool_names: Map<str, str>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let keys = tool_names.keys_view()
+    for k in keys {
+        if tool_names.lookup(k) is .Some(v) {
+            out.insert(v, k.clone())
+        }
+    }
+    out
+}
+
+pub fn llmrt_wire_name(tool_names: Map<str, str>, name: str) -> str {
+    tool_names.lookup(name) ?? name.clone()
+}
+
+pub fn llmrt_session_name(names: Map<str, str>, wire: str) -> str {
+    names.lookup(wire) ?? wire.clone()
+}
+
+pub fn llmrt_arguments_valid(arguments: str) -> bool {
+    std.json.Value.parse(arguments) catch { std.json.Bad { .. } => return false }
+    true
+}
+
+priv fn llmrt_empty_object() -> std.json.Value {
+    std.json.Value.parse("{}") ?? std.json.Value.Null
+}
+
+pub fn llmrt_arguments_object(arguments: str) -> std.json.Value {
+    let v = std.json.Value.parse(arguments) catch { std.json.Bad { .. } => return llmrt_empty_object() }
+    if v is .Object { v } else { llmrt_empty_object() }
+}
+
+pub fn llmrt_json_arguments(arguments: str) -> str {
+    if llmrt_arguments_valid(arguments) { arguments.clone() } else { "{}" }
+}
+
+pub fn llmrt_unanswered(messages: Vec<std.json.Value>) -> Vec<str> {
+    let last_idx: u64 = messages.len()
+    for i in 0..messages.len() {
+        if killi.core.jrole(messages[i]) == "assistant" { last_idx = i }
+    }
+    if last_idx >= messages.len() { return [] }
+    let answered: Map<str, bool> = Map.new()
+    for i in (last_idx + 1)..messages.len() {
+        if killi.core.jstr_opt(messages[i], "tool_call_id") is .Some(id) {
+            answered.insert(id, true)
+        }
+    }
+    let out: Vec<str> = []
+    let calls = killi.core.jget(messages[last_idx], "tool_calls")
+    if calls is .List {
+        for i in 0..calls.len() {
+            let c = calls.at(i) ?? std.json.Value.Null
+            if killi.core.jstr_opt(c, "id") is .Some(id) {
+                if !answered.contains(id) { out.push(id) }
+            }
+        }
+    }
+    out
+}
+
+pub fn llmrt_system_text(messages: Vec<std.json.Value>) -> (str, Vec<std.json.Value>) {
+    if messages.len() > 0 && killi.core.jrole(messages[0]) == "system" {
+        let rest: Vec<std.json.Value> = []
+        for i in 1..messages.len() { rest.push(messages[i].clone()) }
+        return (killi.core.jstr(messages[0], "content"), rest)
+    }
+    ("", messages.clone())
+}
+
+pub fn llmrt_content_text(message: std.json.Value) -> str {
+    let c = killi.core.jget(message, "content")
+    if c is .Str { return c.as_str() ?? "" }
+    let out: str = ""
+    if c is .List {
+        let first = true
+        for i in 0..c.len() {
+            let p = c.at(i) ?? std.json.Value.Null
+            if killi.core.jstr_opt(p, "text") is .Some(t) {
+                if !first { out.push("\n") }
+                first = false
+                out.push(t)
+            }
+        }
+    }
+    out
+}
+
+pub fn llmrt_image_url(part: std.json.Value) -> Option<str> {
+    killi.core.jstr_opt(killi.core.jget(part, "image_url"), "url")
+}
+
+pub fn llmrt_omitted_image(text_type: str) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("type", text_type)
+    w.field_str("text", LLMRT_IMAGE_OMITTED)
+    w.end_object()
+    std.json.Value.parse(w.finish()) ?? std.json.Value.Null
+}

@@ -1,0 +1,420 @@
+namespace killi.tools
+
+const WEBX_MIN_READABLE: u64 = 200
+
+fn webx_lower_byte(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+pub fn webx_lower(s: str) -> str {
+    let out = ""
+    loop (i: u64 = 0) {
+        if i >= s.len() { break }
+        out.push_byte(webx_lower_byte(s.byte(i)))
+        continue(i + 1)
+    }
+    out
+}
+
+fn webx_is_space_byte(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 12 || b == 13
+}
+
+fn webx_is_alpha_byte(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90)
+}
+
+pub fn webx_trunc(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    s[0..s.floor_char_boundary(max)].clone()
+}
+
+fn webx_ci_at(hay: str, at: u64, needle: str) -> bool {
+    let n = needle.len()
+    if at + n > hay.len() { return false }
+    loop (j: u64 = 0) {
+        if j >= n { break true }
+        if webx_lower_byte(hay.byte(at + j)) != webx_lower_byte(needle.byte(j)) { break false }
+        continue(j + 1)
+    }
+}
+
+fn webx_find_ci(hay: str, needle: str, from: u64) -> Option<u64> {
+    let n = needle.len()
+    let h = hay.len()
+    if n == 0 { return if from <= h { .Some(from) } else { .None } }
+    if from >= h || h - from < n { return .None }
+    loop (i: u64 = from) {
+        if i + n > h { break }
+        if webx_ci_at(hay, i, needle) { return .Some(i) }
+        continue(i + 1)
+    }
+    .None
+}
+
+fn webx_tag_close(s: str, from: u64) -> u64 {
+    loop (j: u64 = from) {
+        if j >= s.len() { return s.len() }
+        if s.byte(j) == 62 { return j }
+        continue(j + 1)
+    }
+    s.len()
+}
+
+pub fn webx_decode(text: str) -> str {
+    let s = text.replace("&nbsp;", " ")
+    s = s.replace("&lt;", "<")
+    s = s.replace("&gt;", ">")
+    s = s.replace("&quot;", "\"")
+    s = s.replace("&#x27;", "'")
+    s = s.replace("&#39;", "'")
+    s = s.replace("&amp;", "&")
+    s
+}
+
+fn webx_ws_collapse(s: str) -> str {
+    std.text.join(s.split_whitespace(), " ")
+}
+
+fn webx_strip_comments(fragment: str) -> str {
+    let out = ""
+    let n = fragment.len()
+    let copy_start: u64 = 0
+    let i: u64 = 0
+    loop {
+        if i >= n { break }
+        if i + 4 <= n && fragment[i..i + 4] == "<!--" {
+            out.push(fragment[copy_start..i])
+            let end = std.text.find_from(fragment, "-->", i + 4) catch { _ => n }
+            let next = if end < n { end + 3 } else { n }
+            i = next
+            copy_start = next
+            continue
+        }
+        i += 1
+    }
+    out.push(fragment[copy_start..n])
+    out
+}
+
+pub fn webx_plain(fragment: str) -> str {
+    let s = webx_strip_comments(fragment)
+    let out = ""
+    let n = s.len()
+    let copy_start: u64 = 0
+    let i: u64 = 0
+    loop {
+        if i >= n { break }
+        if s.byte(i) == 60 {
+            out.push(s[copy_start..i])
+            let close = webx_tag_close(s, i + 1)
+            let next = if close < n { close + 1 } else { n }
+            i = next
+            copy_start = next
+            continue
+        }
+        i += 1
+    }
+    out.push(s[copy_start..n])
+    webx_ws_collapse(webx_decode(out))
+}
+
+pub fn webx_html_title(html: str) -> Option<str> {
+    let open = webx_find_ci(html, "<title", 0) ?? return .None
+    let gt = webx_tag_close(html, open + 6)
+    if gt >= html.len() { return .None }
+    let close = webx_find_ci(html, "</title>", gt + 1) ?? return .None
+    let t = webx_plain(html[gt + 1..close])
+    if t.is_empty() { .None } else { .Some(t) }
+}
+
+fn webx_tag_name_at(s: str, lt: u64) -> (str, bool, u64) {
+    let n = s.len()
+    let mut_c: u64 = lt + 1
+    let closing = mut_c < n && s.byte(mut_c) == 47
+    let start = if closing { mut_c + 1 } else { mut_c }
+    let i = start
+    loop {
+        if i >= n || !webx_is_alpha_byte(s.byte(i)) { break }
+        i += 1
+    }
+    (webx_lower(s[start..i]), closing, i)
+}
+
+fn webx_remove_elements(html: str, tag: str) -> str {
+    let open_needle = "<${tag}"
+    let close_needle = "</${tag}>"
+    let out = ""
+    let n = html.len()
+    let pos: u64 = 0
+    loop {
+        let rel = webx_find_ci(html, open_needle, pos) ?? break
+        if rel > pos { out.push(html[pos..rel]) }
+        let after = rel + open_needle.len()
+        if after < n {
+            let b = html.byte(after)
+            if !(webx_is_space_byte(b) || b == 62 || b == 47) {
+                out.push(html[rel..after])
+                pos = after
+                continue
+            }
+        }
+        let gt = webx_tag_close(html, after)
+        let inner_start = if gt < n { gt + 1 } else { n }
+        let close = webx_find_ci(html, close_needle, inner_start) ?? {
+            pos = inner_start
+            continue
+        }
+        pos = close + close_needle.len()
+    }
+    if pos < n { out.push(html[pos..n]) }
+    out
+}
+
+fn webx_clean_block(block_html: str) -> str {
+    let mut_names = ["script", "style", "noscript", "nav", "footer", "header", "aside", "svg", "form", "iframe", "template"]
+    let cleaned = block_html.clone()
+    for t in mut_names {
+        cleaned = webx_remove_elements(cleaned, t)
+    }
+    let comments_stripped = webx_strip_comments(cleaned)
+
+    let blocks: Vec<str> = []
+    let cur = ""
+    let heading_prefix = ""
+    let n = comments_stripped.len()
+    let copy_start: u64 = 0
+    let i: u64 = 0
+    loop {
+        if i >= n { break }
+        if comments_stripped.byte(i) == 60 {
+            cur.push(comments_stripped[copy_start..i])
+            let close = webx_tag_close(comments_stripped, i + 1)
+            let (name, closing, _) = webx_tag_name_at(comments_stripped, i)
+            let is_h = (name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6")
+            if is_h && !closing && !heading_prefix.is_empty() {
+                let piece = webx_ws_collapse(webx_decode(cur))
+                if !piece.is_empty() {
+                    blocks.push("${heading_prefix}${piece}")
+                }
+                cur = ""
+                heading_prefix = name
+            } else if name == "p" || name == "div" || name == "section" || name == "article" || name == "br" || name == "hr" || name == "ul" || name == "ol" || name == "table" || name == "tr" || name == "blockquote" || name == "pre" || is_h {
+                let piece = webx_ws_collapse(webx_decode(cur))
+                if !piece.is_empty() {
+                    blocks.push("${heading_prefix}${piece}")
+                    heading_prefix = ""
+                } else if is_h && !closing {
+                    heading_prefix = name
+                }
+                cur = ""
+            } else if name == "li" {
+                let piece = webx_ws_collapse(webx_decode(cur))
+                if !piece.is_empty() { blocks.push("${heading_prefix}${piece}") }
+                heading_prefix = ""
+                cur = "- "
+            }
+            let next = if close < n { close + 1 } else { n }
+            i = next
+            copy_start = next
+            continue
+        }
+        i += 1
+    }
+    cur.push(comments_stripped[copy_start..n])
+    let last_piece = webx_ws_collapse(webx_decode(cur))
+    if !last_piece.is_empty() { blocks.push("${heading_prefix}${last_piece}") }
+    std.text.join(blocks, "\n\n")
+}
+
+fn webx_find_named_block(html: str, tag: str) -> Option<str> {
+    let open_needle = "<${tag}"
+    let close_needle = "</${tag}>"
+    let n = html.len()
+    let best: Option<str> = .None
+    let best_len: u64 = 0
+    let pos: u64 = 0
+    loop {
+        let rel = webx_find_ci(html, open_needle, pos) ?? break
+        let after = rel + open_needle.len()
+        if after < n {
+            let b = html.byte(after)
+            if !(webx_is_space_byte(b) || b == 62 || b == 47) {
+                pos = after
+                continue
+            }
+        }
+        let gt = webx_tag_close(html, after)
+        if gt >= n { break }
+        let close = webx_find_ci(html, close_needle, gt + 1) ?? break
+        let inner = html[gt + 1..close]
+        let cleaned = webx_clean_block(inner)
+        if cleaned.len() > best_len {
+            best_len = cleaned.len()
+            best = .Some(inner.clone())
+        }
+        pos = close + close_needle.len()
+    }
+    best
+}
+
+fn webx_authority_end(base: str) -> Option<u64> {
+    let scheme_len: u64 = if base.starts_with("http://") { 7 } else if base.starts_with("https://") { 8 } else { return .None }
+    let n = base.len()
+    let end = loop (i: u64 = scheme_len) {
+        if i >= n { break i }
+        let b = base.byte(i)
+        if b == 47 || b == 63 || b == 35 { break i }
+        continue(i + 1)
+    }
+    if scheme_len == base.len() || end == scheme_len { .None } else { .Some(end) }
+}
+
+fn webx_normalize_path(path: str) -> str {
+    let trailing = path.ends_with("/") || path.ends_with("/.") || path.ends_with("/..")
+    let segs: Vec<str> = []
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if !segs.is_empty() { let _ = segs.pop() catch { _ => "" } }
+            continue
+        }
+        segs.push(part.clone())
+    }
+    let joined = std.text.join(segs, "/")
+    let out = "/${joined}"
+    if trailing && !out.ends_with("/") { return "${out}/" }
+    out
+}
+
+pub fn webx_resolve_url(base: str, href: str) -> Option<str> {
+    let auth_end = webx_authority_end(base) ?? return .None
+    let h = href.trim()
+    if h.starts_with("http://") || h.starts_with("https://") { return .Some(h) }
+    if h.starts_with("//") {
+        let scheme_end = if base.starts_with("http://") { 6 } else { 7 }
+        let sc = base[0..scheme_end].clone()
+        return .Some("${sc}${h}")
+    }
+    if h.starts_with("#") { return .Some(base.clone()) }
+    let colon = std.text.find(h, ":") catch { _ => h.len() }
+    let slash = std.text.find(h, "/") catch { _ => h.len() }
+    let qmark = std.text.find(h, "?") ?? h.len()
+    if colon < slash && colon < qmark { return .None }
+
+    let origin = base[0..auth_end].clone()
+    if h.starts_with("/") { return .Some("${origin}${h}") }
+
+    let mut_base = base.clone()
+    let hash = std.text.find(mut_base, "#") catch { _ => mut_base.len() }
+    mut_base = mut_base[0..hash].clone()
+    let qpos = std.text.find(mut_base, "?") catch { _ => mut_base.len() }
+    let path_only = if qpos > auth_end { mut_base[auth_end..qpos].clone() } else { "/".clone() }
+    if h.starts_with("?") { return .Some("${origin}${path_only}${h}") }
+
+    let dir_end = std.text.rfind(path_only, "/") catch { _ => 0 }
+    let dir = path_only[0..dir_end + 1].clone()
+    let combined = "${dir}${h}"
+    let chash = std.text.find(combined, "#") catch { _ => combined.len() }
+    let cq = std.text.find(combined, "?") catch { _ => chash }
+    let cend = if cq < chash { cq } else { chash }
+    let norm = webx_normalize_path(combined[0..cend])
+    let suffix = combined[cend..combined.len()].clone()
+    .Some("${origin}${norm}${suffix}")
+}
+
+fn webx_pick_block(html: str) -> str {
+    if webx_find_named_block(html, "article") is .Some(b) { return b }
+    if webx_find_named_block(html, "main") is .Some(b) { return b }
+    if webx_find_named_block(html, "body") is .Some(b) { return b }
+    html.clone()
+}
+
+fn webx_href_in_tag(tag: str) -> Option<str> {
+    let n = tag.len()
+    let pos: u64 = 0
+    loop {
+        let h = webx_find_ci(tag, "href", pos) ?? break
+        let i = h + 4
+        loop {
+            if i >= n || !webx_is_space_byte(tag.byte(i)) { break }
+            i += 1
+        }
+        if i >= n || tag.byte(i) != 61 {
+            pos = h + 4
+            continue
+        }
+        i += 1
+        loop {
+            if i >= n || !webx_is_space_byte(tag.byte(i)) { break }
+            i += 1
+        }
+        if i >= n || (tag.byte(i) != 34 && tag.byte(i) != 39) {
+            pos = h + 4
+            continue
+        }
+        let q = tag.byte(i)
+        let start = i + 1
+        loop (e: u64 = start) {
+            if e >= n { break }
+            if tag.byte(e) == q { return .Some(tag[start..e].clone()) }
+            continue(e + 1)
+        }
+        return .None
+    }
+    .None
+}
+
+fn webx_page_links(html: str, base: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if webx_authority_end(base).is_none() { return out }
+    let seen: Set<str> = Set.new()
+    let n = html.len()
+    let pos: u64 = 0
+    loop {
+        if out.len() >= 60 { break }
+        let rel = webx_find_ci(html, "<a", pos) ?? break
+        let after_name = rel + 2
+        if after_name >= n || !webx_is_space_byte(html.byte(after_name)) {
+            pos = after_name
+            continue
+        }
+        let gt = webx_tag_close(html, after_name)
+        if gt >= n { break }
+        let close = webx_find_ci(html, "</a>", gt + 1) ?? break
+        let tag = html[rel..gt + 1]
+        pos = close + 4
+        let href = webx_href_in_tag(tag) ?? continue
+        let h = href.trim()
+        if h.is_empty() || h.starts_with("#") || h.starts_with("javascript:") || h.starts_with("mailto:") || h.starts_with("tel:") {
+            continue
+        }
+        let abs = webx_resolve_url(base, h) ?? continue
+        if seen.contains(abs) { continue }
+        seen.insert(abs.clone())
+        let label_raw = webx_plain(html[gt + 1..close])
+        let label = if label_raw.is_empty() { abs.clone() } else { webx_trunc(label_raw, 80) }
+        out.push("- [${label}](${abs})")
+    }
+    out
+}
+
+pub fn webx_readable_opt(html: str, url: str) -> Option<str> {
+    let title = webx_html_title(html) ?? ""
+    let block = webx_pick_block(html)
+    let body = webx_clean_block(block)
+    if body.is_empty() { return .None }
+    let text = if title.is_empty() { body } else { "# ${title}\n\n${body}" }
+    if text.len() < WEBX_MIN_READABLE * 10 {
+        let links = webx_page_links(html, url)
+        if !links.is_empty() {
+            text.push("\n\nLinks on this page:\n")
+            text.push(std.text.join(links, "\n"))
+        }
+    }
+    .Some(text)
+}
+
+pub fn readable_text(html: str, url: str) -> str {
+    webx_readable_opt(html, url) ?? ""
+}

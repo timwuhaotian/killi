@@ -1,0 +1,184 @@
+namespace killi.tools
+
+pub const TLOC_DEFAULT_MATCHES: u64 = 100
+pub const TLOC_MAX_MATCH_LINE: u64 = 500
+pub const TLOC_MAX_CONTEXT: u64 = 20
+pub const TLOC_MAX_FILES: u64 = 1000
+pub const TLOC_MAX_FILE_SIZE: u64 = 10485760
+pub const TLOC_MAX_SCAN_FILES: u64 = 100000
+pub const TLOC_MAX_SCAN_BYTES: u64 = 1073741824
+
+pub fn tloc_search_root(ctx: killi.core.ToolContext, args: std.json.Value) -> str needs { std.sys.Env } {
+    if killi.core.jstr_opt(args, "path") is .Some(p) {
+        if !p.is_empty() { return tloc_resolve(ctx.cwd, p) }
+    }
+    ctx.cwd.clone()
+}
+
+pub fn tloc_walk_new(root: str) -> walk.Walk {
+    walk.Walk.new(walk.Options {
+        roots: [root.clone()],
+        hidden: false,
+        no_ignore: false,
+        gitignore: walk.GitIgnorePolicy.RepoOnly,
+        max_depth: 0,
+        excludes: [],
+        enter_git: false,
+        sorted: true,
+    })
+}
+
+pub fn tloc_validate_glob(pat: str) -> str {
+    let in_class = false
+    let depth: u64 = 0
+    let n = pat.len()
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        let b = pat.byte(i)
+        if b == 92 {
+            if i + 1 < n { continue(i + 2) }
+            return "trailing escape in glob"
+        }
+        if b == 91 { in_class = true } else if b == 93 { in_class = false }
+        if !in_class {
+            if b == 123 { depth += 1 }
+            if b == 125 {
+                if depth == 0 { return "unopened `{` in glob" }
+                depth -= 1
+            }
+        }
+        continue(i + 1)
+    }
+    if in_class { return "unclosed `[` in glob" }
+    if depth > 0 { return "unclosed `{` in glob" }
+    ""
+}
+
+pub fn tloc_override_match(glob: str, rel: str, name: str) -> bool {
+    let neg = glob.starts_with("!")
+    let raw = if neg { glob[1..].clone() } else { glob.clone() }
+    let pat = if raw.starts_with("/") { raw[1..].clone() } else { raw }
+    let m = if pat.contains("/") {
+        walk.glob_at(pat, 0, rel, 0, walk.CaseMode.Sensitive)
+    } else {
+        walk.glob_at(pat, 0, name, 0, walk.CaseMode.Sensitive) || walk.glob_at(pat, 0, rel, 0, walk.CaseMode.Sensitive)
+    }
+    if neg { !m } else { m }
+}
+
+pub fn tloc_search_errors_note(count: u64, examples: Vec<str>) -> str {
+    if count == 0 { return "" }
+    let plural = if count == 1 { "" } else { "s" }
+    "Search incomplete: ${count} error${plural}; representative paths: ${std.text.join(examples, "; ")}."
+}
+
+pub fn tloc_collect_walk_errors(all_errors: [str], root: str, cwd: str, count: u64, examples: Vec<str>) -> (u64, Vec<str>) needs { std.sys.Fs } {
+    let c = count
+    let ex = examples.clone()
+    for s in all_errors {
+        c += 1
+        if ex.len() < 3 {
+            ex.push(s.clone())
+        }
+    }
+    let root_missing = std.sys.Fs.exists(root) catch { std.sys.IoError { .. } => true }
+    if c > 0 && root_missing {
+        let rel = tloc_rel_path(root, cwd)
+        let has_root = false
+        for e in ex { if e.contains(rel) { has_root = true } }
+        if !has_root && ex.len() < 3 { ex.push("${rel}: No such file or directory") }
+    }
+    (c, ex)
+}
+
+fn tloc_display_root(cwd: str, root: str) -> str {
+    if root == cwd { return "." }
+    let pre = "${cwd}/"
+    if cwd != "/" && root.starts_with(pre) { return root[pre.len()..].clone() }
+    if cwd == "/" && root.starts_with("/") { return root[1..].clone() }
+    root.clone()
+}
+
+pub fn tloc_glob(ctx: killi.core.ToolContext, args: std.json.Value) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Env } {
+    let .Some(pattern) = killi.core.jstr_opt(args, "pattern") else {
+        return tloc_err("glob needs `pattern`.")
+    }
+    let gerr = tloc_validate_glob(pattern)
+    if !gerr.is_empty() {
+        return tloc_err("Invalid glob `${pattern}`: ${gerr}")
+    }
+    let root = tloc_search_root(ctx, args)
+    let w = tloc_walk_new(root)
+    let found: Vec<str> = []
+    let capped = false
+    let scan_limited = false
+    let scanned: u64 = 0
+    let err_count: u64 = 0
+    let err_ex: Vec<str> = []
+    loop {
+        let e = w.next()
+        let .Some(entry) = e else { break }
+        if entry.kind != std.sys.FileKind.File { continue }
+        if scanned == TLOC_MAX_SCAN_FILES {
+            scan_limited = true
+            break
+        }
+        scanned += 1
+        let relative = if entry.rel.is_empty() { tloc_rel_path(entry.path, root) } else { entry.rel.clone() }
+        if !walk.glob_at(pattern, 0, relative, 0, walk.CaseMode.Sensitive) { continue }
+        if tloc_stat_follow(entry.path) is .None {
+            err_count += 1
+            if err_ex.len() < 3 { err_ex.push("${tloc_rel_path(entry.path, ctx.cwd)}: I/O error") }
+            continue
+        }
+        if found.len() == TLOC_MAX_FILES {
+            capped = true
+            break
+        }
+        found.push(tloc_rel_path(entry.path, ctx.cwd))
+    }
+    let pair_err = tloc_collect_walk_errors(w.all_errors(), root, ctx.cwd, err_count, err_ex)
+    let se_count = pair_err.0
+    let se_examples = pair_err.1
+    let se_note = tloc_search_errors_note(se_count, se_examples)
+    let incomplete = scan_limited || se_count > 0
+    if found.is_empty() {
+        let b = std.text.Builder.new()
+        b.push_str("No files match `${pattern}` under ${tloc_display_root(ctx.cwd, root)}.")
+        if scan_limited {
+            b.push_str("\n[Search incomplete: internal ${TLOC_MAX_SCAN_FILES} files scan limit reached; narrow the pattern or path.]")
+        }
+        if !se_note.is_empty() {
+            b.push_str("\n[${se_note}]")
+        }
+        let txt = b.to_str()
+        return if incomplete { tloc_err(txt) } else { tloc_ok(txt) }
+    }
+    let out_b = std.text.Builder.new()
+    let shown: u64 = 0
+    for name in found {
+        if out_b.len() + name.len() + 1 > LOCAL_MAX_BYTES { break }
+        if out_b.len() > 0 { out_b.push_str("\n") }
+        out_b.push_str(name)
+        shown += 1
+    }
+    let count = found.len()
+    if shown < count {
+        let total = if capped { "the first ${count}" } else { "${count}" }
+        out_b.push_str("\n[${LOCAL_MAX_BYTES / 1024}KB limit reached; showing ${shown} of ${total} matches. Refine the pattern or path.]")
+    }
+    if capped {
+        out_b.push_str("\n[${TLOC_MAX_FILES} results limit reached; narrow the pattern or path.]")
+    }
+    if scan_limited {
+        out_b.push_str("\n[Search incomplete: internal ${TLOC_MAX_SCAN_FILES} files scan limit reached; narrow the pattern or path.]")
+    }
+    if !se_note.is_empty() {
+        out_b.push_str("\n[${se_note}]")
+    }
+    let plural = if count == 1 { "" } else { "s" }
+    let brief = if capped { "${count}+ file${plural}" } else { "${count} file${plural}" }
+    let result = tloc_ok(out_b.to_str())
+    result.brief = brief
+    result
+}

@@ -1,0 +1,216 @@
+namespace killi.llm
+
+priv fn wire_ant_state_init() -> std.json.Value {
+    wire_obj([
+        ("fresh", std.json.Value.from_u64(0)),
+        ("written", std.json.Value.from_u64(0)),
+        ("read", std.json.Value.from_u64(0)),
+        ("reported", .Bool { value: false }),
+        ("order", wire_arr([])),
+        ("texts", wire_u64_arr([])),
+        ("blocks", wire_empty_obj()),
+    ])
+}
+
+priv fn wire_ant_state_load(reply: killi.core.LlmReply) -> std.json.Value {
+    if reply.reasoning_key.is_empty() { return wire_ant_state_init() }
+    match wire_parse(reply.reasoning_key) {
+        .Some(v) => if v.is_object() { v } else { wire_ant_state_init() },
+        .None => wire_ant_state_init(),
+    }
+}
+
+priv fn wire_ant_input_update(state: std.json.Value, usage: std.json.Value, mut reply: killi.core.LlmReply) -> std.json.Value {
+    if !usage.is_object() { return state.clone() }
+    let s1 = wire_ant_set_num_opt(state, "fresh", killi.core.jget(usage, "input_tokens").as_u64())
+    let s = wire_ant_set_num_opt(s1, "written", killi.core.jget(usage, "cache_creation_input_tokens").as_u64())
+    let s2 = wire_ant_set_num_opt(s, "read", killi.core.jget(usage, "cache_read_input_tokens").as_u64())
+    let s3 = if killi.core.jget(usage, "cache_read_input_tokens").as_u64().is_some() {
+        wire_set(s2, "reported", .Bool { value: true })
+    } else { s2 }
+    let fresh = killi.core.ju64(s3, "fresh", 0)
+    let written = killi.core.ju64(s3, "written", 0)
+    let read = killi.core.ju64(s3, "read", 0)
+    reply.usage.prompt = fresh + written + read
+    reply.usage.cached = read
+    reply.usage.cache_reported = killi.core.jbool(s3, "reported", false)
+    s3
+}
+
+priv fn wire_ant_set_num_opt(s: std.json.Value, key: str, v: Option<u64>) -> std.json.Value {
+    match v {
+        .Some(n) => wire_set(s, key, std.json.Value.from_u64(n)),
+        .None => s,
+    }
+}
+
+priv fn wire_ant_record_order(state: std.json.Value, mut reply: killi.core.LlmReply) {
+    let order = wire_list_vec(killi.core.jget(state, "order"))
+    if order.len() < 2 { return }
+    let kinds: Vec<str> = []
+    let has_thinking = false
+    let thoughts: u64 = 0
+    let calls: u64 = 0
+    let has_text = false
+    for item in order {
+        let k = item.as_str() ?? ""
+        kinds.push(k.clone())
+        if k == "thinking" { has_thinking = true; thoughts += 1 }
+        if k == "tool_use" { calls += 1 }
+        if k == "text" { has_text = true }
+    }
+    if !has_thinking { return }
+    let canonical: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= thoughts { break }
+        canonical.push("thinking")
+        continue(i + 1)
+    }
+    if has_text { canonical.push("text") }
+    loop (i: u64 = 0) {
+        if i >= calls { break }
+        canonical.push("tool_use")
+        continue(i + 1)
+    }
+    if wire_str_arr(canonical) == wire_str_arr(kinds) { return }
+    if reply.reasoning_items.len() == 0 { return }
+    let first = reply.reasoning_items[0]
+    let ty = killi.core.jstr(first, "type")
+    if ty == "thinking" || ty == "redacted_thinking" {
+        let f = wire_set(first, "killi_blocks", wire_str_arr(kinds))
+        let texts = wire_list_vec(killi.core.jget(state, "texts"))
+        if texts.len() > 0 {
+            let nums: Vec<u64> = []
+            for n in texts { nums.push(n.as_u64() ?? 0) }
+            f = wire_set(f, "killi_texts", wire_u64_arr(nums))
+        }
+        reply.reasoning_items[0] = f
+    }
+}
+
+priv fn wire_ant_finish(state: std.json.Value, mut reply: killi.core.LlmReply) -> bool {
+    wire_ant_record_order(state, mut reply)
+    reply.tool_calls = wire_repair_call_list(reply.tool_calls)
+    reply.reasoning_key = ""
+    true
+}
+
+priv fn wire_ant_append_item_field(item: std.json.Value, field: str, text: str) -> std.json.Value {
+    let cur = killi.core.jstr(item, field)
+    wire_set(item, field, .Str { value: "${cur}${text}" })
+}
+
+priv fn wire_ant_map_stop(reason: str) -> str {
+    match reason {
+        "max_tokens" => "length",
+        "tool_use" => "tool_calls",
+        "end_turn" => "stop",
+        "stop_sequence" => "stop",
+        _ => reason.clone(),
+    }
+}
+
+priv fn wire_anthropic_sse(event: std.json.Value, mut reply: killi.core.LlmReply, on_delta: (killi.core.Delta) -> ()) -> bool fails { killi.core.Error } {
+    let ty = killi.core.jstr(event, "type")
+    if ty == "message_stop" {
+        let st = wire_ant_state_load(reply)
+        return wire_ant_finish(st, mut reply)
+    }
+    let state = wire_ant_state_load(reply)
+    if ty == "message_start" {
+        state = wire_ant_input_update(state, killi.core.jget(killi.core.jget(event, "message"), "usage"), mut reply)
+    } else if ty == "content_block_start" {
+        let index = killi.core.ju64(event, "index", 0)
+        let block = killi.core.jget(event, "content_block")
+        let bty = killi.core.jstr(block, "type")
+        let bkind = "other"
+        let bslot: u64 = 0
+        let order: Vec<std.json.Value> = wire_list_vec(killi.core.jget(state, "order"))
+        if bty == "text" {
+            bkind = "text"
+            let texts = wire_list_vec(killi.core.jget(state, "texts"))
+            bslot = texts.len()
+            texts.push(std.json.Value.from_u64(0))
+            state = wire_set(state, "texts", wire_arr(texts))
+            order.push(.Str { value: "text" })
+        } else if bty == "thinking" {
+            bkind = "thinking"
+            reply.reasoning_items.push(wire_obj([("type", .Str { value: "thinking" }), ("thinking", .Str { value: "" })]))
+            bslot = reply.reasoning_items.len() - 1
+            order.push(.Str { value: "thinking" })
+        } else if bty == "redacted_thinking" {
+            bkind = "thinking"
+            reply.reasoning_items.push(wire_obj([("type", .Str { value: "redacted_thinking" }), ("data", killi.core.jget(block, "data"))]))
+            order.push(.Str { value: "thinking" })
+        } else if bty == "tool_use" {
+            bkind = "tool"
+            reply.tool_calls.push(killi.core.ToolCall {
+                id: killi.core.jstr(block, "id"),
+                name: killi.core.jstr(block, "name"),
+                arguments: "",
+                extra_content: .None,
+            })
+            bslot = reply.tool_calls.len() - 1
+            order.push(.Str { value: "tool_use" })
+        }
+        if bty == "text" || bty == "thinking" || bty == "redacted_thinking" || bty == "tool_use" {
+            state = wire_set(state, "order", wire_arr(order))
+        }
+        let blocks = wire_set(killi.core.jget(state, "blocks"), std.text.show(index), wire_obj([
+            ("k", .Str { value: bkind }),
+            ("s", std.json.Value.from_u64(bslot)),
+        ]))
+        state = wire_set(state, "blocks", blocks)
+    } else if ty == "content_block_delta" {
+        let index = killi.core.ju64(event, "index", 0)
+        let entry = killi.core.jget(killi.core.jget(state, "blocks"), std.text.show(index))
+        let bkind = killi.core.jstr(entry, "k")
+        let slot = killi.core.ju64(entry, "s", 0)
+        let delta = killi.core.jget(event, "delta")
+        let dty = killi.core.jstr(delta, "type")
+        if bkind == "text" && dty == "text_delta" {
+            let text = killi.core.jstr(delta, "text")
+            reply.text.push(text)
+            let texts_v = wire_list_vec(killi.core.jget(state, "texts"))
+            let nums: Vec<u64> = []
+            for n in texts_v { nums.push(n.as_u64() ?? 0) }
+            if slot < nums.len() { nums[slot] = nums[slot] + wire_char_count(text) }
+            state = wire_set(state, "texts", wire_u64_arr(nums))
+            on_delta(killi.core.Delta.Text { text: text })
+        } else if bkind == "thinking" && dty == "thinking_delta" {
+            let text = killi.core.jstr(delta, "thinking")
+            reply.reasoning.push(text)
+            if slot < reply.reasoning_items.len() {
+                reply.reasoning_items[slot] = wire_ant_append_item_field(reply.reasoning_items[slot], "thinking", text)
+            }
+            on_delta(killi.core.Delta.Reasoning { text: text })
+        } else if bkind == "thinking" && dty == "signature_delta" {
+            let sig = killi.core.jstr(delta, "signature")
+            if slot < reply.reasoning_items.len() {
+                reply.reasoning_items[slot] = wire_ant_append_item_field(reply.reasoning_items[slot], "signature", sig)
+            }
+        } else if bkind == "tool" && dty == "input_json_delta" {
+            let part = killi.core.jstr(delta, "partial_json")
+            if slot < reply.tool_calls.len() {
+                let tc = reply.tool_calls[slot].clone()
+                tc.arguments.push(part)
+                reply.tool_calls[slot] = tc
+                on_delta(killi.core.Delta.Tool { name: part })
+            }
+        }
+    } else if ty == "message_delta" {
+        if killi.core.jstr_opt(killi.core.jget(event, "delta"), "stop_reason") is .Some(r) {
+            reply.finish_reason = .Some(wire_ant_map_stop(r))
+        }
+        if killi.core.jget(killi.core.jget(event, "usage"), "output_tokens").as_u64() is .Some(n) {
+            reply.usage.completion = n
+        }
+        state = wire_ant_input_update(state, killi.core.jget(event, "usage"), mut reply)
+    } else if ty == "error" {
+        let err = killi.core.jget(event, "error")
+        let msg = "provider error mid-stream: ${wire_truncate_json(err)}"
+        fail wire_stream_error(killi.core.jstr(err, "type"), msg, .None)
+    }
+    reply.reasoning_key = std.json.encode(state)
+    false
+}

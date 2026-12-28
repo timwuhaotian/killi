@@ -1,0 +1,391 @@
+namespace killi.llm
+
+pub const IMAGE_OMITTED: str = "[image omitted: this model can't see images]"
+pub const REASONING_KEYS: [str; 3] = ["reasoning_content", "reasoning_details", "reasoning"]
+priv const MAX_STREAMED_CALLS: u64 = 128
+const WIRE_USER_AGENT: str = "killi/0.16.2"
+const WIRE_CC_VERSION: str = "1.88.5"
+const WIRE_IMAGE_RESERVE: u64 = 2048
+
+priv fn wire_noop_delta(d: killi.core.Delta) {
+    let _ = d
+}
+
+priv fn wire_reasoning_keys() -> Vec<str> {
+    ["reasoning_content", "reasoning_details", "reasoning"]
+}
+
+priv fn wire_is_reasoning_key(k: str) -> bool {
+    k == "reasoning_content" || k == "reasoning_details" || k == "reasoning"
+}
+
+priv fn wire_obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let b = std.json.object()
+    for p in pairs { b.push(p.0, p.1) }
+    b.finish()
+}
+
+priv fn wire_arr(items: Vec<std.json.Value>) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for item in items { w.value(item) }
+    w.end_array()
+    std.json.Value.parse(w.finish()) catch { std.json.Bad { .. } => .Null }
+}
+
+priv fn wire_str_arr(items: Vec<str>) -> std.json.Value {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for item in items { w.str(item) }
+    w.end_array()
+    std.json.Value.parse(w.finish()) catch { std.json.Bad { .. } => .Null }
+}
+
+priv fn wire_set(obj: std.json.Value, key: str, val: std.json.Value) -> std.json.Value {
+    let b = std.json.object()
+    match obj {
+        .Object { keys, values } => {
+            loop (i: u64 = 0) {
+                if i >= keys.len() { break }
+                if keys[i] != key { b.push(keys[i], values[i]) }
+                continue(i + 1)
+            }
+        },
+        _ => {},
+    }
+    b.push(key, val)
+    b.finish()
+}
+
+priv fn wire_remove(obj: std.json.Value, key: str) -> std.json.Value {
+    let b = std.json.object()
+    match obj {
+        .Object { keys, values } => {
+            loop (i: u64 = 0) {
+                if i >= keys.len() { break }
+                if keys[i] != key { b.push(keys[i], values[i]) }
+                continue(i + 1)
+            }
+        },
+        _ => {},
+    }
+    b.finish()
+}
+
+priv fn wire_has(obj: std.json.Value, key: str) -> bool {
+    let _ = obj.get(key) catch { std.NotFound { .. } => return false }
+    true
+}
+
+priv fn wire_parse(text: str) -> Option<std.json.Value> {
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+    .Some(v)
+}
+
+priv fn wire_empty_obj() -> std.json.Value {
+    std.json.object().finish()
+}
+
+priv fn wire_list_vec(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.is_array() {
+        loop (i: u64 = 0) {
+            if i >= v.len() { break }
+            out.push(v.at(i) ?? std.json.Value.Null)
+            continue(i + 1)
+        }
+    }
+    out
+}
+
+priv fn wire_u64_arr(items: Vec<u64>) -> std.json.Value {
+    let vals: Vec<std.json.Value> = []
+    for n in items { vals.push(std.json.Value.from_u64(n)) }
+    wire_arr(vals)
+}
+
+priv fn wire_ephemeral() -> std.json.Value {
+    wire_obj([("type", .Str { value: "ephemeral" })])
+}
+
+priv fn wire_omitted_image(text_type: str) -> std.json.Value {
+    wire_obj([("type", .Str { value: text_type.clone() }), ("text", .Str { value: IMAGE_OMITTED })])
+}
+
+priv fn wire_image_url(part: std.json.Value) -> Option<str> {
+    killi.core.jstr_opt(killi.core.jget(part, "image_url"), "url")
+}
+
+priv fn wire_content_text(m: std.json.Value) -> str {
+    let c = killi.core.jget(m, "content")
+    if c.is_str() { return c.as_str() ?? "" }
+    let out: Vec<str> = []
+    if c.is_array() {
+        let n = c.len()
+        loop (i: u64 = 0) {
+            if i >= n { break }
+            let item = c.at(i) ?? std.json.Value.Null
+            match killi.core.jget(item, "text").as_str() {
+                .Some(s) => out.push(s),
+                .None => {},
+            }
+            continue(i + 1)
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn wire_system_part(messages: Vec<std.json.Value>) -> (str, Vec<std.json.Value>) {
+    let sys = ""
+    let start: u64 = 0
+    if messages.len() > 0 {
+        let first = messages[0]
+        if killi.core.jrole(first) == "system" {
+            sys = killi.core.jstr(first, "content")
+            start = 1
+        }
+    }
+    let out: Vec<std.json.Value> = []
+    loop (i: u64 = start) {
+        if i >= messages.len() { break }
+        out.push(messages[i].clone())
+        continue(i + 1)
+    }
+    (sys, out)
+}
+
+priv fn wire_ascii_lower(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    loop (i: u64 = 0) {
+        if i >= s.len() { break }
+        let c = s.byte(i)
+        b.push_byte(if c >= 65 && c <= 90 { c + 32 } else { c })
+        continue(i + 1)
+    }
+    b.into_str_lossy()
+}
+
+priv fn wire_char_count(s: str) -> u64 {
+    let n: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= s.len() { break }
+        if (s.byte(i) & 192) != 128 { n += 1 }
+        continue(i + 1)
+    }
+    n
+}
+
+priv fn wire_id_fits_char(c: u32) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45
+}
+
+priv fn wire_id(id: str) -> str {
+    let fits = id.len() >= 1 && id.len() <= 64
+    if fits {
+        for c in id.chars() {
+            if !wire_id_fits_char(c) { fits = false }
+        }
+    }
+    if fits { return id.clone() }
+    let digest = std.crypto.sha256(std.bytes.of_str(id))
+    let hb = std.bytes.Bytes.new()
+    for i in 0..8 { hb.push_hex(digest[i].to_u64(), 2, .Lower) }
+    let hash = hb.into_str_lossy()
+    let prefix_b = std.bytes.Bytes.new()
+    let count: u64 = 0
+    for c in id.chars() {
+        if count >= 47 { break }
+        prefix_b.push_scalar(if wire_id_fits_char(c) { c } else { 95 })
+        count += 1
+    }
+    let out = prefix_b.into_str_lossy()
+    out.push("_")
+    out.push(hash)
+    out
+}
+
+priv fn wire_id_value(v: std.json.Value) -> std.json.Value {
+    match v.as_str() {
+        .Some(s) => .Str { value: wire_id(s) },
+        .None => .Null,
+    }
+}
+
+priv fn wire_name(names: Map<str, str>, name: str) -> str {
+    names.get(name) ?? name.clone()
+}
+
+priv fn wire_session_name(names: Map<str, str>, wire: str) -> str {
+    for key in names.keys() {
+        if (names.get(key) ?? "") == wire { return key.clone() }
+    }
+    wire.clone()
+}
+
+priv fn wire_arguments_object(arguments: str) -> std.json.Value {
+    match wire_parse(arguments) {
+        .Some(v) => if v.is_object() { v } else { wire_empty_obj() },
+        .None => wire_empty_obj(),
+    }
+}
+
+priv fn wire_arguments_valid(arguments: str) -> bool {
+    match wire_parse(arguments) {
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+priv fn wire_json_arguments(arguments: str) -> str {
+    if wire_arguments_valid(arguments) { arguments.clone() } else { "{}" }
+}
+
+priv fn wire_truncate(text: str, max: u64) -> str {
+    if text.len() <= max { return text.clone() }
+    text[0..text.floor_char_boundary(max)].clone()
+}
+
+priv fn wire_value_bytes(v: std.json.Value) -> u64 {
+    match v {
+        .Null => 4,
+        .Bool { value } => 4 + (if value { 0 } else { 1 }),
+        .Number { value } => value.text.len(),
+        .Str { value } => if value.starts_with("data:") && value.contains(";base64,") { WIRE_IMAGE_RESERVE * 4 } else { value.len() + 2 },
+        .List { items } => {
+            let total: u64 = 2
+            let n = items.len()
+            loop (i: u64 = 0) {
+                if i >= n { break }
+                total += wire_value_bytes(items[i]) + 1
+                continue(i + 1)
+            }
+            total
+        },
+        .Object { keys, values } => {
+            let total: u64 = 2
+            let n = keys.len()
+            loop (i: u64 = 0) {
+                if i >= n { break }
+                let key = keys[i]
+                let vb = if key == "data" && killi.core.jstr(values[i], "type") == "base64" { WIRE_IMAGE_RESERVE * 4 } else { wire_value_bytes(values[i]) }
+                total += key.len() + 4 + vb
+                continue(i + 1)
+            }
+            total
+        },
+    }
+}
+
+priv fn wire_estimated_input_tokens(messages: Vec<std.json.Value>, tools: std.json.Value) -> u64 {
+    let bytes: u64 = 0
+    for m in messages { bytes += wire_value_bytes(m) }
+    if tools.is_array() {
+        let n = tools.len()
+        loop (i: u64 = 0) {
+            if i >= n { break }
+            bytes += wire_value_bytes(tools.at(i) ?? std.json.Value.Null)
+            continue(i + 1)
+        }
+    }
+    (bytes + 3) / 4
+}
+
+priv fn wire_cap_output(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: std.json.Value, max: u64) -> u64 {
+    match model.context_window {
+        .None => if max > 0 { max } else { 1 },
+        .Some(window) => {
+            let reserved = wire_estimated_input_tokens(messages, tools) + 256
+            let rem = if window > reserved { window - reserved } else { 0 }
+            let capped = if max < rem { max } else { rem }
+            if capped > 0 { capped } else { 1 }
+        },
+    }
+}
+
+priv fn wire_clamp(v: u64, lo: u64, hi: u64) -> u64 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    v
+}
+
+priv fn wire_repair_call_list(calls: Vec<killi.core.ToolCall>) -> Vec<killi.core.ToolCall> {
+    let out: Vec<killi.core.ToolCall> = []
+    for c in calls {
+        let item = c.clone()
+        if item.arguments.trim().is_empty() { item.arguments = "{}" }
+        out.push(item)
+    }
+    out
+}
+
+pub fn repair_call_arguments(move reply: killi.core.LlmReply) -> killi.core.LlmReply {
+    reply.tool_calls = wire_repair_call_list(reply.tool_calls)
+    reply
+}
+
+priv fn wire_note_unread(mut reply: killi.core.LlmReply, key: str) {
+    let end = wire_char_byte_cut(key, 40)
+    let name = key[0..end].clone()
+    let items: Vec<str> = [name.clone()]
+    for k in reply.unread_fields { if k != name { items.push(k.clone()) } }
+    items.sort()
+    let clean: Vec<str> = []
+    for k in items {
+        if clean.len() >= 8 { break }
+        if clean.len() == 0 || clean[clean.len() - 1] != k { clean.push(k.clone()) }
+    }
+    reply.unread_fields = clean
+}
+
+priv fn wire_error_msg(e: killi.core.Error) -> str {
+    killi.core.Error.message(e.clone())
+}
+
+priv fn wire_fail_invalid(msg: str) -> killi.core.Error {
+    killi.core.Error.invalid(msg)
+}
+
+priv fn wire_truncate_json(v: std.json.Value) -> str {
+    wire_truncate(std.json.encode(v), 2000)
+}
+
+priv fn wire_stream_code_str(v: std.json.Value) -> str {
+    let j = killi.core.jget(v, "code")
+    if j.as_str() is .Some(s) { return s }
+    if j.as_u64() is .Some(n) { return std.text.show(n) }
+    killi.core.jstr(v, "type")
+}
+
+priv fn wire_stream_error(code: str, msg: str, status: Option<u64>) -> killi.core.Error {
+    let low = wire_ascii_lower(msg)
+    let is_refusal = code == "refusal" || code == "content_filter" || code == "content-filter" || low.contains("content_filter") || low.contains("content policy")
+    if is_refusal { return killi.core.Error.Refused { msg: msg.clone() } }
+    let is_rate = code.contains("rate_limit") || code == "1302" || status == .Some(429) || low.contains("rate limit") || low.contains("too many requests")
+    if is_rate { return killi.core.Error.http(status ?? 429, msg) }
+    if code.contains("authentication") || code == "401" || status == .Some(401) {
+        return killi.core.Error.http(401, msg)
+    }
+    if status is .Some(s) { return killi.core.Error.http(s, msg) }
+    killi.core.Error.invalid(msg)
+}
+
+priv fn wire_validate_finish_reason(mut reply: killi.core.LlmReply) -> bool fails { killi.core.Error } {
+    if reply.finish_reason is .Some(reason) {
+        if reason == "stop" || reason == "length" || reason == "tool_calls" { return true }
+        if reason == "model_length" || reason == "model_context_window_exceeded" {
+            if reply.text.trim().is_empty() && reply.tool_calls.len() == 0 {
+                fail killi.core.Error.invalid("response terminated abnormally: context window exceeded")
+            }
+            reply.finish_reason = .Some("length")
+            return true
+        }
+        if reason == "refusal" || reason == "content_filter" || reason == "content-filter" || reason == "safety" || reason == "sensitive" {
+            fail killi.core.Error.Refused { msg: "response terminated abnormally: ${reason}" }
+        }
+        if reason != "insufficient_system_resource" && reason != "error" && reason != "overloaded" {
+            fail wire_fail_invalid("response terminated abnormally: ${reason}")
+        }
+        fail wire_fail_invalid("response terminated abnormally: ${reason}")
+    }
+    false
+}

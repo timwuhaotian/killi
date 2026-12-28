@@ -1,0 +1,149 @@
+namespace killi.config
+
+pub const CUSTOM_ABOUT: str = "Asks a name, the endpoint's protocol (openai or anthropic), its base URL and its API key, reads the models the endpoint lists and writes a provider of that name with the ones you tick. The key is kept in config.toml, readable only by you; a wrong one shows on the first request."
+
+pub fn custom_name(wanted: str) -> str {
+    let cleaned = ""
+    let dash = false
+    loop (i: u64 = 0) {
+        if i >= wanted.len() { break }
+        let c = wanted.byte(i)
+        if std.text.is_ascii_alnum(c) || c == 45 || c == 95 {
+            cleaned.push(wanted[i..i + 1])
+            dash = false
+        } else if !cleaned.is_empty() && !dash {
+            cleaned.push("-")
+            dash = true
+        }
+        continue(i + 1)
+    }
+    let end = cleaned.len()
+    let start: u64 = 0
+    while end > 0 && cleaned.byte(end - 1) == 45 { end -= 1 }
+    while start < end && cleaned.byte(start) == 45 { start += 1 }
+    let trimmed = cleaned[start..end]
+    if trimmed.is_empty() { return "custom" }
+    trimmed.clone()
+}
+
+pub fn custom_suggested_name(url: str) -> str {
+    let rest = match (try { url.find("://")? }).ok() {
+        .Some(at) => url[at + 3..url.len()],
+        .None => url,
+    }
+    let end = rest.len()
+    loop (i: u64 = 0) {
+        if i >= rest.len() { break }
+        let c = rest.byte(i)
+        if c == 47 || c == 58 || c == 63 {
+            end = i
+            break
+        }
+        continue(i + 1)
+    }
+    let host0 = rest[0..end]
+    let host = if host0.starts_with("api.") { host0[4..host0.len()] } else { host0 }
+    let label = match (try { host.find(".")? }).ok() {
+        .Some(dot) => host[0..dot],
+        .None => host,
+    }
+    custom_name(label)
+}
+
+pub fn custom_additions(wanted: str, protocol: str, base_url: str, api_key: str, ids: Vec<str>) -> Additions {
+    let provider: Map<str, toml.Value> = Map.new()
+    provider.insert("type", .Str { v: protocol.clone() })
+    provider.insert("base_url", .Str { v: base_url.clone() })
+    provider.insert("api_key", .Str { v: api_key.clone() })
+    let models: Vec<NewModel> = []
+    for id in ids {
+        models.push(NewModel { id: id.clone(), tools: true })
+    }
+    Additions {
+        name: custom_name(wanted),
+        tag: "",
+        provider,
+        models,
+        comment: "A custom endpoint, added with /provider custom.",
+    }
+}
+
+fn cfgc_parse_listed_ids(body: str, url: str) -> Vec<str> fails { killi.core.Error } {
+    let root = std.json.Value.parse(body) catch {
+        std.json.Bad { .. } => fail killi.core.Error.invalid("${url}'s answer isn't JSON"),
+    }
+    let data = killi.core.jget(root, "data")
+    let ids: Vec<str> = []
+    if data.is_array() {
+        for i in 0..data.len() {
+            let item = data.at(i) catch { std.NotFound { .. } => std.json.Value.Null }
+            if killi.core.jstr_opt(item, "id") is .Some(id) { ids.push(id) }
+        }
+    }
+    ids.sort()
+    let unique: Vec<str> = []
+    for id in ids {
+        if unique.is_empty() || unique[unique.len() - 1] != id { unique.push(id.clone()) }
+    }
+    if unique.is_empty() { fail killi.core.Error.invalid("${url} listed no models") }
+    unique
+}
+
+pub fn custom_served(protocol: str, base_url: str, api_key: str) -> Vec<str> needs { http.Client } fails { killi.core.Error } {
+    let root = cfgc_trim_end_char(base_url, 47)
+    let url = if protocol == "anthropic" { "${root}/v1/models?limit=1000" } else { "${root}/models" }
+    let opts = if protocol == "anthropic" {
+        http.RequestOptions {
+            headers: [
+                ("x-api-key", api_key.clone()),
+                ("anthropic-version", "2023-06-01"),
+                ("accept", "application/json"),
+            ],
+        }
+    } else {
+        http.RequestOptions {
+            bearer: .Some(api_key.clone()),
+            headers: [("accept", "application/json")],
+        }
+    }
+    let resp = http.Client.get(url, opts) catch {
+        e => fail killi.core.Error.http(0, "could not reach ${url}: ${http.ClientError.describe(e)}"),
+    }
+    if resp.status < 200 || resp.status >= 300 {
+        fail killi.core.Error.http(resp.status.to_u64(), "${url} answered HTTP ${resp.status}")
+    }
+    let body = std.text.from_utf8(resp.body) catch {
+        std.Malformed { .. } => fail killi.core.Error.invalid("could not read ${url}'s answer"),
+    }
+    cfgc_parse_listed_ids(body, url)?
+}
+
+pub fn zai_served_ids(api_key: str) -> Vec<str> needs { http.Client } fails { killi.core.Error } {
+    let url = "${ZAI_BASE_URL}/models"
+    let opts = http.RequestOptions {
+        bearer: .Some(api_key.clone()),
+        headers: [("accept", "application/json")],
+    }
+    let resp = http.Client.get(url, opts) catch {
+        e => fail killi.core.Error.http(0, "could not reach ${url}: ${http.ClientError.describe(e)}"),
+    }
+    if resp.status < 200 || resp.status >= 300 {
+        fail killi.core.Error.http(resp.status.to_u64(), "${url} answered HTTP ${resp.status}")
+    }
+    let body = std.text.from_utf8(resp.body) catch {
+        std.Malformed { .. } => fail killi.core.Error.invalid("could not read ${url}'s answer"),
+    }
+    let root = std.json.Value.parse(body) catch {
+        std.json.Bad { .. } => fail killi.core.Error.invalid("${url}'s answer isn't JSON"),
+    }
+    let data = killi.core.jget(root, "data")
+    let ids: Vec<str> = []
+    if data.is_array() {
+        for i in 0..data.len() {
+            let item = data.at(i) catch { std.NotFound { .. } => std.json.Value.Null }
+            if killi.core.jstr_opt(item, "id") is .Some(id) { ids.push(id) }
+        }
+    }
+    if ids.is_empty() { fail killi.core.Error.invalid("${url} listed no models") }
+    ids
+}

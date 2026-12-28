@@ -1,0 +1,43 @@
+namespace killi.core
+
+pub fn write_atomic_text(path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch {
+        std.sys.IoError { .. } => fail Error.io("cannot write $path")
+    }
+}
+
+pub fn read_text_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+pub fn last_orchestrate_state(messages: Vec<std.json.Value>) -> bool {
+    let n: u64 = messages.len()
+    loop (i: u64 = n) {
+        if i == 0 { break false }
+        let m = messages[i - 1]
+        if jrole(m) == "user" {
+            let c = msg_content_text(m)
+            if c == ORCHESTRATE_ON { break true }
+            if c == ORCHESTRATE_OFF { break false }
+        }
+        continue(i - 1)
+    }
+}
+
+pub fn last_concise_state(messages: Vec<std.json.Value>) -> bool {
+    let n = messages.len()
+    loop (i: u64 = n) {
+        if i == 0 { break false }
+        let m = messages[i - 1]
+        if jrole(m) == "user" {
+            let c = msg_content_text(m)
+            if c == CONCISE_ON { break true }
+            if c == CONCISE_OFF { break false }
+        }
+        continue(i - 1)
+    }
+}

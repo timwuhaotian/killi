@@ -1,0 +1,328 @@
+namespace killi.llm
+
+priv fn wire_oai_wrap_extra(idx: u64) -> std.json.Value {
+    wire_obj([
+        ("__killi_idx", std.json.Value.from_u64(idx)),
+        ("__killi_set", .Bool { value: false }),
+        ("__killi_real", .Null),
+    ])
+}
+
+priv fn wire_oai_unwrap_extra(move v: Option<std.json.Value>) -> Option<std.json.Value> {
+    match v {
+        .Some(e) => {
+            if wire_has(e, "__killi_idx") {
+                if killi.core.jbool(e, "__killi_set", false) { return .Some(killi.core.jget(e, "__killi_real")) }
+                return .None
+            }
+            .Some(e)
+        },
+        .None => .None,
+    }
+}
+
+priv fn wire_oai_real_extra(move v: Option<std.json.Value>) -> Option<std.json.Value> {
+    match v {
+        .Some(e) => {
+            if wire_has(e, "__killi_idx") {
+                if killi.core.jbool(e, "__killi_set", false) { return .Some(killi.core.jget(e, "__killi_real")) }
+                return .None
+            }
+            .Some(e)
+        },
+        .None => .None,
+    }
+}
+
+priv fn wire_oai_set_real_extra(v: Option<std.json.Value>, extra: std.json.Value) -> std.json.Value {
+    let e = match v {
+        .Some(cur) => cur,
+        .None => wire_empty_obj(),
+    }
+    if wire_has(e, "__killi_idx") {
+        e = wire_set(e, "__killi_set", .Bool { value: true })
+        return wire_set(e, "__killi_real", extra)
+    }
+    extra.clone()
+}
+
+priv fn wire_oai_call_index(c: killi.core.ToolCall) -> Option<u64> {
+    match c.extra_content {
+        .Some(e) => killi.core.jget(e, "__killi_idx").as_u64(),
+        .None => .None,
+    }
+}
+
+priv fn wire_oai_clean_calls(calls: Vec<killi.core.ToolCall>) -> Vec<killi.core.ToolCall> {
+    let out: Vec<killi.core.ToolCall> = []
+    for c in calls {
+        let item = c.clone()
+        item.extra_content = wire_oai_unwrap_extra(item.extra_content.clone())
+        out.push(item)
+    }
+    wire_repair_call_list(out)
+}
+
+priv fn wire_oai_finish(mut reply: killi.core.LlmReply) -> bool fails { killi.core.Error } {
+    let kept: Vec<killi.core.ToolCall> = []
+    let before = reply.tool_calls.len()
+    for c in reply.tool_calls {
+        if !c.name.is_empty() { kept.push(c.clone()) }
+    }
+    if kept.len() < before && kept.len() == 0 && reply.text.trim().is_empty() {
+        let n = before - kept.len()
+        fail killi.core.Error.invalid("provider streamed ${n} tool call(s) without names")
+    }
+    reply.tool_calls = wire_oai_clean_calls(kept)
+    true
+}
+
+priv fn wire_same_type(a: std.json.Value, b: std.json.Value) -> bool {
+    killi.core.jget(a, "type") == killi.core.jget(b, "type")
+}
+
+priv fn wire_merge_reasoning_detail(mut reply: killi.core.LlmReply, detail: std.json.Value) {
+    let idx = killi.core.jget(detail, "index").as_u64()
+    let did = killi.core.jstr_opt(detail, "id")
+    let pos: Option<u64> = {
+        let found: Option<u64> = .None
+        if idx.is_some() {
+            loop (i: u64 = 0) {
+                if i >= reply.reasoning_items.len() { break }
+                let item = reply.reasoning_items[i]
+                if wire_same_type(item, detail) && killi.core.jget(item, "index").as_u64() == idx {
+                    found = .Some(i)
+                    break
+                }
+                continue(i + 1)
+            }
+        }
+        if found.is_none() && did is .Some(ds) {
+            loop (i: u64 = 0) {
+                if i >= reply.reasoning_items.len() { break }
+                let item = reply.reasoning_items[i]
+                if wire_same_type(item, detail) && killi.core.jstr_opt(item, "id") == .Some(ds.clone()) {
+                    found = .Some(i)
+                    break
+                }
+                continue(i + 1)
+            }
+        }
+        if found.is_none() && idx.is_none() && did.is_none() {
+            loop (i: u64 = 0) {
+                if i >= reply.reasoning_items.len() { break }
+                if wire_same_type(reply.reasoning_items[i], detail) { found = .Some(i) }
+                continue(i + 1)
+            }
+        }
+        found
+    }
+    match pos {
+        .None => reply.reasoning_items.push(detail.clone()),
+        .Some(p) => {
+            let cur_init = reply.reasoning_items[p].clone()
+            if !cur_init.is_object() {
+                reply.reasoning_items[p] = detail.clone()
+                return
+            }
+            let cur = cur_init
+            match detail {
+                .Object { keys, values } => {
+                    loop (i: u64 = 0) {
+                        if i >= keys.len() { break }
+                        let key = keys[i]
+                        let val = values[i]
+                        let is_append = key == "text" || key == "summary" || key == "data" || key == "encrypted_content" || key == "signature"
+                        let cur_v = killi.core.jget(cur, key)
+                        if is_append && cur_v.is_str() && val.is_str() {
+                            let ctext = cur_v.as_str() ?? ""
+                            let dtext = val.as_str() ?? ""
+                            cur = wire_set(cur, key, .Str { value: "${ctext}${dtext}" })
+                        } else {
+                            cur = wire_set(cur, key, val)
+                        }
+                        continue(i + 1)
+                    }
+                    reply.reasoning_items[p] = cur.clone()
+                },
+                _ => reply.reasoning_items[p] = detail.clone(),
+            }
+        },
+    }
+}
+
+priv fn wire_opt_u64_eq(a: Option<u64>, b: Option<u64>) -> bool {
+    match a {
+        .Some(x) => match b { .Some(y) => x == y, .None => false },
+        .None => b.is_none(),
+    }
+}
+
+priv fn wire_openai_usage(usage: std.json.Value) -> killi.core.Usage {
+    let c1 = killi.core.jget(killi.core.jget(usage, "prompt_tokens_details"), "cached_tokens").as_u64()
+    let c2 = killi.core.jget(usage, "prompt_cache_hit_tokens").as_u64()
+    let c3 = killi.core.jget(usage, "cached_tokens").as_u64()
+    let cached: Option<u64> = .None
+    for cand in [c1, c2, c3] {
+        if cand is .Some(n) {
+            cached = match cached {
+                .Some(old) => .Some(if n > old { n } else { old }),
+                .None => .Some(n),
+            }
+        }
+    }
+    killi.core.Usage {
+        prompt: killi.core.ju64(usage, "prompt_tokens", 0),
+        cached: cached ?? 0,
+        cache_reported: cached.is_some(),
+        completion: killi.core.ju64(usage, "completion_tokens", 0),
+        reasoning: killi.core.ju64(killi.core.jget(usage, "completion_tokens_details"), "reasoning_tokens", 0),
+    }
+}
+
+priv fn wire_openai_known_slot(reply: killi.core.LlmReply, index: Option<u64>, id: Option<str>, named: bool) -> Option<u64> {
+    let n = reply.tool_calls.len()
+    if index is .Some(idx) {
+        let found: Option<u64> = .None
+        loop (i: u64 = 0) {
+            if i >= n { break }
+            if wire_opt_u64_eq(wire_oai_call_index(reply.tool_calls[i]), index) { found = .Some(i) }
+            continue(i + 1)
+        }
+        if found is .Some(s) {
+            let cur = reply.tool_calls[s]
+            let whole = id.is_none() && !cur.name.is_empty() && wire_arguments_is_object(cur.arguments)
+            let id_ok = if id is .Some(is) { cur.id.is_empty() || cur.id == is } else { true }
+            if !named || (!whole && id_ok) { return .Some(s) }
+        }
+        return .None
+    }
+    if id is .Some(is) {
+        loop (i: u64 = 0) {
+            if i >= n { break }
+            if reply.tool_calls[i].id == is { return .Some(i) }
+            continue(i + 1)
+        }
+        if !named && n > 0 { return .Some(n - 1) }
+        return .None
+    }
+    if n > 0 { return .Some(n - 1) }
+    .None
+}
+
+priv fn wire_arguments_is_object(s: str) -> bool {
+    match wire_parse(s) {
+        .Some(v) => v.is_object(),
+        .None => false,
+    }
+}
+
+priv fn wire_openai_sse(event: std.json.Value, mut reply: killi.core.LlmReply, on_delta: (killi.core.Delta) -> ()) fails { killi.core.Error } {
+    let err = killi.core.jget(event, "error")
+    if !err.is_null() {
+        let code_v = killi.core.jget(err, "code")
+        let code_v = if code_v.is_null() { killi.core.jget(err, "type") } else { code_v }
+        let code = wire_stream_code_str(err)
+        let status = code_v.as_u64()
+        let msg = "provider error mid-stream: ${wire_truncate_json(err)}"
+        fail wire_stream_error(code, msg, status)
+    }
+    let usage = killi.core.jget(event, "usage")
+    if usage.is_object() { reply.usage = wire_openai_usage(usage) }
+    let choices = killi.core.jget(event, "choices")
+    if !choices.is_array() || choices.len() == 0 { return }
+    let choice = choices.at(0) ?? std.json.Value.Null
+    if killi.core.jstr_opt(choice, "finish_reason") is .Some(fr) { reply.finish_reason = .Some(fr) }
+    let delta = killi.core.jget(choice, "delta")
+    if delta.is_null() { return }
+    if killi.core.jstr_opt(delta, "refusal") is .Some(r) {
+        if !r.is_empty() { fail killi.core.Error.Refused { msg: "provider refused the request" } }
+    }
+    if killi.core.jstr_opt(delta, "content") is .Some(text) {
+        reply.text.push(text)
+        on_delta(killi.core.Delta.Text { text: text.clone() })
+    }
+    for k in wire_reasoning_keys() {
+        if killi.core.jstr_opt(delta, k) is .Some(text) {
+            reply.reasoning.push(text)
+            if reply.reasoning_key.is_empty() { reply.reasoning_key = k.clone() }
+            on_delta(killi.core.Delta.Reasoning { text: text.clone() })
+            break
+        }
+    }
+    let details = killi.core.jget(delta, "reasoning_details")
+    if details.is_array() {
+        for d in wire_list_vec(details) { wire_merge_reasoning_detail(mut reply, d) }
+    }
+    match delta {
+        .Object { keys, values } => {
+            loop (i: u64 = 0) {
+                if i >= keys.len() { break }
+                let k = keys[i]
+                if k != "role" && k != "content" && k != "refusal" && k != "tool_calls" && !wire_is_reasoning_key(k) {
+                    wire_note_unread(mut reply, k)
+                }
+                continue(i + 1)
+            }
+        },
+        _ => {},
+    }
+    let calls = killi.core.jget(delta, "tool_calls")
+    if !calls.is_array() { return }
+    for call_v in wire_list_vec(calls) {
+        let index = killi.core.jget(call_v, "index").as_u64()
+        let id: Option<str> = match killi.core.jstr_opt(call_v, "id") {
+            .Some(s) => if s.is_empty() { .None } else { .Some(s) },
+            .None => .None,
+        }
+        let f = killi.core.jget(call_v, "function")
+        let named = match killi.core.jstr_opt(f, "name") {
+            .Some(n) => !n.is_empty(),
+            .None => false,
+        }
+        let known = wire_openai_known_slot(reply, index, id, named)
+        if known.is_none() {
+            if reply.tool_calls.len() >= MAX_STREAMED_CALLS { continue }
+            reply.tool_calls.push(killi.core.ToolCall { id: "", name: "", arguments: "", extra_content: .None })
+            known = .Some(reply.tool_calls.len() - 1)
+        }
+        if known is .Some(s) {
+            let tc = reply.tool_calls[s].clone()
+            if id is .Some(is) && tc.id.is_empty() { tc.id = is.clone() }
+            if index is .Some(idx_val) { tc.extra_content = .Some(wire_oai_ensure_index(tc.extra_content, idx_val)) }
+            let extra = killi.core.jget(call_v, "extra_content")
+            if !extra.is_null() && wire_oai_real_extra(tc.extra_content.clone()) is .None {
+                tc.extra_content = .Some(wire_oai_set_real_extra(tc.extra_content, extra))
+            }
+            let fname = killi.core.jstr_opt(f, "name")
+            if fname is .Some(nm) {
+                if tc.name != nm { tc.name.push(nm) }
+            }
+            if killi.core.jstr_opt(f, "arguments") is .Some(args) {
+                tc.arguments.push(args)
+                reply.tool_calls[s] = tc.clone()
+                on_delta(killi.core.Delta.Tool { name: args })
+            } else {
+                reply.tool_calls[s] = tc
+            }
+        }
+    }
+
+}
+
+priv fn wire_oai_ensure_index(extra: Option<std.json.Value>, idx: u64) -> std.json.Value {
+    match extra {
+        .Some(e) => if wire_has(e, "__killi_idx") { e.clone() } else {
+            wire_oai_wrap_real(idx, e)
+        },
+        .None => wire_oai_wrap_extra(idx),
+    }
+}
+
+priv fn wire_oai_wrap_real(idx: u64, real: std.json.Value) -> std.json.Value {
+    wire_obj([
+        ("__killi_idx", std.json.Value.from_u64(idx)),
+        ("__killi_set", .Bool { value: true }),
+        ("__killi_real", real.clone()),
+    ])
+}

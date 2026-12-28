@@ -1,0 +1,426 @@
+namespace killi.llm
+
+priv struct WireClaude {
+    pub family: str = "other"
+    pub major: u64 = 0
+    pub minor: u64 = 0
+}
+
+priv fn wire_claude_parse(model: str) -> Option<WireClaude> {
+    let name = wire_ascii_lower(model)
+    let parts = name.split("/")
+    let rest = parts.get(if parts.len() > 0 { parts.len() - 1 } else { 0 }) ?? ""
+    if !rest.starts_with("claude-") { return .None }
+    let body = rest[7..].clone()
+    let family: str = "other"
+    let words: Vec<str> = ["opus", "sonnet", "haiku", "fable", "mythos"]
+    for word in words {
+        if body.contains(word) { family = word.clone() }
+    }
+    let tokens: Vec<str> = []
+    for seg in body.split("-") { for piece in seg.split(".") { tokens.push(piece.clone()) } }
+    let nums: Vec<u64> = []
+    for t in tokens {
+        let n = std.num.parse_u64(t) catch { std.Malformed { .. } => continue, std.Overflow { .. } => continue }
+        if n < 100 { nums.push(n) }
+    }
+    if nums.len() == 0 { return .None }
+    .Some(WireClaude { family: family.clone(), major: nums[0], minor: if nums.len() > 1 { nums[1] } else { 0 } })
+}
+
+priv fn wire_claude_budget(v: WireClaude) -> bool {
+    v.major < 4 || (v.major == 4 && v.minor <= 5 && v.family != "other")
+}
+
+priv fn wire_claude_can_disable(v: WireClaude) -> bool {
+    if v.family == "fable" || v.family == "mythos" { return false }
+    if v.family == "opus" || v.family == "sonnet" { return v.major < 5 || (v.major == 5 && v.minor < 5) }
+    true
+}
+
+priv fn wire_claude_max_tokens(v: WireClaude) -> u64 {
+    if v.major >= 5 { return 128000 }
+    if v.family == "opus" && v.major == 4 && v.minor >= 6 { return 128000 }
+    if v.family == "sonnet" && v.major == 4 && v.minor >= 6 { return 128000 }
+    if v.family == "opus" && v.major == 4 && v.minor <= 1 { return 32000 }
+    if v.major == 4 { return 64000 }
+    if v.family == "haiku" && v.major == 3 { return 4096 }
+    8192
+}
+
+pub fn drops_signed_thinking(model: str) -> bool {
+    match wire_claude_parse(model) {
+        .Some(v) => !wire_claude_budget(v),
+        .None => false,
+    }
+}
+
+priv fn wire_ant_tools(tools: Vec<killi.core.ToolSpec>, names: Map<str, str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for t in tools {
+        out.push(wire_obj([
+            ("description", .Str { value: t.description.clone() }),
+            ("input_schema", t.parameters.clone()),
+            ("name", .Str { value: wire_name(names, t.name) }),
+        ]))
+    }
+    if out.len() > 0 { out[out.len() - 1] = wire_set(out[out.len() - 1], "cache_control", wire_ephemeral()) }
+    out
+}
+
+priv fn wire_ant_user_blocks(message: std.json.Value, images: bool) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let content = killi.core.jget(message, "content")
+    if content.is_str() {
+        let text = content.as_str() ?? ""
+        if !text.is_empty() { out.push(wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: text })])) }
+        return out
+    }
+    if content.is_array() {
+        loop (i: u64 = 0) {
+            if i >= content.len() { break }
+            let p = content.at(i) ?? std.json.Value.Null
+            let ty = killi.core.jstr(p, "type")
+            if ty == "text" {
+                let text = killi.core.jstr(p, "text")
+                if !text.is_empty() { out.push(wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: text })])) }
+            } else if ty == "image_url" {
+                if !images {
+                    out.push(wire_omitted_image("text"))
+                } else if wire_image_url(p) is .Some(url) {
+                    if url.starts_with("data:") {
+                        let rest = url[5..].clone()
+                        if rest.contains(";base64,") {
+                            let at = rest.find(";base64,") ?? 0
+                            out.push(wire_obj([
+                                ("type", .Str { value: "image" }),
+                                ("source", wire_obj([
+                                    ("type", .Str { value: "base64" }),
+                                    ("media_type", .Str { value: rest[0..at].clone() }),
+                                    ("data", .Str { value: rest[(at + 8)..].clone() }),
+                                ])),
+                            ]))
+                        }
+                    }
+                }
+            }
+            continue(i + 1)
+        }
+    }
+    out
+}
+
+priv fn wire_ant_tool_use(call: std.json.Value, names: Map<str, str>) -> std.json.Value {
+    let f = killi.core.jget(call, "function")
+    wire_obj([
+        ("type", .Str { value: "tool_use" }),
+        ("id", wire_id_value(killi.core.jget(call, "id"))),
+        ("name", .Str { value: wire_name(names, killi.core.jstr(f, "name")) }),
+        ("input", wire_arguments_object(killi.core.jstr(f, "arguments"))),
+    ])
+}
+
+priv fn wire_ant_without_order(item: std.json.Value) -> std.json.Value {
+    wire_remove(wire_remove(item, "killi_blocks"), "killi_texts")
+}
+
+priv fn wire_char_byte_cut(s: str, n: u64) -> u64 {
+    let seen: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= s.len() { break }
+        if (s.byte(i) & 192) != 128 {
+            if seen == n { return i }
+            seen += 1
+        }
+        continue(i + 1)
+    }
+    s.len()
+}
+
+priv fn wire_ant_ordered(items: std.json.Value, thoughts: Vec<std.json.Value>, calls: Vec<std.json.Value>, content: str, names: Map<str, str>) -> Option<Vec<std.json.Value>> {
+    if !items.is_array() { return .None }
+    let marker = std.json.Value.Null
+    let has_marker = false
+    loop (i: u64 = 0) {
+        if i >= items.len() { break }
+        let it = items.at(i) ?? std.json.Value.Null
+        if wire_has(it, "killi_blocks") { marker = it; has_marker = true; break }
+        continue(i + 1)
+    }
+    if !has_marker { return .None }
+    let order = killi.core.jget(marker, "killi_blocks")
+    if !order.is_array() { return .None }
+    let kinds: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= order.len() { break }
+        match (order.at(i) ?? std.json.Value.Null).as_str() {
+            .Some(k) => {
+                if k != "thinking" && k != "text" && k != "tool_use" { return .None }
+                kinds.push(k)
+            },
+            .None => return .None,
+        }
+        continue(i + 1)
+    }
+    let lengths: Vec<u64> = []
+    let lt = killi.core.jget(marker, "killi_texts")
+    if lt.is_array() {
+        loop (i: u64 = 0) {
+            if i >= lt.len() { break }
+            match (lt.at(i) ?? std.json.Value.Null).as_u64() {
+                .Some(n) => lengths.push(n),
+                .None => return .None,
+            }
+            continue(i + 1)
+        }
+    }
+    let tc: u64 = 0
+    let kc: u64 = 0
+    let sum: u64 = 0
+    for k in kinds {
+        if k == "thinking" { tc += 1 }
+        if k == "tool_use" { kc += 1 }
+    }
+    for n in lengths { sum += n }
+    if tc != thoughts.len() || kc != calls.len() || lengths.len() != (kinds.len() - tc - kc) { return .None }
+    let text_blocks = kinds.len() - tc - kc
+    if (text_blocks > 0 && sum != wire_char_count(content)) || (text_blocks == 0 && !content.trim().is_empty()) { return .None }
+
+    let slices: Vec<str> = []
+    let from: u64 = 0
+    for n in lengths {
+        let cut = wire_char_byte_cut(content[from..].clone(), n) + from
+        slices.push(content[from..cut].clone())
+        from = cut
+    }
+
+    let blocks: Vec<std.json.Value> = []
+    let ti: u64 = 0
+    let si: u64 = 0
+    let ci: u64 = 0
+    for kind in kinds {
+        if kind == "thinking" {
+            blocks.push(wire_ant_without_order(thoughts[ti]))
+            ti += 1
+        } else if kind == "text" {
+            if !slices[si].trim().is_empty() { blocks.push(wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: slices[si].clone() })])) }
+            si += 1
+        } else {
+            blocks.push(wire_ant_tool_use(calls[ci], names))
+            ci += 1
+        }
+    }
+    .Some(blocks)
+}
+
+priv fn wire_ant_assistant_blocks(message: std.json.Value, claude: bool, names: Map<str, str>) -> Vec<std.json.Value> {
+    let items = killi.core.jget(message, "reasoning_items")
+    let thoughts: Vec<std.json.Value> = []
+    if items.is_array() {
+        loop (i: u64 = 0) {
+            if i >= items.len() { break }
+            let it = items.at(i) ?? std.json.Value.Null
+            let ty = killi.core.jstr(it, "type")
+            if ty == "redacted_thinking" || (ty == "thinking" && (!claude || wire_has(it, "signature"))) {
+                thoughts.push(it)
+            }
+            continue(i + 1)
+        }
+    }
+    let calls: Vec<std.json.Value> = []
+    let raw_calls = killi.core.jget(message, "tool_calls")
+    if raw_calls.is_array() {
+        loop (i: u64 = 0) {
+            if i >= raw_calls.len() { break }
+            calls.push(raw_calls.at(i) ?? std.json.Value.Null)
+            continue(i + 1)
+        }
+    }
+    let content = killi.core.jget(message, "content").as_str() ?? ""
+    if wire_ant_ordered(items, thoughts, calls, content, names) is .Some(b) { return b }
+
+    let blocks: Vec<std.json.Value> = []
+    for t in thoughts { blocks.push(wire_ant_without_order(t)) }
+    if blocks.len() == 0 && !claude {
+        for k in wire_reasoning_keys() {
+            if killi.core.jstr_opt(message, k) is .Some(txt) {
+                if !txt.is_empty() { blocks.push(wire_obj([("type", .Str { value: "thinking" }), ("thinking", .Str { value: txt })])) }
+                break
+            }
+        }
+    }
+    if killi.core.jstr_opt(message, "content") is .Some(ct) {
+        if !ct.trim().is_empty() { blocks.push(wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: ct })])) }
+    }
+    for c in calls { blocks.push(wire_ant_tool_use(c, names)) }
+    blocks
+}
+
+priv fn wire_ant_push_user(mut out: Vec<std.json.Value>, blocks: Vec<std.json.Value>, tool_result: bool) {
+    if out.len() > 0 {
+        let idx = out.len() - 1
+        let last = out[idx]
+        if killi.core.jstr(last, "role") == "user" {
+            let content = killi.core.jget(last, "content")
+            let only_results = content.is_array()
+            if content.is_array() {
+                loop (i: u64 = 0) {
+                    if i >= content.len() { break }
+                    if killi.core.jstr(content.at(i) ?? std.json.Value.Null, "type") != "tool_result" { only_results = false }
+                    continue(i + 1)
+                }
+            }
+            if !tool_result || only_results {
+                let merged: Vec<std.json.Value> = []
+                loop (i: u64 = 0) {
+                    if i >= content.len() { break }
+                    merged.push(content.at(i) ?? std.json.Value.Null)
+                    continue(i + 1)
+                }
+                for b in blocks { merged.push(b.clone()) }
+                out[idx] = wire_set(last, "content", wire_arr(merged))
+                return
+            }
+        }
+    }
+    out.push(wire_obj([("role", .Str { value: "user" }), ("content", wire_arr(blocks))]))
+}
+
+priv fn wire_ant_messages(history: Vec<std.json.Value>, claude: bool, images: bool, names: Map<str, str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for m in history {
+        let role = killi.core.jrole(m)
+        if role == "assistant" {
+            let blocks = wire_ant_assistant_blocks(m, claude, names)
+            if blocks.len() > 0 { out.push(wire_obj([("role", .Str { value: "assistant" }), ("content", wire_arr(blocks))])) }
+        } else if role == "tool" {
+            let text = wire_content_text(m)
+            let block = wire_obj([
+                ("type", .Str { value: "tool_result" }),
+                ("tool_use_id", wire_id_value(killi.core.jget(m, "tool_call_id"))),
+                ("content", .Str { value: if text.is_empty() { "(empty)" } else { text } }),
+            ])
+            wire_ant_push_user(mut out, [block], true)
+        } else if role == "system" {
+            let sys_block = wire_obj([("type", .Str { value: "text" }), ("text", .Str { value: "<system>${wire_content_text(m)}</system>" })])
+            wire_ant_push_user(mut out, [sys_block], false)
+        } else {
+            let blocks = wire_ant_user_blocks(m, images)
+            if blocks.len() > 0 { wire_ant_push_user(mut out, blocks, false) }
+        }
+    }
+    if out.len() > 0 {
+        let last_idx = out.len() - 1
+        let last = out[last_idx]
+        let content = killi.core.jget(last, "content")
+        if content.is_array() && content.len() > 0 {
+            let bidx = content.len() - 1
+            let blocks: Vec<std.json.Value> = []
+            loop (i: u64 = 0) {
+                if i >= content.len() { break }
+                blocks.push(content.at(i) ?? std.json.Value.Null)
+                continue(i + 1)
+            }
+            let bty = killi.core.jstr(blocks[bidx], "type")
+            if bty != "thinking" && bty != "redacted_thinking" {
+                blocks[bidx] = wire_set(blocks[bidx], "cache_control", wire_ephemeral())
+                out[last_idx] = wire_set(last, "content", wire_arr(blocks))
+            }
+        }
+    }
+    out
+}
+
+priv fn wire_anthropic_budget(model: killi.core.ResolvedModel) -> bool {
+    match wire_claude_parse(model.model) {
+        .Some(v) => wire_claude_budget(v),
+        .None => false,
+    }
+}
+
+priv fn wire_anthropic_body(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, stream: bool) -> std.json.Value {
+    let claude_opt = wire_claude_parse(model.model)
+    let is_claude = match claude_opt { .Some(_) => true, .None => false }
+    let (sys, history) = wire_system_part(messages)
+    let tools_arr = wire_ant_tools(tools, model.tool_names)
+    let tools_json = wire_arr(tools_arr)
+    let mt: u64 = 0
+    match claude_opt {
+        .Some(v) => {
+            let cap = wire_claude_max_tokens(v)
+            mt = match model.max_output {
+                .Some(n) => if n < cap { n } else { cap },
+                .None => cap,
+            }
+        },
+        .None => mt = model.max_output ?? 64000,
+    }
+    mt = wire_cap_output(model, messages, tools_json, mt)
+
+    let body = wire_obj([
+        ("model", .Str { value: model.model.clone() }),
+        ("max_tokens", std.json.Value.from_u64(mt)),
+        ("stream", .Bool { value: stream }),
+        ("tools", tools_json),
+        ("messages", wire_arr(wire_ant_messages(history, is_claude, model.capabilities.image_in, model.tool_names))),
+    ])
+    if !sys.is_empty() {
+        body = wire_set(body, "system", wire_arr([
+            wire_obj([
+                ("type", .Str { value: "text" }),
+                ("text", .Str { value: sys }),
+                ("cache_control", wire_ephemeral()),
+            ]),
+        ]))
+    }
+
+    let budget = match claude_opt {
+        .Some(v) => wire_claude_budget(v),
+        .None => false,
+    }
+    let can_disable = match claude_opt {
+        .Some(v) => wire_claude_can_disable(v),
+        .None => true,
+    }
+    let thinking_off = model.thinking is .Off
+    if !thinking_off || can_disable {
+        match model.thinking {
+            .Off => body = wire_set(body, "thinking", wire_obj([("type", .Str { value: "disabled" })])),
+            .On => {
+                if budget {
+                    body = if mt <= 1024 {
+                        wire_set(body, "thinking", wire_obj([("type", .Str { value: "disabled" })]))
+                    } else {
+                        wire_set(body, "thinking", wire_obj([("type", .Str { value: "enabled" }), ("budget_tokens", std.json.Value.from_u64(if 32000 < mt - 1 { 32000 } else { mt - 1 }))]))
+                    }
+                } else {
+                    body = wire_set(body, "thinking", wire_obj([("type", .Str { value: "adaptive" }), ("display", .Str { value: "summarized" })]))
+                }
+            },
+            .Effort { effort: e } => {
+                if budget {
+                    if mt <= 1024 {
+                        body = wire_set(body, "thinking", wire_obj([("type", .Str { value: "disabled" })]))
+                    } else {
+                        let tok: Option<u64> = if e == "low" { .Some(1024) } else if e == "medium" { .Some(4096) } else if e == "high" { .Some(32000) } else { .None }
+                        match tok {
+                            .Some(n) => {
+                                let cap_n = if n < mt - 1 { n } else { mt - 1 }
+                                body = wire_set(body, "thinking", wire_obj([("type", .Str { value: "enabled" }), ("budget_tokens", std.json.Value.from_u64(cap_n))]))
+                            },
+                            .None => {
+                                body = wire_set(body, "thinking", wire_obj([("type", .Str { value: "enabled" })]))
+                                body = wire_set(body, "output_config", wire_obj([("effort", .Str { value: e.clone() })]))
+                            },
+                        }
+                    }
+                } else {
+                    body = wire_set(body, "thinking", wire_obj([("type", .Str { value: "adaptive" }), ("display", .Str { value: "summarized" })]))
+                    body = wire_set(body, "output_config", wire_obj([("effort", .Str { value: e.clone() })]))
+                }
+            },
+        }
+    }
+    body
+}
+

@@ -1,0 +1,226 @@
+namespace killi.llm
+
+priv fn wire_t_refused(r: Result<bool, killi.core.Error>) -> bool {
+    match r {
+        .Ok(_) => false,
+        .Err(e) => match e { .Refused { .. } => true, _ => false },
+    }
+}
+
+priv fn wire_t_sse_all(protocol: killi.core.Protocol, events: Vec<str>) -> killi.core.LlmReply fails { killi.core.Error } {
+    let reply = killi.core.LlmReply {}
+    for ev in events {
+        let _ = apply_sse_data(protocol, ev, mut reply, wire_noop_delta)?
+    }
+    reply
+}
+
+test "wire openai sse stream assembles reply and usage" {
+    let events = [
+        r#"{"choices":[{"delta":{"reasoning_content":"think"}}]}"#,
+        r#"{"choices":[{"delta":{"content":"Hi"}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read","arguments":"{\"pa"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"th\":\"a\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+        r#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":8}}}"#,
+    ]
+    let r = wire_t_sse_all(.OpenAi, [events[0].clone(), events[1].clone(), events[2].clone(), events[3].clone(), events[4].clone()])?
+    assert(r.text == "Hi")
+    assert(r.reasoning == "think")
+    assert(r.reasoning_key == "reasoning_content")
+    assert(r.tool_calls.len() == 1)
+    assert(r.tool_calls[0].name == "read")
+    assert(r.tool_calls[0].id == "call_1")
+    assert(r.tool_calls[0].arguments == r#"{"path":"a"}"#)
+    assert(r.finish_reason == .Some("tool_calls"))
+    assert(r.usage.prompt == 10 && r.usage.cached == 8 && r.usage.cache_reported && r.usage.completion == 5)
+
+    let live = killi.core.LlmReply {}
+    assert(apply_sse_data(.OpenAi, r#"{"choices":[{"delta":{"content":"Hi"}}]}"#, mut live, wire_noop_delta)? == false)
+    assert(apply_sse_data(.OpenAi, r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#, mut live, wire_noop_delta)? == false)
+    assert(apply_sse_data(.OpenAi, "[DONE]", mut live, wire_noop_delta)? == true)
+}
+
+test "wire openai sse usage variants exact" {
+    let pairs: Vec<(str, bool, u64)> = [
+        (r#"{"prompt_tokens":10,"completion_tokens":5}"#, false, 0),
+        (r#"{"prompt_tokens_details":{"cached_tokens":null}}"#, false, 0),
+        (r#"{"prompt_tokens_details":{"cached_tokens":0}}"#, true, 0),
+        (r#"{"prompt_tokens_details":{"cached_tokens":8}}"#, true, 8),
+        (r#"{"prompt_cache_hit_tokens":6}"#, true, 6),
+        (r#"{"cached_tokens":4}"#, true, 4),
+        (r#"{"prompt_tokens_details":{"cached_tokens":2},"prompt_cache_hit_tokens":7}"#, true, 7),
+    ]
+    for pair in pairs {
+        let ev = "{\"choices\":[],\"usage\":${pair.0}}"
+        let r = wire_t_sse_all(.OpenAi, [ev])?
+        assert(r.usage.cache_reported == pair.1)
+        assert(r.usage.cached == pair.2)
+    }
+}
+
+test "wire openai sse sparse huge and shared indices" {
+    let sparse = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":"{}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":5,"id":"b","function":{"name":"grep","arguments":"{}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(sparse.tool_calls.len() == 2)
+    assert(sparse.tool_calls[0].name == "read" && sparse.tool_calls[1].name == "grep")
+
+    let huge = wire_t_sse_all(.OpenAi, [
+        "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":18446744073709551615,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}",
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(huge.tool_calls.len() == 1 && huge.tool_calls[0].name == "read")
+
+    let shared = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","function":{"name":"read","arguments":"{\"path\":\"b\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","function":{"arguments":""}}]},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(shared.tool_calls.len() == 2)
+    assert(shared.tool_calls[0].id == "c1" && shared.tool_calls[0].arguments == r#"{"path":"a"}"#)
+    assert(shared.tool_calls[1].id == "c2" && shared.tool_calls[1].arguments == r#"{"path":"b"}"#)
+
+    let noid = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"grep","arguments":"{\"pattern\":"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"b\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(noid.tool_calls.len() == 2)
+    assert(noid.tool_calls[0].name == "read" && noid.tool_calls[0].arguments == r#"{"path":"a"}"#)
+    assert(noid.tool_calls[1].name == "grep" && noid.tool_calls[1].arguments == r#"{"pattern":"b"}"#)
+}
+
+test "wire openai sse fragments continuation and name dedup" {
+    let noindex = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"read","arguments":"{\"pa"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"th\":\"x\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"id":"b","function":{"name":"grep","arguments":"{}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(noindex.tool_calls.len() == 2)
+    assert(noindex.tool_calls[0].arguments == r#"{"path":"x"}"#)
+    assert(noindex.tool_calls[1].id == "b")
+
+    let twice = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":"{\"pa"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":"th\":\"x\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c","function":{"name":"re"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"ad","arguments":"{}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(twice.tool_calls.len() == 2)
+    assert(twice.tool_calls[0].arguments == r#"{"path":"x"}"#)
+    assert(twice.tool_calls[1].name == "read")
+
+    let fresh_id = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":"{\"pa"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a2","function":{"arguments":"th\":\"x\"}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(fresh_id.tool_calls.len() == 1)
+    assert(fresh_id.tool_calls[0].id == "a")
+    assert(fresh_id.tool_calls[0].arguments == r#"{"path":"x"}"#)
+}
+
+test "wire openai sse nameless dropped and empty args repaired at done" {
+    let dropped = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"b","function":{"name":"read","arguments":"{}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(dropped.tool_calls.len() == 1 && dropped.tool_calls[0].name == "read")
+
+    let r = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"bash"}}]}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(r.tool_calls[0].arguments == "{}")
+}
+
+test "wire openai sse gemini thought signature preserved and cleaned" {
+    let r = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"f1","type":"function","function":{"name":"read","arguments":"{}"},"extra_content":{"google":{"thought_signature":"sig-a"}}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"f2","type":"function","function":{"name":"read","arguments":"{}"}}]}}]}"#,
+        r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":""},"extra_content":null}]},"finish_reason":"tool_calls"}]}"#,
+    ])?
+    assert(r.tool_calls.len() == 2)
+    let ec = r.tool_calls[0].extra_content.clone() ?? std.json.Value.Null
+    assert(ec.get("google")?.get("thought_signature")?.as_str() == .Some("sig-a"))
+    assert(r.tool_calls[1].extra_content is .None)
+    assert(r.tool_calls[0].arguments == "{}")
+}
+
+test "wire openai sse reasoning details merge rules" {
+    let r = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"format":"x","text":"think "}]}}]}"#,
+        r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":0,"format":"x","text":"more"}]}}]}"#,
+        r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":1,"text":"other"}]}}]}"#,
+        r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","index":0,"summary":"s1"}]}}]}"#,
+        r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","index":0,"summary":"s2"}]}}]}"#,
+        r#"{"choices":[{"delta":{"reasoning_details":[{"type":"summary","id":null,"summary":"part "}]}}]}"#,
+        r#"{"choices":[{"delta":{"reasoning_details":[{"type":"summary","id":null,"summary":"two"}]}}]}"#,
+    ])?
+    assert(r.reasoning_items.len() == 4)
+    assert(r.reasoning_items[0].get("text")?.as_str() == .Some("think more"))
+    assert(r.reasoning_items[0].get("format")?.as_str() == .Some("x"))
+    assert(r.reasoning_items[1].get("text")?.as_str() == .Some("other"))
+    assert(r.reasoning_items[2].get("summary")?.as_str() == .Some("s1s2"))
+    assert(r.reasoning_items[3].get("summary")?.as_str() == .Some("part two"))
+    assert(r.reasoning.is_empty())
+}
+
+test "wire openai sse unread fields and reasoning key evidence" {
+    let r = wire_t_sse_all(.OpenAi, [
+        r#"{"choices":[{"delta":{"reasoning_content":""}}]}"#,
+        r#"{"choices":[{"delta":{"role":"assistant","deep_thought":"hm"}}]}"#,
+        r#"{"choices":[{"delta":{"deep_thought":"more","another":"x"}}]}"#,
+        r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+    ])?
+    assert(r.reasoning_key == "reasoning_content")
+    assert(r.unread_fields.len() == 2)
+    assert(r.unread_fields[0] == "another")
+    assert(r.unread_fields[1] == "deep_thought")
+
+    let many = killi.core.LlmReply {}
+    for k in ["k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10"] {
+        let payload = "{\"choices\":[{\"delta\":{\"${k}\":1}}]}"
+        let _ = apply_sse_data(.OpenAi, payload, mut many, wire_noop_delta)?
+    }
+    assert(many.unread_fields.len() == 8)
+}
+
+test "wire openai sse refusal error and flood cap" {
+    let r1 = killi.core.LlmReply {}
+    let r2 = killi.core.LlmReply {}
+    let r3 = killi.core.LlmReply {}
+    let r4 = killi.core.LlmReply {}
+    assert(wire_t_refused(try apply_sse_data(.OpenAi, r#"{"choices":[{"delta":{"refusal":"cannot help"}}]}"#, mut r1, wire_noop_delta)))
+    assert((try apply_sse_data(.OpenAi, r#"{"error":{"code":"rate_limit_exceeded","message":"slow down"}}"#, mut r2, wire_noop_delta)).is_err())
+    assert((try apply_sse_data(.OpenAi, r#"{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}"#, mut r3, wire_noop_delta)).is_err())
+    assert((try apply_sse_data(.OpenAi, "{bad json", mut r4, wire_noop_delta)).is_err())
+
+    let r = killi.core.LlmReply {}
+    loop (i: u64 = 0) {
+        if i >= 148 { break }
+        let ev = "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":${i},\"id\":\"c${i}\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}"
+        let _ = apply_sse_data(.OpenAi, ev, mut r, wire_noop_delta)?
+        continue(i + 1)
+    }
+    let _ = apply_sse_data(.OpenAi, r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#, mut r, wire_noop_delta)?
+    assert(r.tool_calls.len() == 128)
+}
+
+test "wire sse non-json keepalives ignored" {
+    let protos: Vec<killi.core.Protocol> = [.OpenAi, .Anthropic, .Responses, .CommandCode]
+    for proto in protos {
+        let r = killi.core.LlmReply {}
+        assert(apply_sse_data(proto, "ping", mut r, wire_noop_delta)? == false)
+        assert(apply_sse_data(proto, ": keepalive", mut r, wire_noop_delta)? == false)
+        assert(apply_sse_data(proto, "  ", mut r, wire_noop_delta)? == false)
+        assert(apply_sse_data(proto, "event: ping", mut r, wire_noop_delta)? == false)
+    }
+}

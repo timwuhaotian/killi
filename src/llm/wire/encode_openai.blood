@@ -1,0 +1,224 @@
+namespace killi.llm
+
+priv fn wire_is_gemini(base_url: str) -> bool {
+    let rest = if base_url.contains("://") {
+        let at = base_url.find("://") ?? 0
+        base_url[(at + 3)..].clone()
+    } else { base_url.clone() }
+    wire_gemini_host_ok(rest)
+}
+
+priv fn wire_gemini_host_ok(rest: str) -> bool {
+    let parts = rest.split("/")
+    let first = parts.get(0) ?? ""
+    let colon_parts = first.split(":")
+    let host = colon_parts.get(0) ?? ""
+    host == "generativelanguage.googleapis.com" || host.ends_with("aiplatform.googleapis.com")
+}
+
+priv fn wire_openai_tool_specs(tools: Vec<killi.core.ToolSpec>, names: Map<str, str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for t in tools {
+        let f = wire_obj([
+            ("name", .Str { value: wire_name(names, t.name) }),
+            ("description", .Str { value: t.description.clone() }),
+            ("parameters", t.parameters.clone()),
+        ])
+        out.push(wire_obj([
+            ("type", .Str { value: "function" }),
+            ("function", f),
+        ]))
+    }
+    out
+}
+
+priv fn wire_replay_history(messages: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for m in messages {
+        let item = m.clone()
+        if item.is_object() && wire_has(item, "reasoning_items") {
+            let items = killi.core.jget(item, "reasoning_items")
+            item = wire_remove(item, "reasoning_items")
+            let details: Vec<std.json.Value> = []
+            if items.is_array() {
+                loop (i: u64 = 0) {
+                    if i >= items.len() { break }
+                    let d0 = items.at(i) ?? std.json.Value.Null
+                    let ty = killi.core.jstr(d0, "type")
+                    if ty != "reasoning" && ty != "thinking" && ty != "redacted_thinking" {
+                        let d = if ty == "summary" || ty == "encrypted" { wire_remove(d0, "index") } else { d0 }
+                        details.push(d)
+                    }
+                    continue(i + 1)
+                }
+            }
+            if details.len() > 0 { item = wire_set(item, "reasoning_details", wire_arr(details)) }
+        }
+        out.push(item)
+    }
+    out
+}
+
+priv fn wire_omit_openai_images(messages: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for m in messages {
+        let item = m.clone()
+        let content = killi.core.jget(item, "content")
+        if content.is_array() {
+            let parts: Vec<std.json.Value> = []
+            loop (i: u64 = 0) {
+                if i >= content.len() { break }
+                let p = content.at(i) ?? std.json.Value.Null
+                parts.push(if killi.core.jstr(p, "type") == "image_url" { wire_omitted_image("text") } else { p })
+                continue(i + 1)
+            }
+            item = wire_set(item, "content", wire_arr(parts))
+        }
+        out.push(item)
+    }
+    out
+}
+
+priv fn wire_mark_openai_content(message: std.json.Value) -> std.json.Value {
+    let content = killi.core.jget(message, "content")
+    if content.is_str() {
+        let text = content.as_str() ?? ""
+        if !text.is_empty() {
+            return wire_set(message, "content", wire_arr([
+                wire_obj([
+                    ("type", .Str { value: "text" }),
+                    ("text", .Str { value: text }),
+                    ("cache_control", wire_ephemeral()),
+                ]),
+            ]))
+        }
+        return message.clone()
+    }
+    if content.is_array() {
+        let blocks: Vec<std.json.Value> = []
+        loop (i: u64 = 0) {
+            if i >= content.len() { break }
+            blocks.push(content.at(i) ?? std.json.Value.Null)
+            continue(i + 1)
+        }
+        let found: u64 = 0
+        loop (i: u64 = 0) {
+            if i >= blocks.len() { break }
+            if killi.core.jstr(blocks[i], "type") == "text" { found = i + 1 }
+            continue(i + 1)
+        }
+        if found > 0 {
+            blocks[found - 1] = wire_set(blocks[found - 1], "cache_control", wire_ephemeral())
+            return wire_set(message, "content", wire_arr(blocks))
+        }
+    }
+    message.clone()
+}
+
+priv fn wire_mark_cache_breakpoints(messages: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let last = if messages.len() > 0 { messages.len() - 1 } else { 0 }
+    loop (i: u64 = 0) {
+        if i >= messages.len() { break }
+        let m = messages[i]
+        if i == last || (i == 0 && killi.core.jrole(m) == "system") {
+            out.push(wire_mark_openai_content(m))
+        } else {
+            out.push(m.clone())
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+priv fn wire_openai_map_calls(messages: Vec<std.json.Value>, names: Map<str, str>, gemini: bool) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for m in messages {
+        let item = m.clone()
+        let calls = killi.core.jget(item, "tool_calls")
+        if calls.is_array() {
+            let mapped: Vec<std.json.Value> = []
+            loop (i: u64 = 0) {
+                if i >= calls.len() { break }
+                let call = calls.at(i) ?? std.json.Value.Null
+                let f = killi.core.jget(call, "function")
+                if f.is_object() {
+                    if killi.core.jstr_opt(f, "name") is .Some(n) {
+                        f = wire_set(f, "name", .Str { value: wire_name(names, n) })
+                        call = wire_set(call, "function", f)
+                    }
+                    let arg = killi.core.jstr_opt(f, "arguments")
+                    if arg is .Some(a) {
+                        if !wire_arguments_valid(a) { call = wire_set(call, "function", wire_set(f, "arguments", .Str { value: "{}" })) }
+                    }
+                }
+                if !gemini {
+                    call = wire_remove(call, "extra_content")
+                }
+                mapped.push(call)
+                continue(i + 1)
+            }
+            let has_extra = wire_any_extra(mapped)
+            if gemini && !has_extra && mapped.len() > 0 {
+                let extra = wire_obj([("google", wire_obj([("thought_signature", .Str { value: "skip_thought_signature_validator" })]))])
+                mapped[0] = wire_set(mapped[0], "extra_content", extra)
+            }
+            item = wire_set(item, "tool_calls", wire_arr(mapped))
+        }
+        out.push(item)
+    }
+    out
+}
+
+priv fn wire_any_extra(calls: Vec<std.json.Value>) -> bool {
+    for c in calls {
+        if wire_has(c, "extra_content") { return true }
+    }
+    false
+}
+
+priv fn wire_openai_body(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, stream: bool, cache_key: str) -> std.json.Value {
+    let msgs = wire_replay_history(messages)
+    if !model.capabilities.image_in { msgs = wire_omit_openai_images(msgs) }
+    if model.cache_control { msgs = wire_mark_cache_breakpoints(msgs) }
+    let gemini = wire_is_gemini(model.base_url)
+    msgs = wire_openai_map_calls(msgs, model.tool_names, gemini)
+
+    let completion_style = model.model.starts_with("gpt-5") || (model.model.starts_with("o") && model.model.len() > 1 && {
+        let b = model.model.byte(1)
+        b >= 48 && b <= 57
+    })
+    let has_reasoning = false
+    for m in msgs {
+        for k in wire_reasoning_keys() {
+            if wire_has(m, k) { has_reasoning = true }
+        }
+    }
+    let effort: Option<str> = .None
+    match model.thinking {
+        .Effort { effort: e } => effort = .Some(e.clone()),
+        .On => if has_reasoning { effort = .Some("medium") },
+        .Off => {},
+    }
+
+    let max_out: Option<u64> = match model.max_output {
+        .Some(n) => .Some(wire_clamp(wire_cap_output(model, messages, wire_arr(wire_openai_tool_specs(tools, model.tool_names)), n), 1, 131072)),
+        .None => .None,
+    }
+    let opts = wire_obj([("include_usage", .Bool { value: true })])
+    let body = wire_obj([
+        ("model", .Str { value: model.model.clone() }),
+        ("messages", wire_arr(msgs)),
+        ("tools", wire_arr(wire_openai_tool_specs(tools, model.tool_names))),
+        ("stream", .Bool { value: stream }),
+        ("stream_options", opts),
+    ])
+    if !stream { body = wire_remove(body, "stream_options") }
+    if !gemini { body = wire_set(body, "prompt_cache_key", .Str { value: cache_key.clone() }) }
+    if max_out is .Some(n) {
+        if completion_style { body = wire_set(body, "max_completion_tokens", std.json.Value.from_u64(n)) }
+        else { body = wire_set(body, "max_tokens", std.json.Value.from_u64(n)) }
+    }
+    if effort is .Some(e) { body = wire_set(body, "reasoning_effort", .Str { value: e }) }
+    body
+}

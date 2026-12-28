@@ -1,0 +1,291 @@
+namespace killi.tools
+
+const WEBX_MAX_BYTES: u64 = 50 * 1024
+const WEBX_MAX_DOWNLOAD: u64 = 10 * 1024 * 1024
+
+struct WebxFetch {
+    status: u16 = 0
+    kind: str = ""
+    final_url: str = ""
+    body: Vec<u8> = []
+    err: str = ""
+    non_text: bool = false
+}
+
+pub fn webx_raw_github(url: str) -> str {
+    let prefix = "https://github.com/"
+    if !url.starts_with(prefix) { return url.clone() }
+    let rest = url[prefix.len()..url.len()].clone()
+    let s1 = std.text.find(rest, "/") catch { _ => return url.clone() }
+    let s2 = std.text.find_from(rest, "/", s1 + 1) catch { _ => return url.clone() }
+    let s3 = std.text.find_from(rest, "/", s2 + 1) catch { _ => return url.clone() }
+    let s4 = std.text.find_from(rest, "/", s3 + 1) catch { _ => return url.clone() }
+    let owner = rest[0..s1].clone()
+    let repo = rest[s1 + 1..s2].clone()
+    let marker = rest[s2 + 1..s3].clone()
+    let reference = rest[s3 + 1..s4].clone()
+    let path = rest[s4 + 1..rest.len()].clone()
+    if marker != "blob" { return url.clone() }
+    "https://raw.githubusercontent.com/${owner}/${repo}/${reference}/${path}"
+}
+
+fn webx_is_text(kind: str) -> bool {
+    kind.contains("html") || kind.starts_with("text/") || kind.contains("json") || kind.contains("xml")
+}
+
+fn webx_url_is_pdf(url: str, kind: str) -> bool {
+    if kind.contains("application/pdf") { return true }
+    let q = std.text.find(url, "?") catch { _ => url.len() }
+    let h = std.text.find(url, "#") catch { _ => url.len() }
+    let end = if q < h { q } else { h }
+    webx_lower(url[0..end]).ends_with(".pdf")
+}
+
+fn webx_looks_like_html(text: str) -> bool {
+    let n = if text.len() < 512 { text.len() } else { 512 }
+    let start = webx_lower(text[0..text.floor_char_boundary(n)])
+    start.contains("<!doctype html") || start.contains("<html")
+}
+
+fn webx_spill_text(spill_dir: str, stem: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    if spill_dir.is_empty() { return .None }
+    std.sys.Fs.make_dir_all(spill_dir) catch { _ => return .None }
+    let pid = std.os.current_pid()
+    loop (n: u64 = 0) {
+        if n >= 8 { break .None }
+        let name = if n == 0 { "${stem}-${pid}.txt" } else { "${stem}-${pid}-${n}.txt" }
+        let path = std.path.join(spill_dir, name)
+        if !webx_fs_exists(path) {
+            let wrote = try std.sys.Fs.write(path, std.bytes.of_str(text))
+            if wrote.is_ok() { break .Some(path) }
+        }
+        continue(n + 1)
+    }
+}
+
+pub fn webx_shown(spill_dir: str, text: str) -> killi.core.ToolOutput needs { std.sys.Fs } {
+    let shown = webx_trunc(text, WEBX_MAX_BYTES)
+    let more = text.len() - shown.len()
+    let kb = text.len() / 1024
+    if more == 0 {
+        return killi.core.ToolOutput { text: text.clone(), is_error: false, brief: "${kb} KB" }
+    }
+    let saved_opt = webx_spill_text(spill_dir, "fetch", text)
+    let saved = match saved_opt {
+        .Some(path) => " The full text is saved at ${path}; read it with offset and limit.",
+        .None => ""
+    }
+    killi.core.ToolOutput {
+        text: "${shown}\n\n[Showing the first ${shown.len()} of ${text.len()} bytes.${saved}]",
+        is_error: false,
+        brief: "${kb} KB"
+    }
+}
+
+pub fn webx_fetch_error(e: http.ClientError) -> str {
+    let detail = http.ClientError.describe(e)
+    let dlow = webx_lower(detail)
+    let is_timeout = match e {
+        http.ClientError.Request { kind, .. } => kind is .Timeout,
+        http.ClientError.Response { .. } => false
+    }
+    let is_connect = match e {
+        http.ClientError.Request { kind, .. } => kind is .Connect,
+        http.ClientError.Response { .. } => false
+    }
+    let is_tls_kind = match e {
+        http.ClientError.Request { kind, .. } => kind is .Tls,
+        http.ClientError.Response { .. } => false
+    }
+    let hint = if is_timeout {
+        " The site took too long; retry once or try another source."
+    } else if dlow.contains("dns error") || dlow.contains("failed to lookup address") || dlow.contains("name or service not known") || dlow.contains("nodename nor servname") {
+        " The domain does not resolve — the host name is likely wrong or invented. Do not retry spelling variants; find the real domain with web_search."
+    } else if is_connect {
+        " The site could not be reached (connection refused or network down); do not retry the same address repeatedly."
+    } else if is_tls_kind || dlow.contains("certificate") || dlow.contains("tls") || dlow.contains("ssl") {
+        " The site's TLS certificate was rejected; report it instead of retrying."
+    } else {
+        ""
+    }
+    "${detail}.${hint}"
+}
+
+fn webx_open_get(current: str, timeout_ms: u64) -> http.OpenedResponse needs { http.Client } fails { http.ClientError } {
+    let h = http.ClientHeaders.new()
+    h.set("user-agent", webx_user_agent()) catch { _ => {} }
+    let req = http.ClientRequest {
+        method: .Get,
+        url: current.clone(),
+        headers: h,
+        body: .Empty,
+        timeout: http.ClientTimeout { connect_ms: timeout_ms, headers_ms: timeout_ms, total_ms: timeout_ms, idle_ms: timeout_ms },
+        max_response_bytes: WEBX_MAX_DOWNLOAD * 4
+    }
+    http.Client.open(req)?
+}
+
+fn webx_http_fetch(url: str, timeout_ms: u64) -> WebxFetch needs { http.Client } {
+    let current = url.clone()
+    let hop: u64 = 0
+    loop {
+        if hop > 10 { break }
+        let opened = match (try webx_open_get(current, timeout_ms)) {
+            .Ok(o) => o,
+            .Err(e) => return WebxFetch { err: webx_fetch_error(e), final_url: current }
+        }
+        let st = opened.status
+        let is_redir = st == 301 || st == 302 || st == 303 || st == 307 || st == 308
+        let loc = opened.header("location")
+        if is_redir && loc.is_some() {
+            let target = webx_resolve_url(current, loc ?? "")
+            http.OpenedResponse.close_quiet(move opened)
+            match target {
+                .Some(next) => {
+                    if (next.starts_with("http://") || next.starts_with("https://")) && hop < 10 {
+                        current = next
+                        hop += 1
+                        continue
+                    }
+                    return WebxFetch { err: "redirect target is not http(s)", final_url: current }
+                }
+                .None => return WebxFetch { err: "could not resolve redirect target", final_url: current }
+            }
+        }
+        let (code, hdrs, handle) = http.OpenedResponse.into_parts(move opened)
+        let kind = webx_lower(hdrs.get("content-type") ?? "")
+        let is_pdf = webx_url_is_pdf(current, kind)
+        if code >= 200 && code < 300 && !kind.is_empty() && !webx_is_text(kind) && !is_pdf {
+            http.Client.close_body_quiet(move handle)
+            return WebxFetch { status: code, kind: kind, final_url: current, non_text: true }
+        }
+        let body: Vec<u8> = []
+        let empty_reads: u64 = 0
+        loop {
+            if body.len() >= WEBX_MAX_DOWNLOAD { break }
+            let room = WEBX_MAX_DOWNLOAD - body.len()
+            let want = if room < 65536 { room } else { 65536 }
+            let chunk = http.Client.read_body(mut handle, want) catch { e => {
+                http.Client.close_body_quiet(move handle)
+                return WebxFetch { err: webx_fetch_error(e), final_url: current }
+            } }
+            for b in chunk.data {
+                if body.len() >= WEBX_MAX_DOWNLOAD { break }
+                body.push(b)
+            }
+            if chunk.done { break }
+            if chunk.data.is_empty() {
+                empty_reads += 1
+                if empty_reads >= 8 { break }
+            } else {
+                empty_reads = 0
+            }
+        }
+        http.Client.close_body_quiet(move handle)
+        return WebxFetch { status: code, kind: kind, final_url: current, body: body }
+    }
+    WebxFetch { err: "too many redirects", final_url: current }
+}
+
+fn webx_pdf_text(spill_dir: str, bytes: Vec<u8>, url: str) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let file = webx_unique_temp_path("killi-pdf", ".pdf")
+    std.sys.Fs.write(file, bytes) catch { e => {
+        return killi.core.ToolOutput.fail("Could not save the PDF from ${url}: ${webx_io_desc(e)}")
+    } }
+    let args: Vec<str> = ["-layout", file.clone(), "-"]
+    let cmd = webx_cmd("pdftotext", args, 60000)
+    let run = try std.sys.run_bytes(cmd, 64 * 1024 * 1024)
+    std.sys.Fs.remove(file) catch { _ => {} }
+    match run {
+        .Err(e) => {
+            if webx_io_is_notfound(e) {
+                return killi.core.ToolOutput.fail("${url} is a PDF, and no `pdftotext` (poppler) is installed to read it; install it (e.g. `brew install poppler`) or use the HTML page instead.")
+            }
+            killi.core.ToolOutput.fail("Could not run pdftotext on ${url}: ${webx_io_desc(e)}")
+        }
+        .Ok(out) => {
+            if out.timed_out {
+                return killi.core.ToolOutput.fail("${url} is a PDF pdftotext took more than 60 s to read.")
+            }
+            let ok = match out.status {
+                .Code { code } => code == 0,
+                _ => false
+            }
+            if !ok {
+                let said = std.text.from_utf8_lossy(out.stderr)
+                return killi.core.ToolOutput.fail("${url} is a PDF pdftotext could not read: ${webx_trunc(said, 300)}")
+            }
+            let text = std.text.from_utf8_lossy(out.stdout)
+            if text.trim().is_empty() {
+                killi.core.ToolOutput.fail("${url} is a PDF with no extractable text (scanned images or encrypted); fetch_url cannot read it.")
+            } else {
+                webx_shown(spill_dir, text.trim())
+            }
+        }
+    }
+}
+
+fn webx_page_dom(spill_dir: str, dom: str, url: str, raw: bool) -> killi.core.ToolOutput needs { std.sys.Fs } {
+    if raw { return webx_shown(spill_dir, dom) }
+    match webx_readable_opt(dom, url) {
+        .Some(article) => webx_shown(spill_dir, article),
+        .None => killi.core.ToolOutput.fail("Could not find readable text in ${url}.")
+    }
+}
+
+pub fn webx_fetch_url(ctx: killi.core.ToolContext, args: std.json.Value) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Process, std.sys.Env, http.Client } {
+    let raw_url = killi.core.jstr(args, "url")
+    if raw_url.is_empty() && !(killi.core.jget(args, "url") is .Str) {
+        return killi.core.ToolOutput.fail("fetch_url needs `url`.")
+    }
+    if !(raw_url.starts_with("http://") || raw_url.starts_with("https://")) {
+        return killi.core.ToolOutput.fail("fetch_url only fetches http:// and https:// URLs.")
+    }
+    let url = webx_raw_github(raw_url)
+    let raw = killi.core.jbool(args, "raw", false)
+    if killi.core.jbool(args, "screenshot", false) {
+        return webx_screenshot(ctx, url)
+    }
+    if killi.core.jbool(args, "render", false) {
+        return match webx_render(url) {
+            .Ok(dom) => webx_page_dom(ctx.spill_dir, dom, url, raw),
+            .Err(e) => killi.core.ToolOutput.fail(e)
+        }
+    }
+    let r = webx_http_fetch(url, 30000)
+    if !r.err.is_empty() {
+        return killi.core.ToolOutput.fail("Could not fetch ${url}: ${r.err}")
+    }
+    if r.non_text {
+        return killi.core.ToolOutput.fail("${url} is `${r.kind}`, not text. PDFs aside, fetch_url only shows text, including HTML.")
+    }
+    if r.status < 200 || r.status >= 300 {
+        let page_text = std.text.from_utf8_lossy(r.body)
+        let summary = match webx_html_title(page_text) {
+            .Some(t) => "${t} — ${webx_trunc(webx_plain(page_text), 300)}",
+            .None => webx_trunc(webx_plain(page_text), 400)
+        }
+        let hint = if r.status == 404 { " The address is likely wrong; do not guess variants — find the real URL with web_search." } else { "" }
+        return killi.core.ToolOutput.fail("${url} answered HTTP ${webx_status_label(r.status)}: ${summary}${hint}")
+    }
+    if webx_url_is_pdf(url, r.kind) {
+        return webx_pdf_text(ctx.spill_dir, r.body, url)
+    }
+    let text = std.text.from_utf8_lossy(r.body)
+    if r.kind.contains("html") || (r.kind.is_empty() && webx_looks_like_html(text)) {
+        if raw { return webx_shown(ctx.spill_dir, text) }
+        if webx_readable_opt(text, r.final_url) is .Some(article) {
+            if article.len() >= WEBX_MIN_READABLE {
+                return webx_shown(ctx.spill_dir, article)
+            }
+        }
+        return match webx_render(r.final_url) {
+            .Ok(dom) => webx_page_dom(ctx.spill_dir, dom, r.final_url, false),
+            .Err(_) => killi.core.ToolOutput.fail("Could not find readable text in ${url}. It may need JavaScript; try render.")
+        }
+    }
+    if r.kind.is_empty() || webx_is_text(r.kind) {
+        return webx_shown(ctx.spill_dir, text)
+    }
+    killi.core.ToolOutput.fail("${url} is `${r.kind}`, not text.")
+}

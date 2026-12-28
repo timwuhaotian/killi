@@ -1,0 +1,371 @@
+namespace killi.config
+
+pub const GROK_BASE_URL: str = "https://api.x.ai/v1"
+pub const GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+pub const KIMI_BASE_URL: str = "https://api.kimi.com/coding/v1"
+pub const MIMO_BASE_URL: str = "https://token-plan-cn.xiaomimimo.com/v1"
+pub const MINIMAX_BASE_URL: str = "https://api.minimaxi.com/anthropic"
+pub const MUSE_BASE_URL: str = "https://api.meta.ai/v1"
+pub const QWEN_BASE_URL: str = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+pub const STEPFUN_BASE_URL: str = "https://api.stepfun.ai/step_plan/v1"
+pub const UNISOUND_BASE_URL: str = "https://maas-api.unisound.com/v1"
+pub const ZAI_BASE_URL: str = "https://api.z.ai/api/coding/paas/v4"
+
+fn cfgc_strs(items: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in items { out.push(s.clone()) }
+    out
+}
+
+fn cfgc_base_model(id: str, display: str) -> NewModel {
+    NewModel {
+        id: id.clone(),
+        images: true,
+        thinking: true,
+        tools: true,
+        display: .Some(display.clone()),
+    }
+}
+
+fn cfgc_provider_fields(kind: str, base_url: Option<str>, api_key: str) -> Map<str, toml.Value> {
+    let m: Map<str, toml.Value> = Map.new()
+    m.insert("type", .Str { v: kind.clone() })
+    if base_url is .Some(u) { m.insert("base_url", .Str { v: u.clone() }) }
+    m.insert("api_key", .Str { v: api_key.clone() })
+    m
+}
+
+pub fn anthropic_ours(p: killi.core.ProviderConfig) -> bool {
+    if p.kind != "anthropic" { return false }
+    match p.base_url { .Some(u) => u.starts_with("https://api.anthropic.com"), .None => true }
+}
+
+pub fn anthropic_additions(api_key: str) -> Additions {
+    let m = cfgc_base_model("claude-sonnet-5-5", "Claude Sonnet 5.5")
+    let model = NewModel {
+        context: .Some(1000000),
+        output: .Some(128000),
+        default_effort: .Some("high"),
+        efforts: cfgc_strs(["low", "medium", "high", "xhigh", "max"]),
+        ..m
+    }
+    Additions {
+        name: "anthropic",
+        tag: "anthropic",
+        provider: cfgc_provider_fields("anthropic", .None, api_key),
+        models: [model],
+        comment: "Anthropic, added with /provider anthropic.",
+    }
+}
+
+pub fn gemini_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => u.starts_with("https://generativelanguage.googleapis.com"), .None => false }
+}
+
+fn cfgc_gemini_model(id: str, display: str, xhigh: bool) -> NewModel {
+    let efforts: Vec<str> = cfgc_strs(["low", "medium", "high"])
+    if xhigh { efforts.push("xhigh") }
+    let base = cfgc_base_model(id, display)
+    NewModel {
+        context: .Some(1048576),
+        output: .Some(65536),
+        more_capabilities: cfgc_strs(["always_thinking"]),
+        default_effort: .Some("high"),
+        efforts: efforts,
+        ..base
+    }
+}
+
+pub fn gemini_additions(api_key: str) -> Additions {
+    Additions {
+        name: "gemini",
+        tag: "gemini",
+        provider: cfgc_provider_fields("openai", .Some(GEMINI_BASE_URL), api_key),
+        models: [
+            cfgc_gemini_model("gemini-4-carbon", "Gemini 4 Carbon", false),
+            cfgc_gemini_model("gemini-4-neon", "Gemini 4 Neon", true),
+            cfgc_gemini_model("gemini-4-hydrogen", "Gemini 4 Hydrogen", true),
+            cfgc_gemini_model("gemini-4-argon", "Gemini 4 Argon", false),
+        ],
+        comment: "Gemini, added with /provider gemini.",
+    }
+}
+
+pub fn grok_ours(p: killi.core.ProviderConfig) -> bool {
+    if plan_of(p.kind).is_some() { return false }
+    match p.base_url { .Some(u) => u.starts_with("https://api.x.ai"), .None => false }
+}
+
+fn cfgc_grok_model(id: str, display: str, context: u64) -> NewModel {
+    let base = cfgc_base_model(id, display)
+    NewModel {
+        context: .Some(context),
+        more_capabilities: cfgc_strs(["always_thinking"]),
+        default_effort: .Some("high"),
+        efforts: cfgc_strs(["low", "medium", "high", "xhigh"]),
+        ..base
+    }
+}
+
+pub fn grok_models() -> Vec<NewModel> {
+    [
+        cfgc_grok_model("grok-4.7", "Grok 4.7", 500000),
+        cfgc_grok_model("grok-4.6", "Grok 4.6", 500000),
+        cfgc_grok_model("grok-4.3", "Grok 4.3", 1000000),
+    ]
+}
+
+pub fn grok_additions(api_key: str) -> Additions {
+    Additions {
+        name: "xai",
+        tag: "grok",
+        provider: cfgc_provider_fields("openai_responses", .Some(GROK_BASE_URL), api_key),
+        models: grok_models(),
+        comment: "xAI's Grok models, added with /provider grok.",
+    }
+}
+
+pub fn kimi_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => u.starts_with("https://api.kimi.com"), .None => false }
+}
+
+pub fn kimi_additions(api_key: str) -> Additions {
+    let base = cfgc_base_model("k3.1-pro", "K3.1 Pro")
+    let model = NewModel {
+        context: .Some(1048576),
+        more_capabilities: cfgc_strs(["always_thinking", "video_in"]),
+        default_effort: .Some("max"),
+        efforts: cfgc_strs(["low", "high", "max"]),
+        ..base
+    }
+    Additions {
+        name: "kimi",
+        tag: "kimi",
+        provider: cfgc_provider_fields("openai", .Some(KIMI_BASE_URL), api_key),
+        models: [model],
+        comment: "Kimi, added with /provider kimi.",
+    }
+}
+
+pub fn mimo_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => u.starts_with("https://token-plan-cn.xiaomimimo.com"), .None => false }
+}
+
+pub fn mimo_additions(api_key: str) -> Additions {
+    let base = cfgc_base_model("mimo-v2.6-pro", "MiMo-V2.6-Pro")
+    let model = NewModel {
+        context: .Some(1000000),
+        output: .Some(128000),
+        more_capabilities: cfgc_strs(["video_in", "audio_in"]),
+        ..base
+    }
+    Additions {
+        name: "mimo",
+        tag: "mimo",
+        provider: cfgc_provider_fields("openai", .Some(MIMO_BASE_URL), api_key),
+        models: [model],
+        comment: "Xiaomi MiMo, added with /provider mimo.",
+    }
+}
+
+pub fn minimax_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => u.starts_with("https://api.minimaxi.com"), .None => false }
+}
+
+pub fn minimax_additions(api_key: str) -> Additions {
+    let base = cfgc_base_model("MiniMax-M3.1-Flash", "MiniMax-M3.1-Flash")
+    let model = NewModel {
+        context: .Some(1000000),
+        output: .Some(128000),
+        more_capabilities: cfgc_strs(["video_in"]),
+        default_effort: .Some("max"),
+        efforts: cfgc_strs(["low", "medium", "high", "xhigh", "max"]),
+        ..base
+    }
+    Additions {
+        name: "minimax",
+        tag: "minimax",
+        provider: cfgc_provider_fields("anthropic", .Some(MINIMAX_BASE_URL), api_key),
+        models: [model],
+        comment: "MiniMax, added with /provider minimax.",
+    }
+}
+
+pub fn muse_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => u.starts_with("https://api.meta.ai"), .None => false }
+}
+
+fn cfgc_muse_model(id: str, display: str) -> NewModel {
+    let base = cfgc_base_model(id, display)
+    NewModel {
+        context: .Some(1000000),
+        output: .Some(128000),
+        more_capabilities: cfgc_strs(["video_in", "audio_in", "always_thinking"]),
+        default_effort: .Some("high"),
+        efforts: cfgc_strs(["minimal", "low", "medium", "high", "xhigh", "max"]),
+        ..base
+    }
+}
+
+pub fn muse_additions(api_key: str) -> Additions {
+    let provider = cfgc_provider_fields("openai_responses", .Some(MUSE_BASE_URL), api_key)
+    let tools: Map<str, toml.Value> = Map.new()
+    tools.insert("bash", .Str { v: "run_command" })
+    tools.insert("web_search", .Str { v: "search_web" })
+    let entries: Vec<toml.Entry> = []
+    for k in tools.keys_view() {
+        if tools.lookup(k) is .Some(v) { entries.push(toml.Entry { key: k.clone(), value: v.clone() }) }
+    }
+    provider.insert("tool_names", toml.Value.Table { entries })
+    Additions {
+        name: "meta",
+        tag: "muse",
+        provider,
+        models: [
+            cfgc_muse_model("muse-wonder-1.0-contributor", "muse wonder"),
+            cfgc_muse_model("muse-wonder-full-1.0-contributor", "muse wonder full"),
+        ],
+        comment: "Meta's Muse Code, added with /provider muse-code or `killi login muse-code`.",
+    }
+}
+
+pub fn qwen_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => u.starts_with("https://token-plan.maas.qianwenaiapi.com"), .None => false }
+}
+
+fn cfgc_qwen_model(id: str, display: str) -> NewModel {
+    let base = cfgc_base_model(id, display)
+    NewModel {
+        context: .Some(1000000),
+        output: .Some(128000),
+        default_effort: .Some("xhigh"),
+        efforts: cfgc_strs(["low", "medium", "xhigh"]),
+        ..base
+    }
+}
+
+pub fn qwen_additions(api_key: str) -> Additions {
+    Additions {
+        name: "qwen",
+        tag: "qwen",
+        provider: cfgc_provider_fields("openai", .Some(QWEN_BASE_URL), api_key),
+        models: [
+            cfgc_qwen_model("qwen3.8-max", "Qwen3.8 Max"),
+            cfgc_qwen_model("qwen3.8-flash", "Qwen3.8 Flash"),
+        ],
+        comment: "Qwen, added with /provider qwen.",
+    }
+}
+
+pub fn stepfun_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => u.starts_with("https://api.stepfun.ai"), .None => false }
+}
+
+pub fn stepfun_additions(api_key: str) -> Additions {
+    let base = cfgc_base_model("step-5-preview", "Step-5-Preview (StepFun)")
+    let model = NewModel {
+        context: .Some(1000000),
+        output: .Some(1000000),
+        more_capabilities: cfgc_strs(["video_in"]),
+        default_effort: .Some("high"),
+        efforts: cfgc_strs(["low", "medium", "high"]),
+        ..base
+    }
+    Additions {
+        name: "stepfun",
+        tag: "stepfun",
+        provider: cfgc_provider_fields("openai", .Some(STEPFUN_BASE_URL), api_key),
+        models: [model],
+        comment: "StepFun, added with /provider stepfun.",
+    }
+}
+
+pub fn unisound_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => u.starts_with("https://maas-api.unisound.com"), .None => false }
+}
+
+pub fn unisound_additions(api_key: str) -> Additions {
+    let model = NewModel {
+        id: "u2-flash",
+        context: .Some(1000000),
+        output: .Some(128000),
+        thinking: true,
+        tools: true,
+        more_capabilities: cfgc_strs(["always_thinking"]),
+        display: .Some("U2 Flash (Unisound)"),
+    }
+    Additions {
+        name: "unisound",
+        tag: "unisound",
+        provider: cfgc_provider_fields("openai", .Some(UNISOUND_BASE_URL), api_key),
+        models: [model],
+        comment: "Unisound, added with /provider unisound.",
+    }
+}
+
+pub fn zai_ours(p: killi.core.ProviderConfig) -> bool {
+    match p.base_url { .Some(u) => cfgc_trim_end_char(u, 47) == ZAI_BASE_URL, .None => false }
+}
+
+pub fn zai_glm_model(id: str) -> NewModel {
+    let context: u64 = if id.starts_with("glm-5.3") || id.starts_with("glm-5.2") { 1000000 } else { 128000 }
+    let efforts: Vec<str> = if id.starts_with("glm-5.3") {
+        cfgc_strs(["low", "high", "max"])
+    } else if id.starts_with("glm-5.2") {
+        cfgc_strs(["high", "max"])
+    } else { [] }
+    let default_effort: Option<str> = if id.starts_with("glm-5.3") || id.starts_with("glm-5.2") { .Some("max") } else { .None }
+    NewModel {
+        id: id.clone(),
+        context: .Some(context),
+        output: .Some(128000),
+        thinking: true,
+        tools: true,
+        default_effort,
+        efforts,
+    }
+}
+
+pub fn zai_additions(api_key: str) -> Additions {
+    zai_additions_models(cfgc_strs(["glm-5.3"]), "api_key", api_key)
+}
+
+pub fn zai_additions_list(api_key: str, ids: Vec<str>) -> Additions {
+    zai_additions_models(ids, "api_key", api_key)
+}
+
+pub fn zai_additions_env(env_var: str, ids: Vec<str>) -> Additions {
+    zai_additions_models(ids, "api_key_env", env_var)
+}
+
+pub fn zai_additions_models(ids: Vec<str>, key_field: str, key_val: str) -> Additions {
+    let provider: Map<str, toml.Value> = Map.new()
+    provider.insert("type", .Str { v: "openai" })
+    provider.insert("base_url", .Str { v: ZAI_BASE_URL })
+    provider.insert(key_field.clone(), .Str { v: key_val.clone() })
+    let models: Vec<NewModel> = []
+    for id in ids { models.push(zai_glm_model(id)) }
+    Additions {
+        name: "zai",
+        tag: "zai",
+        provider,
+        models,
+        comment: "Z.ai, added with /provider zai.",
+    }
+}
+
+pub fn cfgc_additions_ours(tag: str, p: killi.core.ProviderConfig) -> bool {
+    if tag == "chatgpt" { return p.kind == "chatgpt" }
+    if tag == "anthropic" { return anthropic_ours(p) }
+    if tag == "gemini" { return gemini_ours(p) }
+    if tag == "grok" { return grok_ours(p) }
+    if tag == "kimi" { return kimi_ours(p) }
+    if tag == "mimo" { return mimo_ours(p) }
+    if tag == "minimax" { return minimax_ours(p) }
+    if tag == "muse" { return muse_ours(p) }
+    if tag == "qwen" { return qwen_ours(p) }
+    if tag == "stepfun" { return stepfun_ours(p) }
+    if tag == "unisound" { return unisound_ours(p) }
+    if tag == "zai" { return zai_ours(p) }
+    false
+}

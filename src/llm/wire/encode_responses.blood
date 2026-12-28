@@ -1,0 +1,143 @@
+namespace killi.llm
+
+priv fn wire_resp_tools(tools: Vec<killi.core.ToolSpec>, names: Map<str, str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for t in tools {
+        out.push(wire_obj([
+            ("type", .Str { value: "function" }),
+            ("name", .Str { value: wire_name(names, t.name) }),
+            ("description", .Str { value: t.description.clone() }),
+            ("parameters", t.parameters.clone()),
+            ("strict", .Bool { value: false }),
+        ]))
+    }
+    out
+}
+
+priv fn wire_resp_replayable(item: std.json.Value) -> bool {
+    if wire_has(item, "encrypted_content") { return true }
+    let summary = killi.core.jget(item, "summary")
+    if summary.is_array() {
+        loop (i: u64 = 0) {
+            if i >= summary.len() { break }
+            let s = killi.core.jstr(summary.at(i) ?? std.json.Value.Null, "text")
+            if !s.is_empty() { return true }
+            continue(i + 1)
+        }
+    }
+    false
+}
+
+priv fn wire_resp_input(history: Vec<std.json.Value>, images: bool, names: Map<str, str>, origin: str) -> Vec<std.json.Value> {
+    let input: Vec<std.json.Value> = []
+    for m in history {
+        let role_opt = killi.core.jstr_opt(m, "role")
+        if role_opt is .Some(role) {
+            if role == "assistant" {
+                let text_opt = killi.core.jstr_opt(m, "content")
+                let has_text = match text_opt {
+                    .Some(t) => !t.is_empty(),
+                    .None => false,
+                }
+                let calls = killi.core.jget(m, "tool_calls")
+                let has_calls = calls.is_array() && calls.len() > 0
+                if has_text || has_calls {
+                    let items = killi.core.jget(m, "reasoning_items")
+                    if items.is_array() {
+                        loop (i: u64 = 0) {
+                            if i >= items.len() { break }
+                            let item = items.at(i) ?? std.json.Value.Null
+                            let same_origin = match killi.core.jstr_opt(item, "killi_origin") {
+                                .Some(o) => o == origin,
+                                .None => false,
+                            }
+                            if killi.core.jstr(item, "type") == "reasoning" && same_origin && wire_resp_replayable(item) {
+                                input.push(wire_remove(wire_remove(item, "killi_origin"), "status"))
+                            }
+                            continue(i + 1)
+                        }
+                    }
+                    if text_opt is .Some(t) {
+                        if !t.is_empty() { input.push(wire_obj([("role", .Str { value: "assistant" }), ("content", .Str { value: t })])) }
+                    }
+                    if calls.is_array() {
+                        loop (i: u64 = 0) {
+                            if i >= calls.len() { break }
+                            let call = calls.at(i) ?? std.json.Value.Null
+                            let f = killi.core.jget(call, "function")
+                            input.push(wire_obj([
+                                ("type", .Str { value: "function_call" }),
+                                ("call_id", wire_id_value(killi.core.jget(call, "id"))),
+                                ("name", .Str { value: wire_name(names, killi.core.jstr(f, "name")) }),
+                                ("arguments", .Str { value: wire_json_arguments(killi.core.jstr(f, "arguments")) }),
+                            ]))
+                            continue(i + 1)
+                        }
+                    }
+                }
+            } else if role == "tool" {
+                input.push(wire_obj([
+                    ("type", .Str { value: "function_call_output" }),
+                    ("call_id", wire_id_value(killi.core.jget(m, "tool_call_id"))),
+                    ("output", .Str { value: wire_content_text(m) }),
+                ]))
+            } else {
+                let content = killi.core.jget(m, "content")
+                if content.is_array() {
+                    let parts: Vec<std.json.Value> = []
+                    loop (i: u64 = 0) {
+                        if i >= content.len() { break }
+                        let part = content.at(i) ?? std.json.Value.Null
+                        let ty = killi.core.jstr(part, "type")
+                        if ty == "text" {
+                            parts.push(wire_obj([("type", .Str { value: "input_text" }), ("text", killi.core.jget(part, "text"))]))
+                        } else if ty == "image_url" {
+                            if images {
+                                parts.push(wire_obj([("type", .Str { value: "input_image" }), ("image_url", killi.core.jget(killi.core.jget(part, "image_url"), "url"))]))
+                            } else {
+                                parts.push(wire_omitted_image("input_text"))
+                            }
+                        }
+                        continue(i + 1)
+                    }
+                    input.push(wire_obj([("role", .Str { value: role }), ("content", wire_arr(parts))]))
+                } else {
+                    input.push(wire_obj([("role", .Str { value: role }), ("content", .Str { value: killi.core.jstr(m, "content") })]))
+                }
+            }
+        }
+    }
+    input
+}
+
+priv fn wire_responses_body(model: killi.core.ResolvedModel, messages: Vec<std.json.Value>, tools: Vec<killi.core.ToolSpec>, stream: bool, cache_key: str) -> std.json.Value {
+    let (sys, history) = wire_system_part(messages)
+    let tools_arr = wire_resp_tools(tools, model.tool_names)
+    let tools_json = wire_arr(tools_arr)
+    let body = wire_obj([
+        ("model", .Str { value: model.model.clone() }),
+        ("stream", .Bool { value: stream }),
+        ("store", .Bool { value: false }),
+        ("input", wire_arr(wire_resp_input(history, model.capabilities.image_in, model.tool_names, model.alias))),
+        ("prompt_cache_key", .Str { value: cache_key.clone() }),
+        ("tools", tools_json.clone()),
+    ])
+    if !sys.is_empty() { body = wire_set(body, "instructions", .Str { value: sys }) }
+    let chatgpt_plan = match model.plan {
+        .Some(p) => p is .ChatGpt,
+        .None => false,
+    }
+    if model.max_output is .Some(n) && !chatgpt_plan {
+        let capped = wire_clamp(wire_cap_output(model, messages, tools_json, n), 16, 131072)
+        body = wire_set(body, "max_output_tokens", std.json.Value.from_u64(capped))
+    }
+    match model.thinking {
+        .Off => {},
+        .On => body = wire_set(body, "reasoning", wire_obj([("summary", .Str { value: "auto" })])),
+        .Effort { effort: e } => body = wire_set(body, "reasoning", wire_obj([("effort", .Str { value: e.clone() }), ("summary", .Str { value: "auto" })])),
+    }
+    if !(model.thinking is .Off) {
+        body = wire_set(body, "include", wire_str_arr(["reasoning.encrypted_content"]))
+    }
+    body
+}

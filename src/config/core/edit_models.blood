@@ -1,0 +1,225 @@
+namespace killi.config
+
+fn cfgc_set_top_string(text: str, key: str, value: Option<str>, context: str) -> str fails { killi.core.Error } {
+    let line: Option<str> = match value {
+        .Some(v) => .Some("${key} = ${toml.format_toml_string(v)}"),
+        .None => .None,
+    }
+    let spans = cfgc_table_spans(text)
+    let src: Vec<str> = text.lines()
+    let out: Vec<str> = []
+    let written = false
+    loop (n: u64 = 0) {
+        if n >= src.len() { break }
+        let text_line = src[n]
+        let before_tables = true
+        if spans.len() > 0 {
+            if n >= spans[0].start { before_tables = false }
+        }
+        if before_tables && cfgc_sets_key(text_line.trim(), key) {
+            if !written {
+                if line is .Some(l) {
+                    out.push(l.clone())
+                    written = true
+                }
+            }
+            continue(n + 1)
+        }
+        out.push(text_line.clone())
+        continue(n + 1)
+    }
+    if !written {
+        if line is .Some(l) { out.insert(0, l.clone()) catch { std.NotFound { .. } => fail killi.core.Error.invalid("insert position out of range") } }
+    }
+    let new_text = "${std.text.join(out, "\n")}\n"
+    parse_toml_config(new_text) catch {
+        e => fail killi.core.Error.invalid("${context}: ${e.message()}")
+    }
+    new_text
+}
+
+pub fn set_default_model(path: str, alias: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let new_text = cfgc_set_top_string(text, "default_model", .Some(alias.clone()), "setting the default model would break the config")?
+    cfgc_write_file(path, new_text)?
+}
+
+pub fn set_backup_model(path: str, alias: Option<str>) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let new_text = cfgc_set_top_string(text, "backup_model", alias, "setting `backup_model` would break the config")?
+    cfgc_write_file(path, new_text)?
+}
+
+pub fn set_advisor_model(path: str, alias: Option<str>) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let new_text = cfgc_set_top_string(text, "advisor_model", alias, "setting `advisor_model` would break the config")?
+    cfgc_write_file(path, new_text)?
+}
+
+pub fn set_model_effort(path: str, alias: str, effort: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let line = "default_effort = ${toml.format_toml_string(effort)}"
+    let spans = cfgc_table_spans(text)
+    let lines: Vec<str> = text.lines()
+    let out: Vec<str> = []
+    let written = false
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let text_line = lines[n]
+        let in_table = match cfgc_table_of(spans, n) { .Some(t) => cfgc_is_model_table(t, alias), .None => false }
+        if in_table && text_line.trim().starts_with("default_effort") {
+            if !written { out.push(line.clone()); written = true }
+            continue(n + 1)
+        }
+        out.push(text_line.clone())
+        continue(n + 1)
+    }
+    if !written {
+        let start: Option<u64> = .None
+        for s in spans {
+            if cfgc_is_model_table(s.name, alias) { start = .Some(s.start); break }
+        }
+        match start {
+            .Some(st) => out.insert(st + 1, line) catch { std.NotFound { .. } => fail killi.core.Error.invalid("insert position out of range") },
+            .None => fail killi.core.Error.invalid("no [models.\"${alias}\"] table in ${path} to set the effort in"),
+        }
+    }
+    let new_text = "${std.text.join(out, "\n")}\n"
+    parse_toml_config(new_text) catch {
+        e => fail killi.core.Error.invalid("setting the effort would break the config: ${e.message()}")
+    }
+    cfgc_write_file(path, new_text)?
+}
+
+pub fn remove_provider_key(path: str, provider: str) -> bool needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let table = "providers.${provider}"
+    let spans = cfgc_table_spans(text)
+    let out: Vec<str> = []
+    let removed = false
+    let lines = text.lines()
+    loop (n: u64 = 0) {
+        if n >= lines.len() { break }
+        let line = lines[n]
+        if cfgc_table_name_at(spans, n) == table && line.trim().starts_with("api_key") {
+            removed = true
+        } else {
+            out.push(line.clone())
+        }
+        continue(n + 1)
+    }
+    if removed {
+        let new_text = "${std.text.join(out, "\n")}\n"
+        parse_toml_config(new_text) catch {
+            e => fail killi.core.Error.invalid("removing the key would break the config: ${e.message()}")
+        }
+        cfgc_write_file(path, new_text)?
+    }
+    removed
+}
+
+fn cfgc_vec_has_str(items: Vec<str>, wanted: str) -> bool {
+    for item in items { if item == wanted { return true } }
+    false
+}
+
+pub fn remove_models(path: str, provider: str, keep: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let config = parse_toml_config(text) catch {
+        e => fail killi.core.Error.invalid("invalid config: ${e.message()}")
+    }
+    let stale: Vec<str> = []
+    let aliases: Vec<str> = []
+    for k in config.models.keys_view() { aliases.push(k.clone()) }
+    aliases.sort()
+    for alias in aliases {
+        let model = match config.models.lookup(alias) { .Some(m) => m, .None => continue }
+        if model.provider == provider && !cfgc_vec_has_str(keep, alias) { stale.push(alias.clone()) }
+    }
+    if stale.is_empty() { return [] }
+    let default_stale = match config.default_model { .Some(d) => cfgc_vec_has_str(stale, d), .None => false }
+    let backup_stale = match config.backup_model { .Some(b) => cfgc_vec_has_str(stale, b), .None => false }
+    let advisor_stale = match config.advisor_model { .Some(a) => cfgc_vec_has_str(stale, a), .None => false }
+    let replacement: Option<str> = .None
+    for k in keep {
+        if config.models.contains(k) && model_supports(config, k, .Root) {
+            replacement = .Some(k.clone())
+            break
+        }
+    }
+    if default_stale && replacement.is_none() {
+        fail killi.core.Error.invalid("removing these models would leave default_model pointing at a model that is gone; keep one or change default_model")
+    }
+    let spans = cfgc_table_spans(text)
+    let lines: Vec<str> = text.lines()
+    let drop = Vec.filled<bool>(lines.len(), false)
+    for span in spans {
+        let alias: Option<str> = if span.name.starts_with("models.") {
+            .Some(cfgc_trim_quotes(span.name[7..span.name.len()]))
+        } else { .None }
+        if alias is .Some(a) {
+            if cfgc_vec_has_str(stale, a) {
+                let end = span.end
+                while end > span.start + 1 && (lines[end - 1].trim().is_empty() || lines[end - 1].trim_start().starts_with("#")) {
+                    end -= 1
+                }
+                while end < span.end && lines[end].trim().is_empty() {
+                    end += 1
+                }
+                let start = span.start
+                while start > 0 && lines[start - 1].trim_start().starts_with("#") {
+                    start -= 1
+                }
+                if start == 0 { start = span.start }
+                for i in start..end { drop[i] = true }
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if !drop[i] { out.push(lines[i].clone()) }
+    }
+    let new_text = "${std.text.join(out, "\n")}\n"
+    parse_toml_config(new_text) catch {
+        e => fail killi.core.Error.invalid("removing models would break the config: ${e.message()}")
+    }
+    cfgc_write_file(path, new_text)?
+    if default_stale {
+        if replacement is .Some(r) { set_default_model(path, r)? }
+    }
+    if backup_stale { set_backup_model(path, replacement)? }
+    if advisor_stale { set_advisor_model(path, .None)? }
+    stale
+}
+
+pub fn set_ui_theme(path: str, theme: str) needs { std.sys.Fs } fails { killi.core.Error } {
+    let text = cfgc_read_file(path)?
+    let line = "theme = ${toml.format_toml_string(theme)}"
+    let spans = cfgc_table_spans(text)
+    let first: Option<u64> = .None
+    for s in spans { if s.name == "ui" { first = .Some(s.start); break } }
+    let src: Vec<str> = text.lines()
+    let out: Vec<str> = []
+    let header: Option<u64> = .None
+    loop (n: u64 = 0) {
+        if n >= src.len() { break }
+        let text_line = src[n]
+        if first is .Some(fs) { if n == fs { header = .Some(out.len()) } }
+        let table = cfgc_table_name_at(spans, n)
+        let trimmed = text_line.trim()
+        let in_ui = table == "ui" && trimmed.starts_with("theme")
+        let dotted = table.is_empty() && trimmed.starts_with("ui.theme")
+        if !in_ui && !dotted { out.push(text_line.clone()) }
+        continue(n + 1)
+    }
+    let at = match header {
+        .Some(h) => h + 1,
+        .None => { out.push(""); out.push("[ui]"); out.len() },
+    }
+    out.insert(at, line) catch { std.NotFound { .. } => fail killi.core.Error.invalid("insert position out of range") }
+    let new_text = "${std.text.join(out, "\n")}\n"
+    parse_toml_config(new_text) catch {
+        e => fail killi.core.Error.invalid("setting [ui] theme would break the config: ${e.message()}")
+    }
+    cfgc_write_file(path, new_text)?
+}

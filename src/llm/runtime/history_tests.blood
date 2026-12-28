@@ -1,0 +1,100 @@
+namespace killi.llm
+
+fn hj(text: str) -> std.json.Value {
+    std.json.Value.parse(text) ?? std.json.Value.Null
+}
+
+fn assistant_with_call_ids(ids: Vec<str>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for id in ids { parts.push("{\"id\":\"${id}\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}") }
+    let arr = std.text.join(parts, ",")
+    hj("{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[${arr}]}")
+}
+
+test "wire ids fit the strict shape and never merge two ids" {
+    assert llmrt_wire_id("toolu_01AbC-9") == "toolu_01AbC-9"
+    let a = "${"x".repeat(80)}+a"
+    let b = "${"x".repeat(80)}+b"
+    for id in [a.clone(), b.clone(), "functions.read:0", "", "中文工具调用id"] {
+        let wire = llmrt_wire_id(id)
+        assert wire.len() >= 1 && wire.len() <= 64
+        for c in wire.chars() {
+            assert (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+        }
+        assert wire == llmrt_wire_id(id)
+    }
+    assert llmrt_wire_id(a) != llmrt_wire_id(b)
+    assert llmrt_wire_id("functions.read:0") != llmrt_wire_id("functions_read_0")
+    let known = llmrt_wire_id("functions.read:0")
+    assert known.len() == 33 && known.starts_with("functions_read_0_")
+    assert llmrt_wire_id_value(hj("\"functions.read:0\"")).as_str() == .Some(known)
+    assert llmrt_wire_id_value(hj("123")) == std.json.Value.Null
+}
+
+test "arguments validity object and fallback string" {
+    assert llmrt_arguments_valid("{\"a\":1}")
+    assert llmrt_arguments_valid(" [1, 2] ")
+    assert !llmrt_arguments_valid("{\"path\":\"a.rs\",\"content\":\"fn ma")
+    assert !llmrt_arguments_valid("")
+    assert llmrt_json_arguments("") == "{}"
+    assert llmrt_json_arguments("  \n") == "{}"
+    assert llmrt_json_arguments("{\"a\":1}") == "{\"a\":1}"
+    assert llmrt_json_arguments("{\"path\":\"a") == "{}"
+    let obj = llmrt_arguments_object("{\"a\":1}")
+    assert killi.core.ju64(obj, "a", 0) == 1
+    assert llmrt_arguments_object("not json") is .Object
+    assert llmrt_arguments_object("[1,2]") is .Object
+    assert llmrt_arguments_object("null") is .Object
+}
+
+test "unanswered tool call ids come from the last assistant turn" {
+    let a1 = assistant_with_call_ids(["old"])
+    let t1 = killi.core.msg_tool("old", "done")
+    assert llmrt_unanswered([]).len() == 0
+    assert llmrt_unanswered([killi.core.msg_user("hi")]).len() == 0
+    assert llmrt_unanswered([a1.clone(), t1.clone()]).len() == 0
+    let a2 = assistant_with_call_ids(["a", "b"])
+    let u = llmrt_unanswered([a1.clone(), t1.clone(), a2.clone(), killi.core.msg_tool("a", "ok")])
+    assert u.len() == 1 && u[0] == "b"
+    let u2 = llmrt_unanswered([a1.clone(), t1.clone(), a2.clone()])
+    assert u2.len() == 2 && u2[0] == "a" && u2[1] == "b"
+    let later_user = killi.core.msg_user("follow up")
+    let u3 = llmrt_unanswered([a2.clone(), later_user])
+    assert u3.len() == 2
+}
+
+test "tool name maps invert and fall back to identity" {
+    let m: Map<str, str> = Map.new()
+    m.insert("ours.read", "wire_read")
+    m.insert("ours.grep", "wire_grep")
+    assert llmrt_wire_name(m, "ours.read") == "wire_read"
+    assert llmrt_wire_name(m, "other") == "other"
+    let inv = llmrt_inverted_names(m)
+    assert llmrt_session_name(inv, "wire_read") == "ours.read"
+    assert llmrt_session_name(inv, "unknown_wire") == "unknown_wire"
+    assert inv.len() == 2
+    assert inv.lookup("wire_grep") == .Some("ours.grep")
+}
+
+test "system text content text image helpers" {
+    let sys = killi.core.msg_system("system prompt")
+    let u = killi.core.msg_user("hello")
+    let st = llmrt_system_text([sys.clone(), u.clone()])
+    assert st.0 == "system prompt" && st.1.len() == 1
+    let st2 = llmrt_system_text([u.clone(), sys])
+    assert st2.0 == "" && st2.1.len() == 2
+
+    let plain = killi.core.msg_user("plain text")
+    assert llmrt_content_text(plain) == "plain text"
+    let parts = hj("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"one\"},{\"type\":\"text\",\"text\":\"two\"}]}")
+    assert llmrt_content_text(parts) == "one\ntwo"
+    assert llmrt_content_text(killi.core.msg_system("s")) == "s"
+
+    let img = hj("{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,AAAA\"}}")
+    assert llmrt_image_url(img) == .Some("data:image/png;base64,AAAA")
+    assert llmrt_image_url(u) is .None
+    let omitted = llmrt_omitted_image("text")
+    assert killi.core.jstr(omitted, "type") == "text"
+    assert killi.core.jstr(omitted, "text") == LLMRT_IMAGE_OMITTED
+    assert LLMRT_MAX_STREAMED_CALLS == 128
+}

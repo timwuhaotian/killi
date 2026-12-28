@@ -1,0 +1,16 @@
+namespace killi.session
+
+pub fn create(cwd: str) -> killi.core.SessionLog needs { std.sys.Fs, std.sys.Env } fails { killi.core.Error } {
+    killi.core.SessionLog { cwd: cwd.clone() }
+}
+
+pub fn record(log: killi.core.SessionLog, entry: std.json.Value) needs { std.sys.Fs } fails { killi.core.Error } {
+}
+
+pub fn load_messages(path: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    []
+}
+
+pub fn list(cwd: str) -> Vec<killi.core.SessionInfo> needs { std.sys.Fs } {
+    []
+}

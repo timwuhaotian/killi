@@ -1,0 +1,234 @@
+namespace killi.llm
+
+fn send_test_model() -> killi.core.ResolvedModel {
+    killi.core.ResolvedModel {
+        alias: "test",
+        model: "test-model",
+        protocol: .OpenAi,
+        base_url: "http://stub.local/v1",
+        api_key: "sk-secret-abcdef123456"
+    }
+}
+
+fn send_test_msgs() -> Vec<std.json.Value> {
+    [killi.core.msg_user("say hi")]
+}
+
+fn send_stub_cfg(status: u16, content_type: str, body: str) -> http.ClientStubConfig fails { http.InvalidHeader } {
+    let headers = http.ClientHeaders.new()
+    headers.set("content-type", content_type)?
+    let route = http.StubRoute.ok(.Post, .Any, status, headers.clone(), std.bytes.of_str(body))
+    http.ClientStubConfig.empty().with_route(route)
+}
+
+fn send_stub_cfg_with_headers(status: u16, headers: http.ClientHeaders, body: str) -> http.ClientStubConfig {
+    let route = http.StubRoute.ok(.Post, .Any, status, headers.clone(), std.bytes.of_str(body))
+    http.ClientStubConfig.empty().with_route(route)
+}
+
+test "send posts non-stream body and parses complete reply" {
+    let body = r#"{"id":"chatcmpl-1","object":"chat.completion","created":1700000000,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"hello world"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}"#
+    let cfg = send_stub_cfg(200, "application/json", body)?
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let retries: u64 = 0
+        let r = killi.llm.send(send_test_model(), send_test_msgs(), [], { d =>
+            if d is .Retry { retries += 1 }
+        })?
+        assert r.text == "hello world"
+        assert retries == 0
+    }
+}
+
+test "send stream consumes sse chunks and emits text deltas" {
+    let body: str = ""
+    body.push("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\r\n\r\n")
+    body.push("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n")
+    body.push("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}]}\n\n")
+    body.push("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+    body.push("data: [DONE]\n\n")
+    let cfg = send_stub_cfg(200, "text/event-stream; charset=utf-8", body)?
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let texts = ""
+        let r = killi.llm.send_stream(send_test_model(), send_test_msgs(), [], { d =>
+            match d {
+                .Text { text } => texts.push(text),
+                _ => {}
+            }
+        })?
+        assert r.text == "hello world"
+        assert texts == "hello world"
+    }
+}
+
+test "send stream alias send_streaming works and tolerates sse on send" {
+    let body = "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"abc\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+    let cfg = send_stub_cfg(200, "text/event-stream", body)?
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let r1 = killi.llm.send_streaming(send_test_model(), send_test_msgs(), [], { _ => {} })?
+        assert r1.text == "abc"
+        let r2 = killi.llm.send(send_test_model(), send_test_msgs(), [], { _ => {} })?
+        assert r2.text == "abc"
+    }
+}
+
+test "send does not leak api key in auth error message and never retries 401" {
+    let body = r#"{"error":{"message":"Invalid API key sk-secret-abcdef123456 provided"}}"#
+    let cfg = send_stub_cfg(401, "application/json", body)?
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let retries: u64 = 0
+        let msg: str = try {
+            let _ = killi.llm.send(send_test_model(), send_test_msgs(), [], { d =>
+                if d is .Retry { retries += 1 }
+            })?
+            "unexpected success"
+        } catch {
+            e => killi.core.Error.message(e)
+        }
+        assert msg != "unexpected success"
+        assert msg.contains("401")
+        assert !msg.contains("sk-secret-abcdef123456")
+        assert retries == 0
+    }
+}
+
+test "send retries spent quota once and server error up to max attempts" {
+    let quota_body = r#"{"error":{"message":"Usage limit reached for 5 hour"}}"#
+    let cfg = send_stub_cfg(429, "application/json", quota_body)?
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let retries: u64 = 0
+        let msg: str = try {
+            let _ = killi.llm.send(send_test_model(), send_test_msgs(), [], { d =>
+                match d {
+                    .Retry { .. } => retries += 1,
+                    _ => {}
+                }
+            })?
+            "unexpected success"
+        } catch {
+            e => killi.core.Error.message(e)
+        }
+        assert msg != "unexpected success"
+        assert retries == 1
+    }
+    let cfg = send_stub_cfg(503, "application/json", "service unavailable")?
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let retries: u64 = 0
+        let msg: str = try {
+            let _ = killi.llm.send(send_test_model(), send_test_msgs(), [], { d =>
+                match d {
+                    .Retry { wait_ms, .. } => {
+                        retries += 1
+                        assert wait_ms <= 60000
+                    }
+                    _ => {}
+                }
+            })?
+            "unexpected success"
+        } catch {
+            e => killi.core.Error.message(e)
+        }
+        assert msg != "unexpected success"
+        assert retries == LLMRT_MAX_ATTEMPTS - 1
+    }
+}
+
+test "send honors retry-after zero without burning long budget" {
+    let h = http.ClientHeaders.new()
+    h.set("content-type", "application/json")?
+    h.set("retry-after", "0")?
+    provide { http.Client.Stub(send_stub_cfg_with_headers(429, h, "slow down")), std.sys.Clock.Fixed } {
+        let retries: u64 = 0
+        let msg: str = try {
+            let _ = killi.llm.send(send_test_model(), send_test_msgs(), [], { d =>
+                if d is .Retry { retries += 1 }
+            })?
+            "unexpected success"
+        } catch {
+            e => killi.core.Error.message(e)
+        }
+        assert msg != "unexpected success"
+        assert retries >= 1
+    }
+}
+
+test "send stream rejects html success body with excerpt at once" {
+    let html = "<html><head><title>Gateway</title></head><body><h1>Upstream maintenance</h1><p>Try again soon.</p></body></html>"
+    let cfg = send_stub_cfg(200, "text/html; charset=utf-8", html)?
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let retries: u64 = 0
+        let msg: str = try {
+            let _ = killi.llm.send_stream(send_test_model(), send_test_msgs(), [], { d =>
+                if d is .Retry { retries += 1 }
+            })?
+            "unexpected success"
+        } catch {
+            e => killi.core.Error.message(e)
+        }
+        assert msg != "unexpected success"
+        assert retries == 0
+        assert msg.contains("text/html")
+        assert msg.contains("Upstream maintenance")
+    }
+}
+
+test "send rejects invalid custom header without retry or network" {
+    let model = send_test_model()
+    model.headers.insert("invalid header", "value")
+    let cfg = send_stub_cfg(200, "application/json", "{}")?
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let retries: u64 = 0
+        let msg: str = try {
+            let _ = killi.llm.send(model, send_test_msgs(), [], { d =>
+                if d is .Retry { retries += 1 }
+            })?
+            "unexpected success"
+        } catch {
+            e => killi.core.Error.message(e)
+        }
+        assert msg.contains("invalid HTTP header")
+        assert retries == 0
+    }
+}
+
+test "send rejects unconfigured model and missing api key" {
+    let no_alias = killi.core.ResolvedModel { model: "m", api_key: "k" }
+    let cfg1 = send_stub_cfg(200, "application/json", "{}")?
+    let msg1: str = try {
+        provide { http.Client.Stub(cfg1), std.sys.Clock.Fixed } {
+            let _ = killi.llm.send(no_alias, send_test_msgs(), [], { _ => {} })?
+            "unexpected"
+        }
+    } catch {
+        e => killi.core.Error.message(e)
+    }
+    assert msg1.contains("no model is configured yet")
+    let no_key = killi.core.ResolvedModel { alias: "a", model: "m", api_key: "" }
+    let cfg2 = send_stub_cfg(200, "application/json", "{}")?
+    let msg2: str = try {
+        provide { http.Client.Stub(cfg2), std.sys.Clock.Fixed } {
+            let _ = killi.llm.send(no_key, send_test_msgs(), [], { _ => {} })?
+            "unexpected"
+        }
+    } catch {
+        e => killi.core.Error.message(e)
+    }
+    assert msg2.contains("has no API key yet")
+}
+
+test "send transport errors from stub are classified and retried" {
+    let route = http.StubRoute.err(.Post, .Any, .Connect { detail: "connection refused" })
+    let cfg = http.ClientStubConfig.empty().with_route(route)
+    provide { http.Client.Stub(cfg), std.sys.Clock.Fixed } {
+        let retries: u64 = 0
+        let msg: str = try {
+            let _ = killi.llm.send(send_test_model(), send_test_msgs(), [], { d =>
+                if d is .Retry { retries += 1 }
+            })?
+            "unexpected success"
+        } catch {
+            e => killi.core.Error.message(e)
+        }
+        assert msg.contains("request failed") || msg.contains("connection refused")
+        assert retries == LLMRT_TRANSPORT_ATTEMPTS - 1
+    }
+}

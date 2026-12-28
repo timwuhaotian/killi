@@ -1,0 +1,222 @@
+namespace killi.tools
+
+const WEBX_BROWSER_TIMEOUT_MS: u64 = 45000
+
+fn webx_io_is_notfound(e: std.sys.IoError) -> bool {
+    match e {
+        std.sys.IoError { kind: .NotFound, .. } => true,
+        _ => false
+    }
+}
+
+fn webx_io_desc(e: std.sys.IoError) -> str {
+    match e {
+        std.sys.IoError { kind, .. } => std.sys.IoKind.message(kind)
+    }
+}
+
+fn webx_fs_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+fn webx_tmp_dir() -> str needs { std.sys.Env } {
+    let t = std.sys.Env.var("TMPDIR") ?? ""
+    if !t.is_empty() { return t }
+    let t2 = std.sys.Env.var("TMP") ?? ""
+    if !t2.is_empty() { return t2 }
+    "/tmp"
+}
+
+fn webx_search_path_for(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let path_env = std.sys.Env.var("PATH") ?? ""
+    for dir in path_env.split(":") {
+        if dir.is_empty() { continue }
+        let cand = "${dir}/${name}"
+        if webx_fs_exists(cand) { return .Some(cand) }
+    }
+    .None
+}
+
+fn webx_moli_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let custom = std.sys.Env.var("KILLI_MOLI") ?? ""
+    if !custom.is_empty() && webx_fs_exists(custom) { return .Some(custom) }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.is_empty() {
+        let local = "${home}/.local/bin/moli"
+        if webx_fs_exists(local) { return .Some(local) }
+    }
+    webx_search_path_for("moli")
+}
+
+fn webx_chrome_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let custom = std.sys.Env.var("KILLI_CHROME") ?? ""
+    if !custom.is_empty() && webx_fs_exists(custom) { return .Some(custom) }
+    for app in ["Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser"] {
+        let p = "/Applications/${app}.app/Contents/MacOS/${app}"
+        if webx_fs_exists(p) { return .Some(p) }
+    }
+    for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"] {
+        if webx_search_path_for(name) is .Some(found) { return .Some(found) }
+    }
+    for p in [
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/microsoft-edge",
+        "/usr/bin/brave-browser",
+        "/snap/bin/chromium"
+    ] {
+        if webx_fs_exists(p) { return .Some(p.clone()) }
+    }
+    .None
+}
+
+fn webx_rm_tree(path: str) needs { std.sys.Fs } {
+    if !webx_fs_exists(path) { return }
+    let listed = try std.sys.Fs.list(path)
+    match listed {
+        .Ok(entries) => {
+            for e in entries {
+                webx_rm_tree("${path}/${e.name}")
+            }
+        }
+        .Err(_) => {}
+    }
+    std.sys.Fs.remove(path) catch { _ => {} }
+}
+
+fn webx_unique_temp_path(stem: str, ext: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let tmp = webx_tmp_dir()
+    let pid = std.os.current_pid()
+    loop (n: u64 = 0) {
+        if n >= 10000 { break "${tmp}/${stem}-${pid}-${n}${ext}" }
+        let cand = "${tmp}/${stem}-${pid}-${n}${ext}"
+        if !webx_fs_exists(cand) { break cand }
+        continue(n + 1)
+    }
+}
+
+fn webx_cmd(program: str, args: Vec<str>, timeout_ms: u64) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, timeout_ms * 1_000_000)
+    cmd
+}
+
+fn webx_moli_said(stderr_bytes: Vec<u8>) -> str {
+    let raw = std.text.from_utf8_lossy(stderr_bytes)
+    let t = webx_trunc(raw, 300).trim()
+    if t.is_empty() { "" } else { " It said: ${t}" }
+}
+
+fn webx_chrome_args(profile: str, extra: Vec<str>, url: str) -> Vec<str> {
+    let args: Vec<str> = [
+        "--headless=new",
+        "--use-angle=swiftshader",
+        "--disable-software-rasterizer",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-scrollbars",
+        "--virtual-time-budget=8000",
+        "--user-data-dir=${profile}"
+    ]
+    for e in extra { args.push(e.clone()) }
+    args.push(url.clone())
+    args
+}
+
+fn webx_render(url: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if webx_moli_path() is .Some(moli) {
+        let args: Vec<str> = ["fetch", "--dump", "html", "--wait", "done", "--timeout", "40000", url.clone()]
+        let cmd = webx_cmd(moli, args, WEBX_BROWSER_TIMEOUT_MS)
+        let out = std.sys.run_bytes(cmd, 64 * 1024 * 1024) catch { e => return .Err("Could not run the browser: ${webx_io_desc(e)}") }
+        if out.timed_out { return .Err("Moli took more than 45 s on ${url}.") }
+        let dom = std.text.from_utf8_lossy(out.stdout)
+        if dom.trim().is_empty() {
+            return .Err("Moli returned nothing for ${url}.${webx_moli_said(out.stderr)}")
+        }
+        return .Ok(dom)
+    }
+    let chrome = webx_chrome_path() ?? return .Err("No Chrome, Chromium, Edge or Brave found on PATH (or KILLI_CHROME).")
+    let profile = webx_unique_temp_path("killi-chrome", "")
+    let extra: Vec<str> = ["--dump-dom"]
+    let args = webx_chrome_args(profile, extra, url)
+    let cmd = webx_cmd(chrome, args, WEBX_BROWSER_TIMEOUT_MS)
+    let res = try std.sys.run_bytes(cmd, 64 * 1024 * 1024)
+    webx_rm_tree(profile)
+    match res {
+        .Err(e) => .Err("Could not run the browser: ${webx_io_desc(e)}")
+        .Ok(out) => {
+            let dom = std.text.from_utf8_lossy(out.stdout)
+            if dom.trim().is_empty() && out.timed_out {
+                return .Err("The browser took more than 45 s on ${url}.")
+            }
+            if dom.trim().is_empty() {
+                return .Err("The browser returned nothing for ${url}.")
+            }
+            .Ok(dom)
+        }
+    }
+}
+
+fn webx_is_png(bytes: Vec<u8>) -> bool {
+    if bytes.len() < 8 { return false }
+    bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 && bytes[4] == 13 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10
+}
+
+fn webx_capture_png(url: str) -> Result<Vec<u8>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if webx_moli_path() is .Some(moli) {
+        let args: Vec<str> = ["fetch", "--layout", "--dump", "screenshot", "--wait", "done", "--timeout", "40000", url.clone()]
+        let cmd = webx_cmd(moli, args, WEBX_BROWSER_TIMEOUT_MS)
+        let out = std.sys.run_bytes(cmd, 64 * 1024 * 1024) catch { e => return .Err("Could not run the browser: ${webx_io_desc(e)}") }
+        if out.timed_out { return .Err("Moli took more than 45 s on ${url}.") }
+        if webx_is_png(out.stdout) { return .Ok(out.stdout) }
+        return .Err("Moli made no screenshot of ${url}.${webx_moli_said(out.stderr)}")
+    }
+    let chrome = webx_chrome_path() ?? return .Err("No Chrome, Chromium, Edge or Brave found on PATH (or KILLI_CHROME).")
+    let file = webx_unique_temp_path("killi-shot", ".png")
+    let profile = webx_unique_temp_path("killi-chrome", "")
+    let extra: Vec<str> = ["--screenshot=${file}", "--window-size=1280,900"]
+    let args = webx_chrome_args(profile, extra, url)
+    let cmd = webx_cmd(chrome, args, WEBX_BROWSER_TIMEOUT_MS)
+    let res = try std.sys.run_bytes(cmd, 1024 * 1024)
+    webx_rm_tree(profile)
+    match res {
+        .Err(e) => {
+            std.sys.Fs.remove(file) catch { _ => {} }
+            .Err("Could not run the browser: ${webx_io_desc(e)}")
+        }
+        .Ok(out) => {
+            let bytes = std.sys.Fs.read(file) catch { _ => [] }
+            std.sys.Fs.remove(file) catch { _ => {} }
+            if bytes.is_empty() {
+                if out.timed_out { return .Err("The browser took more than 45 s on ${url}.") }
+                return .Err("The browser made no screenshot of ${url}.")
+            }
+            .Ok(bytes)
+        }
+    }
+}
+
+fn webx_screenshot(ctx: killi.core.ToolContext, url: str) -> killi.core.ToolOutput needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if !ctx.images {
+        return killi.core.ToolOutput.fail("This model can't see images, so a screenshot is no use.")
+    }
+    match webx_capture_png(url) {
+        .Err(e) => killi.core.ToolOutput.fail(e)
+        .Ok(bytes) => {
+            let kb = bytes.len() / 1024
+            let uri = "data:image/png;base64,${std.enc.base64_str(bytes, std.enc.Base64.Standard)}"
+            killi.core.ToolOutput {
+                text: "Screenshot of ${url} (top of the page); it is attached below.",
+                is_error: false,
+                brief: "image, ${kb} KB",
+                image: .Some(uri)
+            }
+        }
+    }
+}

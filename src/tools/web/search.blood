@@ -1,0 +1,434 @@
+namespace killi.tools
+
+const WEBX_DEFAULT_RESULTS: u64 = 8
+const WEBX_MAX_RESULTS: u64 = 20
+const WEBX_KEENABLE_API: str = "https://api.keenable.ai"
+
+pub fn webx_user_agent() -> str {
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36"
+}
+
+pub fn webx_status_label(status: u16) -> str {
+    let reason = match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        418 => "I'm a teapot",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        529 => "Site Overloaded",
+        _ => ""
+    }
+    if reason.is_empty() { return "${status}" }
+    "${status} ${reason}"
+}
+
+@derive(Eq)
+pub struct WebxHit {
+    pub title: str = ""
+    pub url: str = ""
+    pub snippet: str = ""
+}
+
+@derive(Eq)
+pub enum WebxSource {
+    Tavily { key: str }
+    Keenable { key: Option<str> }
+    BraveApi { key: str }
+    BravePage
+    Searxng { base: str, key: Option<str> }
+}
+
+fn webx_source_name(s: WebxSource) -> str {
+    match s {
+        .Tavily { .. } => "Tavily"
+        .Keenable { .. } => "Keenable"
+        .BraveApi { .. } | .BravePage => "Brave"
+        .Searxng { .. } => "SearXNG"
+    }
+}
+
+fn webx_source_keyed(s: WebxSource) -> bool {
+    match s {
+        .Tavily { .. } | .BraveApi { .. } => true
+        .Keenable { key } => key.is_some()
+        .Searxng { key, .. } => key.is_some()
+        .BravePage => false
+    }
+}
+
+pub fn webx_sources(settings: killi.core.SearchSettings) -> Result<Vec<WebxSource>, str> {
+    let provider = if settings.provider.is_empty() { "brave" } else { settings.provider }
+    let key: Option<str> = match settings.api_key {
+        .Some(k) => if k.is_empty() { .None } else { .Some(k.clone()) },
+        .None => .None
+    }
+    let instance = match settings.url {
+        .Some(u) => u.trim(),
+        .None => ""
+    }
+    let primary: WebxSource = if provider == "tavily" {
+        match key {
+            .Some(k) => .Tavily { key: k.clone() },
+            .None => return .Err("web_search with Tavily needs an API key: set `api_key` or `api_key_env` under [search].")
+        }
+    } else if provider == "keenable" {
+        .Keenable { key: webx_opt_str(key) }
+    } else if provider == "brave" {
+        match key {
+            .Some(k) => .BraveApi { key: k.clone() },
+            .None => .BravePage
+        }
+    } else if provider == "searxng" {
+        if instance.is_empty() {
+            return .Err("web_search with SearXNG needs the instance: set `url` under [search].")
+        }
+        .Searxng { base: instance.clone(), key: webx_opt_str(key) }
+    } else {
+        return .Err("Unknown search provider `${provider}`; use \"brave\", \"tavily\", \"keenable\" or \"searxng\".")
+    }
+
+    let chain: Vec<WebxSource> = []
+    let first_searx = primary is .Searxng { .. }
+    let first_brave_page = primary is .BravePage
+    chain.push(primary)
+    if !first_searx && !instance.is_empty() {
+        let extra: WebxSource = .Searxng { base: instance.clone(), key: .None }
+        chain.push(extra)
+    }
+    if !first_brave_page {
+        chain.push(.BravePage)
+    }
+    .Ok(chain)
+}
+
+fn webx_opt_str(o: Option<str>) -> Option<str> {
+    match o {
+        .Some(s) => .Some(s.clone()),
+        .None => .None
+    }
+}
+
+fn webx_uint_arg(args: std.json.Value, key: str) -> Option<u64> {
+    let v = killi.core.jget(args, key)
+    if v is .Number { return v.as_u64() }
+    if v is .Str {
+        let s = (v.as_str() ?? "").trim()
+        let n = std.text.parse_u64(s) catch { _ => return .None }
+        return .Some(n)
+    }
+    .None
+}
+
+pub fn webx_query_encode(q: str) -> str {
+    let bytes = std.bytes.of_str(q)
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    loop (i: u64 = 0) {
+        if i >= bytes.len() { break }
+        let b = bytes[i]
+        let safe = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 46 || b == 126 || b == 42
+        if safe {
+            out.push_byte(b)
+        } else if b == 32 {
+            out.push("+")
+        } else {
+            out.push("%")
+            out.push_byte(hex.byte((b / 16).to_u64()))
+            out.push_byte(hex.byte((b % 16).to_u64()))
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn webx_retryable(error: str) -> bool {
+    for mark in ["429", "500", "502", "503", "504", "529", "failed:", "timed out"] {
+        if error.contains(mark) { return true }
+    }
+    false
+}
+
+pub fn webx_hits(results: std.json.Value, title: str, url: str, snippet: str, limit: u64) -> Vec<WebxHit> {
+    let out: Vec<WebxHit> = []
+    if !(results is .List) { return out }
+    let n = results.len()
+    loop (i: u64 = 0) {
+        if i >= n || out.len() >= limit { break }
+        let item = results.at(i) ?? std.json.Value.Null
+        let uv = killi.core.jget(item, url)
+        if uv is .Str {
+            let u = (uv.as_str() ?? "").trim()
+            let t = killi.core.jstr(item, title).trim()
+            let sn = killi.core.jstr(item, snippet).trim()
+            out.push(WebxHit { title: t, url: u, snippet: webx_trunc(sn, 400) })
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+fn webx_div_inner(block: str, class_prefix: str) -> Option<str> {
+    let needle = "<div class=\"${class_prefix}"
+    let pos: u64 = 0
+    loop {
+        let start = webx_find_ci(block, needle, pos) ?? return .None
+        let after_p = start + needle.len()
+        let q = std.text.find_from(block, "\"", after_p) catch { _ => block.len() }
+        if q >= block.len() { return .None }
+        let gt = webx_tag_close(block, q + 1)
+        if gt >= block.len() { return .None }
+        let close = std.text.find_from(block, "</div>", gt + 1) catch { _ => block.len() }
+        if close < block.len() { return .Some(block[gt + 1..close].clone()) }
+        pos = after_p
+    }
+    .None
+}
+
+fn webx_brave_link(block: str) -> Option<str> {
+    let pos: u64 = 0
+    loop {
+        let start = std.text.find_from(block, "<a href=\"", pos) catch { _ => return .None }
+        let ustart = start + 9
+        let end = std.text.find_from(block, "\"", ustart) catch { _ => return .None }
+        let u = block[ustart..end]
+        if u.starts_with("http://") || u.starts_with("https://") { return .Some(u.clone()) }
+        pos = ustart
+    }
+    .None
+}
+
+pub fn webx_brave_page(html: str, limit: u64) -> Vec<WebxHit> {
+    let out: Vec<WebxHit> = []
+    let blocks = html.split("data-type=\"web\"")
+    let n = blocks.len()
+    loop (bi: u64 = 1) {
+        if bi >= n || out.len() >= limit { break }
+        let block = blocks[bi]
+        if webx_brave_link(block) is .Some(url) {
+            if webx_div_inner(block, "title") is .Some(t_inner) {
+                let sn_inner = webx_div_inner(block, "content") ?? ""
+                out.push(WebxHit {
+                    title: webx_plain(t_inner),
+                    url: webx_decode(url),
+                    snippet: webx_trunc(webx_plain(sn_inner), 400)
+                })
+            }
+        }
+        continue(bi + 1)
+    }
+    out
+}
+
+fn webx_body_tavily(query: str, limit: u64) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("query", query)
+    w.field_u64("max_results", limit)
+    w.end_object()
+    w.finish()
+}
+
+fn webx_body_keenable(query: str, limit: u64) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("query", query)
+    w.field_u64("max_results", limit)
+    w.field_u64("snippet_max_length", 400)
+    w.field_bool("disable_cards", true)
+    w.end_object()
+    w.finish()
+}
+
+fn webx_exec_req(method: http.Method, url: str, headers: Vec<(str, str)>, body: str) -> Result<http.ClientResponse, str> needs { http.Client } {
+    let h = http.ClientHeaders.new()
+    for kv in headers {
+        h.set(kv.0, kv.1) catch { _ => {} }
+    }
+    h.set("user-agent", webx_user_agent()) catch { _ => {} }
+    let cb: http.ClientBody = if body.is_empty() { .Empty } else { .Text { data: body.clone() } }
+    let req = http.ClientRequest {
+        method: method,
+        url: url.clone(),
+        headers: h,
+        body: cb,
+        timeout: http.ClientTimeout { connect_ms: 10000, headers_ms: 20000, total_ms: 20000, idle_ms: 20000 },
+        max_response_bytes: 16 * 1024 * 1024
+    }
+    let r = http.Client.execute(req) catch { e => return .Err(http.ClientError.describe(e)) }
+    .Ok(r)
+}
+
+fn webx_json_reply(resp_r: Result<http.ClientResponse, str>, who: str) -> Result<std.json.Value, str> {
+    let resp = match resp_r {
+        .Ok(r) => r,
+        .Err(e) => return .Err("${who} search failed: ${e}")
+    }
+    let body = std.text.from_utf8_lossy(resp.body)
+    if resp.status < 200 || resp.status >= 300 {
+        return .Err("${who} search answered HTTP ${webx_status_label(resp.status)}: ${webx_trunc(body, 300)}")
+    }
+    let v = std.json.Value.parse(body) catch { bad => return .Err("${who} search sent something that isn't JSON: ${std.text.show(bad)}") }
+    .Ok(v)
+}
+
+pub fn keenable_at(base: str, key: Option<str>, query: str, limit: u64) -> Result<Vec<WebxHit>, str> needs { http.Client } {
+    let path = if key.is_some() { "v1/search" } else { "v1/search/public" }
+    let b = webx_trim_end_slash(base)
+    let url = "${b}/${path}"
+    let mut_headers: Vec<(str, str)> = [("content-type", "application/json"), ("X-Keenable-Title", "killi")]
+    if key is .Some(k) {
+        mut_headers.push(("X-API-Key", k.clone()))
+    }
+    let resp = webx_exec_req(.Post, url, mut_headers, webx_body_keenable(query, limit))
+    let json = match webx_json_reply(resp, "Keenable") {
+        .Ok(j) => j,
+        .Err(e) => return .Err(e)
+    }
+    .Ok(webx_hits(killi.core.jget(json, "results"), "title", "url", "snippet", limit))
+}
+
+
+fn webx_trim_end_slash(s: str) -> str {
+    let end = loop (i: u64 = s.len()) {
+        if i == 0 { break 0 }
+        if s.byte(i - 1) != 47 { break i }
+        continue(i - 1)
+    }
+    s[0..end].clone()
+}
+
+fn webx_search_once(source: WebxSource, query: str, limit: u64) -> Result<Vec<WebxHit>, str> needs { http.Client } {
+    match source {
+        .Tavily { key } => {
+            let headers: Vec<(str, str)> = [("content-type", "application/json"), ("authorization", "Bearer ${key}")]
+            let json = match webx_json_reply(webx_exec_req(.Post, "https://api.tavily.com/search", headers, webx_body_tavily(query, limit)), "Tavily") {
+                .Ok(j) => j,
+                .Err(e) => return .Err(e)
+            }
+            .Ok(webx_hits(killi.core.jget(json, "results"), "title", "url", "content", limit))
+        }
+        .Keenable { key } => keenable_at(WEBX_KEENABLE_API, webx_opt_str(key), query, limit)
+        .BraveApi { key } => {
+            let url = "https://api.search.brave.com/res/v1/web/search?q=${webx_query_encode(query)}&count=${limit}"
+            let headers: Vec<(str, str)> = [("X-Subscription-Token", key.clone())]
+            let json = match webx_json_reply(webx_exec_req(.Get, url, headers, ""), "Brave") {
+                .Ok(j) => j,
+                .Err(e) => return .Err(e)
+            }
+            .Ok(webx_hits(killi.core.jget(killi.core.jget(json, "web"), "results"), "title", "url", "description", limit))
+        }
+        .BravePage => {
+            let url = "https://search.brave.com/search?q=${webx_query_encode(query)}&source=web"
+            let resp = match webx_exec_req(.Get, url, [], "") {
+                .Ok(r) => r,
+                .Err(e) => return .Err("Search failed: ${e}")
+            }
+            let html = std.text.from_utf8_lossy(resp.body)
+            let found = webx_brave_page(html, limit)
+            if found.is_empty() && ((resp.status < 200 || resp.status >= 300) || webx_lower(html).contains("captcha")) {
+                return .Err("turned the search away (HTTP ${webx_status_label(resp.status)})")
+            }
+            .Ok(found)
+        }
+        .Searxng { base, key } => {
+            let url = "${webx_trim_end_slash(base)}/search?q=${webx_query_encode(query)}&format=json"
+            let headers: Vec<(str, str)> = []
+            if key is .Some(k) { headers.push(("authorization", "Bearer ${k}")) }
+            let jr = webx_json_reply(webx_exec_req(.Get, url, headers, ""), "SearXNG")
+            let json = match jr {
+                .Ok(j) => j,
+                .Err(e) => {
+                    if e.contains("403") {
+                        return .Err("${e}. The instance must allow the json format (search.formats in its settings.yml).")
+                    }
+                    return .Err(e)
+                }
+            }
+            .Ok(webx_hits(killi.core.jget(json, "results"), "title", "url", "content", limit))
+        }
+    }
+}
+
+pub fn webx_search_chain(chain: [WebxSource], query: str, limit: u64) -> Result<Vec<WebxHit>, str> needs { http.Client } {
+    let failures: Vec<str> = []
+    let any_keyed = {
+        let k = false
+        for s in chain { if webx_source_keyed(s) { k = true } }
+        k
+    }
+    for source in chain {
+        let name = webx_source_name(source)
+        match webx_search_once(source, query, limit) {
+            .Ok(found) => {
+                if !found.is_empty() { return .Ok(found) }
+                failures.push("${name}: no results")
+            }
+            .Err(e) => {
+                if webx_retryable(e) {
+                    match webx_search_once(source, query, limit) {
+                        .Ok(found) => {
+                            if !found.is_empty() { return .Ok(found) }
+                            failures.push("${name}: no results")
+                        }
+                        .Err(e2) => failures.push("${name}: ${e2}")
+                    }
+                } else {
+                    failures.push("${name}: ${e}")
+                }
+            }
+        }
+    }
+    let hint = if any_keyed { "" } else { " Set an API key under [search] in the config to search reliably." }
+    .Err("Search failed on every source (${std.text.join(failures, "; ")}).${hint}")
+}
+
+pub fn webx_search(settings: killi.core.SearchSettings, query: str, limit: u64) -> Result<Vec<WebxHit>, str> needs { http.Client } {
+    match webx_sources(settings) {
+        .Ok(chain) => webx_search_chain(chain, query, limit),
+        .Err(e) => .Err(e)
+    }
+}
+
+pub fn webx_web_search(ctx: killi.core.ToolContext, args: std.json.Value) -> killi.core.ToolOutput needs { http.Client } {
+    let query = killi.core.jstr(args, "query").trim()
+    if query.is_empty() {
+        return killi.core.ToolOutput.fail("web_search needs `query`.")
+    }
+    let raw_limit = webx_uint_arg(args, "limit") ?? WEBX_DEFAULT_RESULTS
+    let limit = if raw_limit < 1 { 1 } else if raw_limit > WEBX_MAX_RESULTS { WEBX_MAX_RESULTS } else { raw_limit }
+    let found = match webx_search(ctx.search, query, limit) {
+        .Ok(f) => f,
+        .Err(e) => return killi.core.ToolOutput.fail(e)
+    }
+    if found.is_empty() {
+        return killi.core.ToolOutput.ok("No results for `${query}`.")
+    }
+    let parts: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= found.len() { break }
+        let h = found[i]
+        parts.push("${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}")
+        continue(i + 1)
+    }
+    let count = found.len()
+    let plural = if count == 1 { "" } else { "s" }
+    killi.core.ToolOutput { text: std.text.join(parts, "\n"), is_error: false, brief: "${count} result${plural}" }
+}
