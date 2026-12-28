@@ -345,9 +345,6 @@ mod platform {
         let readonly = original.metadata()?.permissions().readonly();
         if readonly {
             crate::fs_atomic::set_readonly(path, false)?;
-            let mut permissions = file.metadata()?.permissions();
-            permissions.set_readonly(true);
-            file.set_permissions(permissions)?;
         }
         drop(file);
         if let Err(error) = crate::fs_atomic::replace(temp, path) {
@@ -355,6 +352,9 @@ mod platform {
                 let _ = crate::fs_atomic::set_readonly(path, true);
             }
             return Err(error);
+        }
+        if readonly {
+            crate::fs_atomic::set_readonly(path, true)?;
         }
         Ok(())
     }

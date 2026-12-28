@@ -46,6 +46,6 @@ fn a_config_without_the_settings_takes_the_defaults() {
 
 #[test]
 fn the_template_renders_the_old_text() {
-    let expected = include_str!("old_template.txt");
+    let expected = include_str!("old_template.txt").replace("\r\n", "\n");
     assert_eq!(super::super::template(), expected);
 }

@@ -319,7 +319,10 @@ async fn claude_shaped_settings_add_their_command_hooks_after_the_toml_ones() {
     );
     let cwd = std::env::temp_dir();
     hooks.run("Stop", None, &cwd, "s1", json!({})).await;
-    assert_eq!(std::fs::read_to_string(&out).unwrap(), "toml\nsettings\n");
+    assert_eq!(
+        std::fs::read_to_string(&out).unwrap().replace("\r\n", "\n"),
+        "toml\nsettings\n"
+    );
 
     let edit = hooks
         .run(

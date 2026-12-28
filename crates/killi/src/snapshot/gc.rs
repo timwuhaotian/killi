@@ -79,7 +79,7 @@ fn alive(pid: u32) -> bool {
 
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
-        return std::io::Error::last_os_error().raw_os_error() != Some(5);
+        return std::io::Error::last_os_error().raw_os_error() == Some(5);
     }
     let mut code = 0;
     let ok = unsafe { GetExitCodeProcess(process, &mut code) };

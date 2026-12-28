@@ -111,11 +111,11 @@ unsafe extern "system" {
     unsafe fn SetThreadExecutionState(flags: u32) -> u32;
 }
 
-fn refresh(state: &RefCell<State>) {
+fn refresh(_state: &RefCell<State>) {
     #[cfg(any(target_os = "macos", windows))]
     {
         #[allow(unused_mut)]
-        let mut state = state.borrow_mut();
+        let mut state = _state.borrow_mut();
         let wanted = state.holds > 0 && state.pauses == 0;
         #[cfg(windows)]
         if wanted && state.thread.is_none() {

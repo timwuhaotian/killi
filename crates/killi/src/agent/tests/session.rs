@@ -1747,18 +1747,21 @@ async fn undo_note_reaches_the_next_prompt() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn session_end_runs_hooks_only_for_started_sessions() {
-    let marker = std::env::temp_dir().join(format!("killi-session-end-{}", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
+    let dir = crate::test_temp::TempDir::new("killi-session-end-hook");
+    let marker = dir.join("marker");
     #[derive(serde::Deserialize)]
     struct Wrapper {
         hooks: crate::hooks::HooksConfig,
     }
-    let hooks = toml::from_str::<Wrapper>(&format!(
-        "[[hooks.SessionEnd]]\ncommand = \"touch {}\"\n",
-        marker.display()
-    ))
-    .unwrap()
-    .hooks;
+    let command = if cfg!(windows) {
+        format!("echo touched>\"{}\"", marker.display())
+    } else {
+        format!("touch '{}'", marker.display())
+    };
+    let hooks =
+        toml::from_str::<Wrapper>(&format!("[[hooks.SessionEnd]]\ncommand = {command:?}\n",))
+            .unwrap()
+            .hooks;
     let mut agent = idle_agent("session-end", Controls::default(), Rc::new(|_| {}));
     agent.settings = Rc::new(Settings {
         hooks: Rc::new(hooks),

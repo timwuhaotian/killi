@@ -17,7 +17,7 @@ fn never() -> bool {
 async fn merges_stderr_and_reports_exit_code() {
     let out = bash(
         &ctx(),
-        &json!({"command": "echo out& echo err 1>&2& exit /b 3"}),
+        &json!({"command": "echo out& echo err 1>&2& exit 3"}),
         &never,
     )
     .await;
@@ -37,6 +37,7 @@ async fn cwd_picks_the_directory_and_must_exist() {
     let sub = ctx.cwd.join(format!("killi-cwd-{}", std::process::id()));
     fs::create_dir_all(&sub).unwrap();
     let out = bash(&ctx, &json!({"command": "cd", "cwd": sub}), &never).await;
+    assert!(!out.is_error, "{}", out.text);
     let expected = sub.canonicalize().unwrap();
     let actual = std::path::Path::new(out.text.trim())
         .canonicalize()

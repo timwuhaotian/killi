@@ -398,7 +398,7 @@ fn with_lock<T>(file: &Path, change: impl FnOnce(&Path) -> Result<T>) -> Result<
             .with_context(|| format!("could not create {}", dir.display()))?;
     }
     let mut options = OpenOptions::new();
-    options.create(true).append(true);
+    options.read(true).write(true).create(true).append(true);
     #[cfg(unix)]
     options.mode(0o600);
     let handle: File = options

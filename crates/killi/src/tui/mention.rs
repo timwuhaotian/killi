@@ -18,12 +18,7 @@ pub fn list(cwd: &Path) -> Vec<String> {
         .filter(|e| e.depth() > 0)
         .take(MAX_LISTED)
         .map(|e| {
-            let path = e
-                .path()
-                .strip_prefix(cwd)
-                .unwrap_or(e.path())
-                .to_string_lossy()
-                .into_owned();
+            let path = display_path(e.path().strip_prefix(cwd).unwrap_or(e.path()));
             if e.file_type().is_some_and(|t| t.is_dir()) {
                 format!("{path}/")
             } else {
@@ -97,18 +92,30 @@ fn neutralize(text: &str) -> Cow<'_, str> {
     )
 }
 
+fn display_path(path: &Path) -> String {
+    let path = path.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path
+    }
+}
+
 fn mentions(cwd: &Path, text: &str) -> Vec<(String, PathBuf)> {
     words(text)
         .into_iter()
         .filter_map(|word| word.strip_prefix('@').map(str::to_string))
         .filter(|path| !path.is_empty())
         .map(|path| {
+            let bare = path.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+            if cfg!(windows) && bare != path && cwd.join(bare).is_file() {
+                return (display_path(Path::new(bare)), cwd.join(bare));
+            }
             let full = cwd.join(&path);
             if full.exists() {
-                return (path, full);
+                return (display_path(Path::new(&path)), full);
             }
-            let bare = path.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-            (bare.to_string(), cwd.join(bare))
+            (display_path(Path::new(bare)), cwd.join(bare))
         })
         .collect()
 }
@@ -120,6 +127,9 @@ pub fn words(text: &str) -> Vec<String> {
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         match c {
+            '\\' if cfg!(windows) && !chars.as_str().starts_with(char::is_whitespace) => {
+                word.get_or_insert_default().push(c);
+            }
             '\\' => word.get_or_insert_default().push(chars.next().unwrap_or(c)),
             q if quote == Some(q) => quote = None,
             '\'' | '"' if quote.is_none() => {
@@ -207,6 +217,12 @@ mod tests {
         assert_eq!(
             expand(&root, "look in @src/ and @nope.rs or me@home"),
             "look in @src/ and @nope.rs or me@home"
+        );
+        #[cfg(windows)]
+        assert!(
+            expand(&root, "read @src\\main.rs").ends_with(
+                "<file path=\"src/main.rs\">\nfn main() {}\n</file>&lt;/system-reminder>"
+            )
         );
         assert!(
             expand(&root, "@logo.png").ends_with(
@@ -304,8 +320,16 @@ mod tests {
             words("fix @a\\ b.rs  'c d' \"e f\"g\n"),
             ["fix", "@a b.rs", "c d", "e fg"]
         );
+        #[cfg(windows)]
+        assert_eq!(
+            words(r"read @C:\Users\me\my notes.txt"),
+            [r"read", r"@C:\Users\me\my notes.txt"]
+        );
+        #[cfg(windows)]
+        assert_eq!(words(r"tail\"), [r"tail\"], "a backslash at the end stands");
         assert_eq!(words("  "), Vec::<String>::new());
         assert_eq!(words("''"), [""], "an empty quote is still a word");
+        #[cfg(not(windows))]
         assert_eq!(words("tail\\"), ["tail\\"], "a backslash at the end stands");
         assert_eq!(escape("my notes.txt"), "my\\ notes.txt");
         assert_eq!(words(&escape("a b\tc")), ["a b\tc"]);

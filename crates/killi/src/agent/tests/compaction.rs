@@ -116,10 +116,15 @@ fn the_task_note_keeps_each_item_on_one_line_and_cuts_a_long_one() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_compaction_names_the_commands_still_running() {
     let mut agent = compactable("compact-running", 1).await;
+    let command = if cfg!(windows) {
+        "ping -n 30 127.0.0.1 >nul"
+    } else {
+        "sleep 30"
+    };
     let started = tools::run(
         &agent.ctx,
         "bash",
-        json!({"command": "sleep 30", "run_in_background": true}),
+        json!({"command": command, "run_in_background": true}),
         &|| false,
     )
     .await;
@@ -128,7 +133,9 @@ async fn a_compaction_names_the_commands_still_running() {
     let note = agent.messages[2]["content"].as_str().unwrap().to_string();
     agent.stop_tasks();
     assert!(
-        note.contains("Still running in the background: task 1 `sleep 30`"),
+        note.contains(&format!(
+            "Still running in the background: task 1 `{command}`"
+        )),
         "{note}"
     );
     assert!(note.contains("task_stop"), "{note}");

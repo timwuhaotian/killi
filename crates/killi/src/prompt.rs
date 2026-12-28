@@ -325,7 +325,7 @@ mod tests {
         instructions.touched(&root.join("web/src/other.ts"));
         let found = instructions.take_found();
         assert_eq!(found.len(), 1);
-        assert!(found[0].ends_with("web/AGENTS.md"));
+        assert!(found[0].replace('\\', "/").ends_with("web/AGENTS.md"));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -147,6 +147,8 @@ pub fn join(
 pub struct Registration {
     file: File,
     path: PathBuf,
+    #[cfg(windows)]
+    lock: File,
     pub entry: Entry,
 }
 
@@ -170,14 +172,26 @@ impl Registration {
         let staging = path.with_extension("json.new");
         #[cfg(windows)]
         {
+            let lock_path = path.with_extension("lock");
+            let lock = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .read(true)
+                .write(true)
+                .open(lock_path)?;
+            lock.lock()?;
             let file = OpenOptions::new()
                 .create(true)
                 .truncate(true)
                 .read(true)
                 .write(true)
                 .open(&staging)?;
-            file.lock()?;
-            let mut registration = Self { file, path, entry };
+            let mut registration = Self {
+                file,
+                path,
+                lock,
+                entry,
+            };
             registration.write()?;
             fs::rename(&staging, &registration.path)?;
             Ok(registration)
@@ -240,6 +254,11 @@ impl Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+        #[cfg(windows)]
+        {
+            let _ = self.lock.unlock();
+            let _ = fs::remove_file(self.path.with_extension("lock"));
+        }
         #[cfg(unix)]
         if let Some(socket) = &self.entry.socket {
             let _ = fs::remove_file(socket);
@@ -291,22 +310,43 @@ fn list_in(dir: &Path) -> Vec<Entry> {
         let Ok(mut file) = File::open(&path) else {
             continue;
         };
-        match file.try_lock_shared() {
-            Ok(()) => {
-                let old = fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age > Duration::from_secs(10));
-                if !staging || old {
-                    if let Some(socket) = read_entry(&mut file).and_then(|e| e.socket) {
-                        let _ = fs::remove_file(socket);
-                    }
-                    let _ = fs::remove_file(&path);
+        #[cfg(windows)]
+        let locked = match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path.with_extension("lock"))
+        {
+            Ok(lock) => match lock.try_lock_shared() {
+                Ok(()) => false,
+                Err(TryLockError::WouldBlock) => true,
+                Err(_) => continue,
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => continue,
+        };
+        #[cfg(unix)]
+        let locked = match file.try_lock_shared() {
+            Ok(()) => false,
+            Err(TryLockError::WouldBlock) => true,
+            Err(_) => continue,
+        };
+        if !locked {
+            let old = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(10));
+            if !staging || old {
+                if let Some(socket) = read_entry(&mut file).and_then(|e| e.socket) {
+                    let _ = fs::remove_file(socket);
                 }
+                let _ = fs::remove_file(&path);
+                #[cfg(windows)]
+                let _ = fs::remove_file(path.with_extension("lock"));
             }
-            Err(TryLockError::WouldBlock) if !staging => entries.extend(read_entry(&mut file)),
-            Err(_) => {}
+        }
+        if locked && !staging {
+            entries.extend(read_entry(&mut file));
         }
     }
     entries.sort_by_key(|e| (e.started, e.pid));

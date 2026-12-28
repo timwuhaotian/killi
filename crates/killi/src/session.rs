@@ -205,8 +205,14 @@ impl Session {
             .unwrap_or_default()
             .as_millis();
         let line = stamped(entry, u64::try_from(ts).unwrap_or(u64::MAX));
-        append_line(&self.file, &mut &self.file, line.as_bytes(), &mut self.torn)
-            .with_context(|| format!("could not write {}", self.log_path.display()))
+        append_line(
+            &self.file,
+            &mut &self.file,
+            &self.log_path,
+            line.as_bytes(),
+            &mut self.torn,
+        )
+        .with_context(|| format!("could not write {}", self.log_path.display()))
     }
 }
 
@@ -242,16 +248,20 @@ fn name_taken(err: &anyhow::Error) -> bool {
 
 const LOCK_WAIT: Duration = Duration::from_millis(500);
 
-#[cfg(unix)]
 fn lock(file: &File, log_path: &Path) -> Result<Option<File>> {
     let start = Instant::now();
     loop {
-        match file.try_lock() {
-            Ok(()) => break,
-            Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
+        match try_lock(file, log_path) {
+            Ok(lock) => {
+                ensure_log_exists(file, log_path)?;
+                return Ok(lock);
+            }
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock && start.elapsed() < LOCK_WAIT =>
+            {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            Err(TryLockError::WouldBlock) => bail!(
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => bail!(
                 "session is in use: {} is held by a session that is still running; continue it there, or start /new",
                 log_path.display()
             ),
@@ -260,46 +270,47 @@ fn lock(file: &File, log_path: &Path) -> Result<Option<File>> {
             }
         }
     }
+}
+
+fn try_lock(_file: &File, log_path: &Path) -> std::io::Result<Option<File>> {
+    #[cfg(unix)]
+    {
+        let _ = log_path;
+        _file.try_lock()?;
+        Ok(None)
+    }
+    #[cfg(windows)]
+    {
+        let opened = OpenOptions::new()
+            .append(true)
+            .read(true)
+            .create(true)
+            .open(log_path.with_extension("lock"))?;
+        opened.try_lock()?;
+        Ok(Some(opened))
+    }
+}
+
+#[cfg(unix)]
+fn ensure_log_exists(file: &File, log_path: &Path) -> Result<()> {
     if file.metadata().is_ok_and(|meta| meta.nlink() == 0) {
         bail!(
             "session is gone: {} was deleted as it was opened",
             log_path.display()
         );
     }
-    Ok(None)
+    Ok(())
 }
 
 #[cfg(windows)]
-fn lock(file: &File, log_path: &Path) -> Result<Option<File>> {
-    let start = Instant::now();
-    let opened = OpenOptions::new()
-        .append(true)
-        .read(true)
-        .create(true)
-        .open(log_path.with_extension("lock"))
-        .with_context(|| format!("could not open {}.lock", log_path.display()))?;
-    loop {
-        match opened.try_lock() {
-            Ok(()) => break,
-            Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(TryLockError::WouldBlock) => bail!(
-                "session is in use: {} is held by a session that is still running; continue it there, or start /new",
-                log_path.display()
-            ),
-            Err(err) => {
-                return Err(err).with_context(|| format!("could not lock {}", log_path.display()));
-            }
-        }
-    }
+fn ensure_log_exists(file: &File, log_path: &Path) -> Result<()> {
     if !same_windows_file(file, log_path)? {
         bail!(
             "session is gone: {} was deleted as it was opened",
             log_path.display()
         );
     }
-    Ok(Some(opened))
+    Ok(())
 }
 
 pub(crate) fn create_private_dir(root: &Path) -> Result<()> {
@@ -395,6 +406,7 @@ pub fn is_locked(path: &Path) -> bool {
 fn append_line(
     file: &File,
     out: &mut impl Write,
+    log_path: &Path,
     line: &[u8],
     torn: &mut bool,
 ) -> std::io::Result<()> {
@@ -412,11 +424,22 @@ fn append_line(
             Ok(())
         }
         Err(err) => {
-            if file.set_len(before).is_err() {
+            if rollback(file, log_path, before).is_err() {
                 *torn = true;
             }
             Err(err)
         }
+    }
+}
+
+fn rollback(_file: &File, _log_path: &Path, len: u64) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        OpenOptions::new().write(true).open(_log_path)?.set_len(len)
+    }
+    #[cfg(not(windows))]
+    {
+        _file.set_len(len)
     }
 }
 

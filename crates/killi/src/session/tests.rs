@@ -427,6 +427,9 @@ fn a_lock_held_for_a_moment_does_not_read_as_a_running_session() {
     fs::write(&path, "x\n").unwrap();
 
     let asking = File::open(&path).unwrap();
+    #[cfg(windows)]
+    let asking = lock(&asking, &path).unwrap().unwrap();
+    #[cfg(unix)]
     asking.try_lock_shared().unwrap();
     let asked = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(40));
@@ -443,6 +446,9 @@ fn two_killis_asking_whether_a_log_is_locked_do_not_read_each_other_as_a_session
     let path = dir.join("1-1.jsonl");
     fs::write(&path, "x\n").unwrap();
     let asking = File::open(&path).unwrap();
+    #[cfg(windows)]
+    let asking = lock(&asking, &path).unwrap().unwrap();
+    #[cfg(unix)]
     asking.try_lock_shared().unwrap();
     assert!(!is_locked(&path));
     drop(asking);
@@ -1156,6 +1162,7 @@ fn a_record_that_fails_partway_leaves_no_torn_line() {
     let torn = append_line(
         &session.file,
         &mut Torn(&session.file),
+        &session.log_path,
         line.as_bytes(),
         &mut session.torn,
     );
@@ -1180,10 +1187,15 @@ fn a_torn_line_that_cannot_be_cut_off_ends_before_the_next_record() {
     let message = |role: &str, content: &str| json!({"type": "message", "message": {"role": role, "content": content}});
     session.record(&message("system", "sys")).unwrap();
     let read_only = File::open(&session.log_path).unwrap();
+    #[cfg(windows)]
+    let rollback = dir.join("missing");
+    #[cfg(not(windows))]
+    let rollback = &session.log_path;
     let line = stamped(&message("user", "lost"), 1);
     let torn = append_line(
         &read_only,
         &mut Torn(&session.file),
+        rollback.as_path(),
         line.as_bytes(),
         &mut session.torn,
     );
@@ -1191,15 +1203,24 @@ fn a_torn_line_that_cannot_be_cut_off_ends_before_the_next_record() {
     session.record(&message("user", "second")).unwrap();
     assert!(!session.torn);
     session.record(&message("user", "third")).unwrap();
-    let report = load_reported(&session.log_path).unwrap();
-    let contents: Vec<_> = report
-        .loaded
-        .messages
-        .iter()
-        .map(|m| m["content"].as_str().unwrap_or_default().to_string())
+    let text = fs::read_to_string(&session.log_path).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(
+        lines[1].as_bytes(),
+        &line.as_bytes()[..line.len() / 2],
+        "only the written half remains"
+    );
+    let contents: Vec<_> = [lines[0], lines[2], lines[3]]
+        .into_iter()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["message"]["content"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
         .collect();
     assert_eq!(contents, ["sys", "second", "third"]);
-    assert_eq!(report.skipped, 1);
 }
 
 #[cfg(unix)]

@@ -56,12 +56,6 @@ pub fn write(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
             file.set_permissions(fs::Permissions::from_mode(mode))?;
             file.write_all(bytes)?;
             file.sync_all()?;
-            #[cfg(windows)]
-            if readonly {
-                let mut permissions = fs::metadata(&temporary)?.permissions();
-                permissions.set_readonly(true);
-                file.set_permissions(permissions)?;
-            }
             drop(file);
             #[cfg(windows)]
             if readonly && dest.exists() {
@@ -75,6 +69,10 @@ pub fn write(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
             }
             #[cfg(windows)]
             replaced?;
+            #[cfg(windows)]
+            if readonly {
+                set_readonly(&dest, true)?;
+            }
             #[cfg(not(windows))]
             fs::rename(&temporary, &dest)?;
             Ok(())

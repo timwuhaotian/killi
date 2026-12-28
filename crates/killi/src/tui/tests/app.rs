@@ -2323,10 +2323,14 @@ fn esc_on_a_slow_snapshot_stops_its_git_so_the_exit_and_the_next_snapshot_go_thr
 
     let started = store.join("filter-started");
     let mut config = std::fs::read_to_string(git_dir.join("config")).unwrap();
-    config.push_str(&format!(
-        "[filter \"slow\"]\n\tclean = \"touch '{}'; sleep 30\"\n",
-        started.display()
-    ));
+    #[cfg(unix)]
+    let filter = format!("touch '{}'; sleep 30", started.display());
+    #[cfg(windows)]
+    let filter = format!(
+        "echo started > '{}' && ping -n 31 127.0.0.1 >nul",
+        started.to_string_lossy().replace('\\', "/")
+    );
+    config.push_str(&format!("[filter \"slow\"]\n\tclean = \"{filter}\"\n"));
     std::fs::write(git_dir.join("config"), config).unwrap();
     std::fs::write(root.join(".gitattributes"), "*.new filter=slow\n").unwrap();
     std::fs::write(root.join("b.new"), "new").unwrap();

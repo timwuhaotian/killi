@@ -231,15 +231,16 @@ fn update_config_is_built_in_and_a_folder_skill_of_that_name_wins() {
     fs::create_dir_all(root.join(".git")).unwrap();
     let skills = Skills::discover(&root, &["/nonexistent".to_string()]);
     assert_eq!(skills.len(), 1);
-    let loaded = skills.run(&json!({"name": "update-config"}));
+    let builtin = skills
+        .run(&json!({"name": "update-config"}))
+        .text
+        .replace("\r\n", "\n");
     assert!(
-        loaded
-            .text
-            .starts_with("<skill name=\"update-config\">\n---\nname: update-config"),
+        builtin.starts_with("<skill name=\"update-config\">\n---\nname: update-config"),
         "{}",
-        loaded.text
+        builtin
     );
-    assert!(loaded.text.contains("~/.killi/config.toml"));
+    assert!(builtin.contains("~/.killi/config.toml"));
     assert!(
         skills
             .invocation("update-config", "where is my config?")

@@ -34,6 +34,8 @@ fn a_registered_session_is_listed_until_it_ends_and_a_file_nobody_holds_is_remov
         !dir.join("11.json.new").exists(),
         "the staging file is renamed into place"
     );
+    #[cfg(windows)]
+    assert!(dir.join("11.lock").exists());
 
     one.update(|e| e.working = true);
     assert!(list_in(&dir)[0].working, "an update reaches readers");
@@ -49,17 +51,23 @@ fn a_registered_session_is_listed_until_it_ends_and_a_file_nobody_holds_is_remov
         !dir.join("12.json").exists(),
         "a session that ends removes its file"
     );
+    #[cfg(windows)]
+    assert!(!dir.join("12.lock").exists());
 
     fs::write(
         dir.join("14.json"),
         serde_json::to_string(&entry(14, "/w")).unwrap(),
     )
     .unwrap();
+    #[cfg(windows)]
+    fs::write(dir.join("14.lock"), "").unwrap();
     assert!(here.others().is_empty());
     assert!(
         !dir.join("14.json").exists(),
         "the reader removed what nobody holds"
     );
+    #[cfg(windows)]
+    assert!(!dir.join("14.lock").exists());
     fs::remove_dir_all(dir).unwrap();
 }
 

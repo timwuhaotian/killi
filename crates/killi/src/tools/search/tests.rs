@@ -1,6 +1,10 @@
 use super::*;
 use serde_json::json;
 
+fn forward_slashes(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
 fn tree() -> crate::test_temp::TempDir {
     let dir = crate::test_temp::TempDir::new("killi-search");
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -16,7 +20,7 @@ fn grep_finds_matches_with_line_numbers_and_skips_dot_git() {
     let dir = tree();
     let out = grep_blocking(&dir, &dir, &json!({"pattern": "alpha"}));
     assert_eq!(
-        out.text,
+        forward_slashes(&out.text),
         "notes.txt:1: alpha notes\nsrc/a.rs:1: fn alpha() {}"
     );
     let out = grep_blocking(
@@ -24,7 +28,7 @@ fn grep_finds_matches_with_line_numbers_and_skips_dot_git() {
         &dir,
         &json!({"pattern": "ALPHA", "ignore_case": true, "glob": "*.rs"}),
     );
-    assert_eq!(out.text, "src/a.rs:1: fn alpha() {}");
+    assert_eq!(forward_slashes(&out.text), "src/a.rs:1: fn alpha() {}");
 }
 
 #[test]
@@ -45,7 +49,7 @@ fn grep_shows_context_and_other_output_modes() {
         "long.txt-2- b\n:3: needle\n-4- c\n--\nlong.txt-8- g\n:9: needle\n-10- h"
     );
     let out = grep_blocking(&dir, &dir, &json!({"pattern": "alpha", "output": "files"}));
-    assert_eq!(out.text, "notes.txt\nsrc/a.rs");
+    assert_eq!(forward_slashes(&out.text), "notes.txt\nsrc/a.rs");
     let out = grep_blocking(&dir, &dir, &json!({"pattern": "needle", "output": "count"}));
     assert_eq!(out.text, "long.txt:2");
 }
@@ -110,7 +114,10 @@ fn grep_matches_across_lines() {
         &dir,
         &json!({"pattern": r"alpha\(\) \{\}\nfn beta", "multiline": true}),
     );
-    assert_eq!(out.text, "src/a.rs:1: fn alpha() {}\n:2: fn beta() {}");
+    assert_eq!(
+        forward_slashes(&out.text),
+        "src/a.rs:1: fn alpha() {}\n:2: fn beta() {}"
+    );
     let out = grep_blocking(
         &dir,
         &dir,
@@ -209,7 +216,7 @@ fn grep_names_files_it_skipped_for_size() {
 fn glob_matches_relative_paths() {
     let dir = tree();
     assert_eq!(
-        glob_blocking(&dir, &dir, &json!({"pattern": "**/*.rs"})).text,
+        forward_slashes(&glob_blocking(&dir, &dir, &json!({"pattern": "**/*.rs"})).text),
         "src/a.rs"
     );
     assert!(

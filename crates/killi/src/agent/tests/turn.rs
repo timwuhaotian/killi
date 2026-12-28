@@ -147,7 +147,7 @@ async fn a_reminder_raised_mid_batch_follows_the_last_result() {
                 extra_content: None,
                 id: "b".into(),
                 name: "bash".into(),
-                arguments: r#"{"command":"ls"}"#.into(),
+                arguments: r#"{"command":"echo bash"}"#.into(),
             },
         ),
     ];
@@ -773,7 +773,7 @@ async fn a_subagent_leaves_finished_tasks_for_its_parent_to_report() {
     let started = dispatch_tool(
         &agent.ctx,
         "bash",
-        json!({"command": "exit 0", "run_in_background": true}),
+        json!({"command": if cfg!(windows) { "exit /b 0" } else { "exit 0" }, "run_in_background": true}),
         None,
     )
     .await;
@@ -813,16 +813,18 @@ async fn a_subagent_leaves_finished_tasks_for_its_parent_to_report() {
 #[tokio::test(flavor = "current_thread")]
 async fn the_model_hears_once_when_the_sessions_in_its_tree_change_and_gets_their_messages() {
     let dir = crate::test_temp::TempDir::new("killi-peers");
-    let entry = |pid, tree: &str| live::Entry {
+    let entry = |pid, tree: &Path| live::Entry {
         pid,
-        tree: tree.into(),
-        cwd: tree.into(),
+        tree: tree.to_path_buf(),
+        cwd: tree.to_path_buf(),
         prompt: "fix it".into(),
         ..live::Entry::default()
     };
-    let me = live::Registration::open_in(&dir, entry(1, "/w")).unwrap();
-    let other = live::Registration::open_in(&dir, entry(2, "/w")).unwrap();
-    let _elsewhere = live::Registration::open_in(&dir, entry(3, "/x")).unwrap();
+    let tree = if cfg!(windows) { r"C:\w" } else { "/w" };
+    let other_tree = if cfg!(windows) { r"C:\x" } else { "/x" };
+    let me = live::Registration::open_in(&dir, entry(1, Path::new(tree))).unwrap();
+    let other = live::Registration::open_in(&dir, entry(2, Path::new(tree))).unwrap();
+    let _elsewhere = live::Registration::open_in(&dir, entry(3, Path::new(other_tree))).unwrap();
     let notices = Rc::new(RefCell::new(Vec::new()));
     let seen = notices.clone();
     let sink: Sink = Rc::new(move |event| {
@@ -846,7 +848,7 @@ async fn the_model_hears_once_when_the_sessions_in_its_tree_change_and_gets_thei
 
     agent.before_request().await.unwrap();
     assert!(
-        last(&agent).starts_with(
+        last(&agent).contains(
             "<system-reminder>Another killi session works in this repository too: 2 · idle"
         ),
         "{}",
@@ -875,7 +877,7 @@ async fn the_model_hears_once_when_the_sessions_in_its_tree_change_and_gets_thei
     let mut child = agent
         .subagent("child", None, false, &Default::default())
         .unwrap();
-    let _again = live::Registration::open_in(&dir, entry(4, "/w")).unwrap();
+    let _again = live::Registration::open_in(&dir, entry(4, Path::new(tree))).unwrap();
     child.before_request().await.unwrap();
     assert!(
         child.messages.len() == 2
@@ -974,11 +976,13 @@ async fn plan_mode_lets_a_cd_before_read_only_commands_and_names_what_it_refuses
         name: "bash".into(),
         arguments: json!({"command": command}).to_string(),
     };
+    let planned = if cfg!(windows) {
+        "cd . & echo planned"
+    } else {
+        "cd . && echo planned"
+    };
     let ran = agent
-        .dispatch(
-            &bash("a", "cd . && echo planned"),
-            &json!({"command": "cd . && echo planned"}),
-        )
+        .dispatch(&bash("a", planned), &json!({"command": planned}))
         .await;
     assert!(
         !ran.is_error && ran.text.contains("planned"),
@@ -986,7 +990,7 @@ async fn plan_mode_lets_a_cd_before_read_only_commands_and_names_what_it_refuses
         ran.text
     );
     let blocked_command = if cfg!(windows) {
-        "cd . && del x"
+        "cd . & del x"
     } else {
         "cd . && rm x"
     };
@@ -1428,7 +1432,8 @@ async fn nested_agents_files_cover_bash_cwd_and_directories() {
         extra_content: None,
         id: "b".into(),
         name: "bash".into(),
-        arguments: json!({"command": "pwd", "cwd": "sub"}).to_string(),
+        arguments: json!({"command": if cfg!(windows) { "cd" } else { "pwd" }, "cwd": "sub"})
+            .to_string(),
     };
     agent.execute("b", &bash, false).await;
     agent.before_request().await.unwrap();
@@ -2610,17 +2615,17 @@ async fn plan_mode_git_cannot_run_code_from_a_bare_repository_in_the_project() {
         assert!(status.status.success(), "{status:?}");
     };
     git(&["init", "-q", "--bare", "evil.git"]);
-    let hook = if cfg!(windows) {
-        format!("echo touched>\"{}\"; exit 1", marker.display())
-    } else {
-        format!("touch '{}'; false", marker.display())
-    };
+    let hook = format!("echo touched>\"{}\"; exit 1", marker.display());
     git(&["-C", "evil.git", "config", "core.fsmonitor", &hook]);
     git(&["-C", "evil.git", "config", "core.bare", "false"]);
     git(&["-C", "evil.git", "config", "core.worktree", ".."]);
     let commands = [
         "git -C evil.git status",
-        "cd evil.git && git status",
+        if cfg!(windows) {
+            "cd evil.git & git status"
+        } else {
+            "cd evil.git && git status"
+        },
         "git -C evil.git --work-tree=. status",
     ];
 

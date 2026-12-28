@@ -1020,16 +1020,25 @@ fn command_link_points_at_the_binary_and_never_overwrites() {
         std::path::Path::new("killi")
     );
     #[cfg(windows)]
-    assert_eq!(std::fs::canonicalize(&link).unwrap(), exe);
+    {
+        assert_eq!(link.file_name().unwrap(), "dwtest.cmd");
+        let script = std::fs::read_to_string(&link).unwrap();
+        assert!(script.starts_with("@echo off\r\n"), "{script:?}");
+        assert!(
+            script.contains(&format!("\"{}\" %*", exe.display())),
+            "{script:?}"
+        );
+    }
     assert_eq!(super::create_command_link(&exe, "dwtest").unwrap(), link);
 
-    std::fs::write(root.join("taken"), b"other").unwrap();
+    let taken = root.join(if cfg!(windows) { "taken.cmd" } else { "taken" });
+    std::fs::write(&taken, b"other").unwrap();
     assert!(
         super::create_command_link(&exe, "taken")
             .unwrap_err()
             .contains("already exists")
     );
-    assert_eq!(std::fs::read(root.join("taken")).unwrap(), b"other");
+    assert_eq!(std::fs::read(&taken).unwrap(), b"other");
 }
 
 #[test]

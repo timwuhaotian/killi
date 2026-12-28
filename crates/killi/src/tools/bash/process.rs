@@ -268,7 +268,7 @@ impl Process {
             None => format!("exec 2>&1\n{command}"),
         };
         #[cfg(windows)]
-        let script = format!("@echo off\r\n{command}");
+        let script = command.to_string();
         let git = if _read_only {
             read_only_git_env(std::env::var("GIT_CONFIG_COUNT").ok().as_deref())
         } else {
