@@ -271,7 +271,9 @@ fn start(repo: &Path) -> std::io::Result<Child> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let _ = fs::write(repo.join(STAMP), "");
+    let stamp = fs::File::create(repo.join(STAMP));
+    let _ =
+        stamp.and_then(|file| file.set_times(fs::FileTimes::new().set_modified(SystemTime::now())));
     Ok(child)
 }
 

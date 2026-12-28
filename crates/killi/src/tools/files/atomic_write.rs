@@ -340,6 +340,7 @@ mod platform {
     ) -> io::Result<()> {
         let Some(original) = original else {
             fs::hard_link(temp, path)?;
+            fs::remove_file(temp)?;
             return Ok(());
         };
         let readonly = original.metadata()?.permissions().readonly();

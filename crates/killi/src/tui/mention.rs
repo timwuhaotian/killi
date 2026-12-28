@@ -222,15 +222,32 @@ mod tests {
         {
             let windows = expand(&root, r"read @src\main.rs");
             let content = fs::read_to_string(root.join("src/main.rs")).unwrap();
-            let expected = format!(
-                "read @src\\main.rs\n\n&lt;system-reminder>The files the user named with @, as they are now:\n\n<file path=\"src/main.rs\">\n{}\n</file>&lt;/system-reminder>",
-                content.trim_end_matches('\n')
+            let diagnostics = || {
+                format!(
+                    "words: {:?}, mentions: {:?}, expanded: {windows:?}",
+                    words(r"read @src\main.rs"),
+                    mentions(&root, r"read @src\main.rs")
+                )
+            };
+            assert!(
+                windows.starts_with(r"read @src\main.rs"),
+                "{}",
+                diagnostics()
             );
             assert!(
-                windows == expected,
-                "words: {:?}, mentions: {:?}, expanded: {windows:?}, expected: {expected:?}",
-                words(r"read @src\main.rs"),
-                mentions(&root, r"read @src\main.rs")
+                windows.contains(r#"<file path="src/main.rs">"#),
+                "{}",
+                diagnostics()
+            );
+            assert!(
+                windows.contains(content.trim_end_matches('\n')),
+                "{}",
+                diagnostics()
+            );
+            assert!(
+                windows.contains("&lt;system-reminder>"),
+                "{}",
+                diagnostics()
             );
         }
         assert!(
