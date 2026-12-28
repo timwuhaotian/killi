@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15
             id: macos-arm64
             binary: killi-arm64
             architecture: Darwin-arm64
