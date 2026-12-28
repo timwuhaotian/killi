@@ -44,6 +44,8 @@ jobs:
             id: macos-x64
             binary: killi-macos-x64
             architecture: Darwin-x86_64
+            target: ''
+            live_check: 'true'
           - runner: ubuntu-22.04
             id: linux-x64
             binary: killi-linux-x64
@@ -57,13 +59,15 @@ jobs:
     env:
       SOURCE_SHA: ${{ github.sha }}
       EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
+      RUNNER_ARCHITECTURE: Darwin-x86_64
+      TARGET: ${{ matrix.target }}
       BINARY: ${{ matrix.binary }}
     steps:
       - name: Verify runner
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$(uname -s)-$(uname -m)" == "$EXPECTED_ARCHITECTURE" ]] || { echo 'Unexpected runner architecture' >&2; exit 1; }
+          [[ "$(uname -s)-$(uname -m)" == "$RUNNER_ARCHITECTURE" ]] || { echo 'Unexpected runner architecture' >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
@@ -90,19 +94,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
+      - if: ${{ matrix.target != '' }}
+        run: rustup target add $TARGET
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - if: ${{ matrix.live_check == 'true' }}
         run: |
           cargo build --locked -p killi
           python3 scripts/live_check.py --killi target/debug/killi
-      - run: cargo build --release --locked -p killi
+      - run: |
+          if [[ -n "$TARGET" ]]; then
+            cargo build --release --locked -p killi --target "$TARGET"
+          else
+            cargo build --release --locked -p killi
+          fi
       - name: Prepare artifact
         shell: bash
         run: |
           set -euo pipefail
           mkdir artifact
-          cp target/release/killi "artifact/$BINARY"
+          if [[ -n "$TARGET" ]]; then
+            cp "target/$TARGET/release/killi" "artifact/$BINARY"
+          else
+            cp target/release/killi "artifact/$BINARY"
+          fi
           python3 - <<'PY'
           import hashlib
           import json
