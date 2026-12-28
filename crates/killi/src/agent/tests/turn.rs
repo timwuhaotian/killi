@@ -935,7 +935,7 @@ async fn a_subagent_waits_out_its_command_whatever_the_user_types() {
         "sleep 1; echo done"
     };
     let (text, _) = bash_with_a_message(command, 1).await;
-    assert_eq!(text, "done");
+    assert_eq!(text.trim_end_matches(['\r', '\n']), "done");
 }
 
 #[tokio::test(flavor = "current_thread")]

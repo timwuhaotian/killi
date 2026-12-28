@@ -33,10 +33,31 @@ fn store_repo(store: &Path, name: &str, tree: &Path) -> PathBuf {
 fn age(path: &Path, days: u64) {
     let when = SystemTime::now() - Duration::from_secs(days * 24 * 3600);
     #[cfg(unix)]
-    let file = fs::File::open(path).unwrap();
+    {
+        let file = fs::File::open(path).unwrap();
+        file.set_modified(when).unwrap();
+    }
     #[cfg(windows)]
-    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
-    file.set_modified(when).unwrap();
+    {
+        let elapsed = when.duration_since(std::time::UNIX_EPOCH).unwrap();
+        let filetime = 116_444_736_000_000_000 + elapsed.as_nanos() / 100;
+        let output = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$ErrorActionPreference = 'Stop'; (Get-Item -LiteralPath $env:KILLI_TEST_PATH -Force).LastWriteTimeUtc = [DateTime]::FromFileTimeUtc([long]$env:KILLI_TEST_FILETIME)",
+            ])
+            .env("KILLI_TEST_PATH", path)
+            .env("KILLI_TEST_FILETIME", filetime.to_string())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "PowerShell failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]

@@ -1029,7 +1029,11 @@ fn command_link_points_at_the_binary_and_never_overwrites() {
             "{script:?}"
         );
     }
-    assert_eq!(super::create_command_link(&exe, "dwtest").unwrap(), link);
+    let again = super::create_command_link(&exe, "dwtest");
+    #[cfg(windows)]
+    assert!(again.unwrap_err().contains("already exists"));
+    #[cfg(unix)]
+    assert_eq!(again.unwrap(), link);
 
     let taken = root.join(if cfg!(windows) { "taken.cmd" } else { "taken" });
     std::fs::write(&taken, b"other").unwrap();

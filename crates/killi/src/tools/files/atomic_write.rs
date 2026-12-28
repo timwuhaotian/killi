@@ -319,7 +319,7 @@ mod platform {
 
     pub(super) fn open(path: &Path) -> io::Result<File> {
         OpenOptions::new()
-            .write(true)
+            .read(true)
             .custom_flags(0x0020_0000 | 0x0200_0000)
             .open(path)
     }

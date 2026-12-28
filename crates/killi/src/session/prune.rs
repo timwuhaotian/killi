@@ -62,7 +62,7 @@ pub(super) fn remove_unlocked(
         bytes += dir_size(&dir);
         fs::remove_dir_all(&dir).with_context(|| format!("could not remove {}", dir.display()))?;
     }
-    bytes += held.metadata().map(|m| m.len()).unwrap_or(0);
+    bytes += fs::metadata(log).map(|m| m.len()).unwrap_or(0);
     fs::remove_file(log).with_context(|| format!("could not remove {}", log.display()))?;
     #[cfg(windows)]
     let _ = fs::remove_file(log.with_extension("lock"));

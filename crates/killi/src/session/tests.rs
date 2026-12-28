@@ -426,11 +426,14 @@ fn a_lock_held_for_a_moment_does_not_read_as_a_running_session() {
     let path = dir.join("1-1.jsonl");
     fs::write(&path, "x\n").unwrap();
 
-    let asking = File::open(&path).unwrap();
     #[cfg(windows)]
-    let asking = lock(&asking, &path).unwrap().unwrap();
+    let asking = Session::open(&path).unwrap();
     #[cfg(unix)]
-    asking.try_lock_shared().unwrap();
+    let asking = {
+        let asking = File::open(&path).unwrap();
+        asking.try_lock_shared().unwrap();
+        asking
+    };
     let asked = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(40));
         drop(asking);
@@ -445,11 +448,14 @@ fn two_killis_asking_whether_a_log_is_locked_do_not_read_each_other_as_a_session
     let dir = crate::test_temp::TempDir::new("killi-lock-asked");
     let path = dir.join("1-1.jsonl");
     fs::write(&path, "x\n").unwrap();
-    let asking = File::open(&path).unwrap();
     #[cfg(windows)]
-    let asking = lock(&asking, &path).unwrap().unwrap();
+    let asking = Session::open(&path).unwrap();
     #[cfg(unix)]
-    asking.try_lock_shared().unwrap();
+    let asking = {
+        let asking = File::open(&path).unwrap();
+        asking.try_lock_shared().unwrap();
+        asking
+    };
     assert!(!is_locked(&path));
     drop(asking);
     let held = Session::open(&path).unwrap();

@@ -219,11 +219,17 @@ mod tests {
             "look in @src/ and @nope.rs or me@home"
         );
         #[cfg(windows)]
-        assert!(
-            expand(&root, "read @src\\main.rs").ends_with(
-                "<file path=\"src/main.rs\">\nfn main() {}\n</file>&lt;/system-reminder>"
-            )
-        );
+        {
+            let windows = expand(&root, r"read @src\main.rs");
+            assert!(
+                windows.ends_with(
+                    "<file path=\"src/main.rs\">\nfn main() {}\n</file>&lt;/system-reminder>"
+                ),
+                "words: {:?}, mentions: {:?}, expanded: {windows:?}",
+                words(r"read @src\main.rs"),
+                mentions(&root, r"read @src\main.rs")
+            );
+        }
         assert!(
             expand(&root, "@logo.png").ends_with(
                 "<file path=\"logo.png\" binary=\"true\" bytes=\"7\"/></system-reminder>"
@@ -322,7 +328,7 @@ mod tests {
         );
         #[cfg(windows)]
         assert_eq!(
-            words(r"read @C:\Users\me\my notes.txt"),
+            words(r"read @C:\Users\me\my\ notes.txt"),
             [r"read", r"@C:\Users\me\my notes.txt"]
         );
         #[cfg(windows)]

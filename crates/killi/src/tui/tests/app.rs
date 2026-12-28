@@ -2327,7 +2327,7 @@ fn esc_on_a_slow_snapshot_stops_its_git_so_the_exit_and_the_next_snapshot_go_thr
     let filter = format!("touch '{}'; sleep 30", started.display());
     #[cfg(windows)]
     let filter = format!(
-        "echo started > '{}' && ping -n 31 127.0.0.1 >nul",
+        "echo started > '{}' && ping -n 31 127.0.0.1",
         started.to_string_lossy().replace('\\', "/")
     );
     config.push_str(&format!("[filter \"slow\"]\n\tclean = \"{filter}\"\n"));
