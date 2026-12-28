@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 #[cfg(windows)]
@@ -19,7 +19,7 @@ pub struct Awake(Rc<RefCell<State>>);
 struct State {
     holds: u32,
     pauses: u32,
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     child: Option<Child>,
     #[cfg(windows)]
     thread: Option<AwakeThread>,
@@ -59,7 +59,7 @@ impl Drop for Pause {
 
 impl Drop for State {
     fn drop(&mut self) {
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         release(&mut self.child);
         #[cfg(windows)]
         self.thread.take();
@@ -121,7 +121,7 @@ fn refresh(state: &RefCell<State>) {
     } else if !wanted {
         state.thread.take();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     if wanted && state.child.is_none() {
         state.child = spawn();
     } else if !wanted {
@@ -129,7 +129,7 @@ fn refresh(state: &RefCell<State>) {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn release(child: &mut Option<Child>) {
     if let Some(mut child) = child.take() {
         let _ = child.kill();
@@ -137,9 +137,9 @@ fn release(child: &mut Option<Child>) {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn spawn() -> Option<Child> {
-    if cfg!(test) || !cfg!(target_os = "macos") {
+    if cfg!(test) {
         return None;
     }
     start()
@@ -160,7 +160,7 @@ fn start() -> Option<Child> {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     #[test]
     fn spawns_nothing_under_tests() {
         let awake = Awake::default();
