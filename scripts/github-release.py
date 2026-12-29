@@ -110,7 +110,9 @@ def verified_bundle(bundle, version, source_sha):
 
 
 def gh(*args, capture=False):
-    result = subprocess.run(["gh", *args], check=True, text=True, capture_output=capture)
+    result = subprocess.run(
+        ["gh", *args], check=True, text=True, encoding="utf-8", errors="replace", capture_output=capture
+    )
     return result.stdout
 
 

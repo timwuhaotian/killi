@@ -5,6 +5,12 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.17.6 — 2026-12-29
+
+- Windows release publishing now handles non-UTF-8 command output without failing.
+- Release builds verify the Rust host architecture, validate cross-compiled Apple silicon binaries without executing them, and allow cold snapshot initialization enough time on loaded macOS runners.
+- The homepage now centers on a replayable terminal session showing killi's interface and workflow.
+
 ## 0.17.5 — 2026-12-29
 
 - Release builds now verify the Rust host architecture, validate cross-compiled Apple silicon binaries without executing them, and allow cold snapshot initialization enough time on loaded macOS runners.

@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location("github_release", Path(__file__).resolve().with_name("github-release.py"))
 github_release = importlib.util.module_from_spec(SPEC)
@@ -45,6 +46,15 @@ class NotesTests(unittest.TestCase):
         for version in ("9.9.9", "Unreleased", "1.2"):
             with self.assertRaises(ValueError):
                 github_release.notes(CHANGELOG, version)
+
+
+class GhTests(unittest.TestCase):
+    def test_command_output_is_decoded_as_utf8_with_replacement(self):
+        with patch.object(github_release.subprocess, "run") as run:
+            run.return_value.stdout = "release"
+            self.assertEqual(github_release.gh("release", "list", capture=True), "release")
+            self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
+            self.assertEqual(run.call_args.kwargs["errors"], "replace")
 
 
 class Fixture(unittest.TestCase):
