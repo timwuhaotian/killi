@@ -38,34 +38,29 @@ jobs:
           - runner: macos-15-intel
             id: macos-arm64
             binary: killi-arm64
-            architecture: Darwin-arm64
-            runner_architecture: Darwin-x86_64
+            host: x86_64-apple-darwin
             target: aarch64-apple-darwin
             live_check: 'false'
           - runner: macos-15-intel
             id: macos-x64
             binary: killi-macos-x64
-            architecture: Darwin-x86_64
-            runner_architecture: Darwin-x86_64
+            host: x86_64-apple-darwin
             target: ''
             live_check: 'true'
           - runner: ubuntu-22.04
             id: linux-x64
             binary: killi-linux-x64
-            architecture: Linux-x86_64
-            runner_architecture: Linux-x86_64
+            host: x86_64-unknown-linux-gnu
           - runner: ubuntu-22.04-arm
             id: linux-arm64
             binary: killi-linux-arm64
-            architecture: Linux-aarch64
-            runner_architecture: Linux-aarch64
+            host: aarch64-unknown-linux-gnu
           - runner: windows-2025
             id: windows-x64
             binary: killi-windows-x64.exe
-            architecture: Windows-x86_64
+            host: x86_64-pc-windows-msvc
             target: x86_64-pc-windows-msvc
             extension: .exe
-            runner_architecture: Windows-x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     defaults:
@@ -73,21 +68,11 @@ jobs:
         shell: bash
     env:
       SOURCE_SHA: ${{ github.sha }}
-      EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
-      RUNNER_ARCHITECTURE: ${{ matrix.runner_architecture }}
+      HOST: ${{ matrix.host }}
       TARGET: ${{ matrix.target }}
       BINARY: ${{ matrix.binary }}
       BINARY_EXTENSION: ${{ matrix.extension }}
     steps:
-      - name: Verify runner
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$RUNNER_OS" == "Windows_NT" ]]; then
-            [[ "$PROCESSOR_ARCHITECTURE" == "AMD64" && "$(uname -m)" == "x86_64" ]] || { echo 'Unexpected runner architecture' >&2; exit 1; }
-          else
-            [[ "$(uname -s)-$(uname -m)" == "$RUNNER_ARCHITECTURE" ]] || { echo 'Unexpected runner architecture' >&2; exit 1; }
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
@@ -116,6 +101,10 @@ jobs:
           components: clippy
       - if: ${{ matrix.target != '' }}
         run: rustup target add $TARGET
+      - name: Verify Rust host
+        run: |
+          host=$(rustc -vV | awk '/^host:/ { print $2 }')
+          [[ "$host" == "$HOST" ]] || { echo "Unexpected Rust host: $host (expected $HOST)" >&2; exit 1; }
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - if: ${{ matrix.live_check == 'true' }}
@@ -139,6 +128,9 @@ jobs:
           else
             cp "target/release/$source_binary" "artifact/$BINARY"
           fi
+          if [[ -n "$TARGET" && "$TARGET" != "$HOST" ]]; then
+            lipo -verify_arch arm64 "artifact/$BINARY"
+          fi
           python - <<'PY'
           import hashlib
           import json
@@ -148,9 +140,10 @@ jobs:
 
           binary = pathlib.Path('artifact') / os.environ['BINARY']
           version = os.environ['VERSION']
-          actual = subprocess.check_output([str(binary.resolve()), '--version'], text=True).strip()
-          if actual != f'killi {version}':
-              raise SystemExit('Unexpected binary version')
+          if os.environ['TARGET'] in ('', os.environ['HOST']):
+              actual = subprocess.check_output([str(binary.resolve()), '--version'], text=True).strip()
+              if actual != f'killi {version}':
+                  raise SystemExit('Unexpected binary version')
           digest = hashlib.sha256()
           with binary.open('rb') as source:
               for chunk in iter(lambda: source.read(1024 * 1024), b''):

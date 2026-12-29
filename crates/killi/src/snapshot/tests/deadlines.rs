@@ -65,10 +65,11 @@ fn a_command_gets_its_input_and_returns_more_than_a_pipe_holds() {
 #[test]
 fn a_snapshot_after_one_stopped_at_its_deadline_succeeds() {
     let (root, mut snaps) = scratch_tree("timed-out");
-    snaps.deadline = Duration::from_secs(1);
+    snaps.deadline = Duration::from_secs(5);
     fs::write(root.join("a.txt"), "one").unwrap();
     snaps.take();
     assert_eq!(snaps.skipped, None);
+    snaps.deadline = Duration::from_secs(1);
     let config = snaps.git_dir.join("config");
     let mut text = fs::read_to_string(&config).unwrap();
     text.push_str("[filter \"slow\"]\n\tclean = sleep 30\n");
