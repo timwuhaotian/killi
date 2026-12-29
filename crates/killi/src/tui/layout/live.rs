@@ -150,6 +150,14 @@ impl App {
             space(&mut rows);
             rows.extend(self.peer_rows(QUARTER[self.spinner % QUARTER.len()], width));
         }
+        if self.swarm.is_none()
+            && let Some(swarm) = self.paused_swarm()
+        {
+            space(&mut rows);
+            let header = rows.len();
+            rows.extend(swarm.rows(width, 0, (self.height / 3).clamp(6, 14)));
+            shrink_head.extend((header + 1..rows.len()).rev());
+        }
         let background = self.background_rows(width);
         if !background.is_empty() {
             let at = rows.len();

@@ -484,7 +484,13 @@ async fn a_limited_swarm_stops_instead_of_running_every_item_into_the_same_limit
         ("swarm-quota", "usage limit reached", "has spent its quota"),
     ] {
         let primary = rate_limited_stub(10, body).await;
-        let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
+        let controls = Controls {
+            interactive: true,
+            ..Controls::default()
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        controls.background.borrow_mut().attach(tx);
+        let mut agent = idle_agent(name, controls, Rc::new(|_| {}));
         agent
             .push(json!({"role": "system", "content": "sys"}))
             .unwrap();
@@ -527,6 +533,15 @@ async fn a_limited_swarm_stops_instead_of_running_every_item_into_the_same_limit
             "only the member that ran has a log: {}",
             output.text
         );
+        assert!(agent.has_paused_swarm());
+        let backup = answering_stub_times("done", 3).await;
+        agent.client = Rc::new(test_client_at("backup", &backup));
+        let id = agent.resume_swarm().unwrap();
+        assert_eq!(rx.try_recv().unwrap().await, id);
+        assert!(!agent.has_paused_swarm());
+        let registry = agent.controls.background.borrow();
+        let (report, failed) = registry.tasks[&id].report.as_ref().unwrap();
+        assert!(!failed && report.contains("completed: 3"), "{report}");
     }
 }
 

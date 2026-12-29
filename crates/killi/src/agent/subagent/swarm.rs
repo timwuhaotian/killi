@@ -1,9 +1,27 @@
-use crate::swarm;
+use crate::{session::BgRecord, swarm};
 
 use super::group::{Step, steered};
 use super::*;
 
 impl Agent {
+    pub fn has_paused_swarm(&self) -> bool {
+        !self.controls.background.borrow().paused_swarms.is_empty()
+    }
+
+    pub fn resume_swarm(&mut self) -> Result<u32> {
+        let record = self
+            .controls
+            .background
+            .borrow()
+            .paused_swarms
+            .last()
+            .map(|(_, record)| record.clone())
+            .ok_or_else(|| anyhow!("No paused swarm to resume."))?;
+        let id = self.restart_swarm(record)?;
+        self.controls.background.borrow_mut().paused_swarms.pop();
+        Ok(id)
+    }
+
     pub(in crate::agent) async fn run_swarm(&mut self, id: &str, call: &ToolCall) -> tools::Output {
         let (mut report, args) = self.swarm_call(id, call).await;
         match args {
@@ -83,8 +101,18 @@ impl Agent {
             .collect();
         let since = Instant::now();
         let crew = Crew::new(jobs, self.swarm_parallel.get(), self.ctx.clone());
+        let record = BgRecord {
+            label: description.clone(),
+            items: items.clone(),
+            logs: logs.clone(),
+            sent: crew
+                .meta
+                .iter()
+                .map(|m| m.as_ref().map(|m| m.sent.clone()).unwrap_or_default())
+                .collect(),
+        };
         if self.orchestrating() {
-            let report = self.move_swarm(crew, &description, &items, &logs, false, since);
+            let report = self.move_swarm(crew, record, false, since);
             return (report, Some(args));
         }
         let _ = self
@@ -101,11 +129,16 @@ impl Agent {
             description: description.clone(),
             items: items.clone(),
         });
-        let yields = self.background_ready();
+        let checkpoint = self.background_ready().then(|| {
+            let mut registry = self.controls.background.borrow_mut();
+            let index = registry.paused_swarms.len();
+            registry.paused_swarms.push((Some(id.into()), record));
+            index
+        });
         let steer = self.controls.steer.clone();
         let mut crew = crew;
         loop {
-            let step = if yields {
+            let step = if checkpoint.is_some() {
                 tokio::select! {
                     done = crew.next() => Step::Ended(done),
                     () = steered(&steer) => Step::Steered,
@@ -117,8 +150,14 @@ impl Agent {
                 Step::Ended(Some(done)) => done,
                 Step::Ended(None) => break,
                 Step::Steered => {
+                    let (_, record) = self
+                        .controls
+                        .background
+                        .borrow_mut()
+                        .paused_swarms
+                        .remove(checkpoint.expect("steering requires background work"));
                     self.partial_swarm = None;
-                    let report = self.move_swarm(crew, &description, &items, &logs, true, since);
+                    let report = self.move_swarm(crew, record, true, since);
                     return (report, Some(args));
                 }
             };
@@ -138,6 +177,15 @@ impl Agent {
             }
             crew.store(index, output);
         }
+        if let Some(index) = checkpoint
+            && !crew.limited()
+        {
+            self.controls
+                .background
+                .borrow_mut()
+                .paused_swarms
+                .remove(index);
+        }
         let children = crew.finish();
         let logs = unrun_logs(logs, &children.unrun);
         let report = swarm::report(
@@ -153,31 +201,26 @@ impl Agent {
     fn move_swarm(
         &mut self,
         mut crew: Crew,
-        description: &str,
-        items: &[String],
-        logs: &[String],
+        record: BgRecord,
         by_message: bool,
         since: Instant,
     ) -> tools::Output {
         let steers = crew.live_steers();
         let metas = std::mem::take(&mut crew.meta);
-        let sent: Vec<String> = metas
-            .iter()
-            .map(|meta| {
-                meta.as_ref()
-                    .map(|meta| meta.sent.clone())
-                    .unwrap_or_default()
-            })
-            .collect();
         let done_so_far = crew.done();
-        let (work, partial) = swarm_work(crew, self.ctx.clone(), items.to_vec(), logs.to_vec());
+        let (work, partial) = swarm_work(
+            crew,
+            self.ctx.clone(),
+            record.clone(),
+            self.controls.background.clone(),
+        );
         let id = self.launch(
             BgStart {
-                label: description.to_string(),
-                members: items.len(),
-                logs: logs.to_vec(),
-                sent,
-                items: items.to_vec(),
+                label: record.label,
+                members: record.items.len(),
+                logs: record.logs,
+                sent: record.sent,
+                items: record.items,
                 steers,
                 started: by_message,
                 since,
@@ -214,13 +257,13 @@ const STOPPED_MEMBER: &str = "Stopped with its task before it finished.";
 pub(in crate::agent) fn swarm_work(
     mut crew: Crew,
     ctx: Rc<tools::Context>,
-    items: Vec<String>,
-    logs: Vec<String>,
+    record: BgRecord,
+    registry: Rc<RefCell<background::Background>>,
 ) -> (BgWork, Partial) {
     let results = crew.results();
     let spent: Rc<RefCell<Stats>> = Rc::default();
     let report: Box<dyn Fn() -> Option<tools::Output>> = {
-        let (ctx, items, logs) = (ctx.clone(), items.clone(), logs.clone());
+        let (ctx, items, logs) = (ctx.clone(), record.items.clone(), record.logs.clone());
         Box::new(move || {
             let results = results.borrow();
             if results.iter().flatten().count() == 0 {
@@ -254,9 +297,21 @@ pub(in crate::agent) fn swarm_work(
             }
             crew.store(done.index, done.output);
         }
+        if crew.limited() {
+            registry
+                .borrow_mut()
+                .paused_swarms
+                .push((None, record.clone()));
+        }
         let children = crew.finish();
-        let logs = unrun_logs(logs, &children.unrun);
-        let report = swarm::report(&ctx, &items, &children.outputs, &logs, MAX_RESULT_BYTES);
+        let logs = unrun_logs(record.logs, &children.unrun);
+        let report = swarm::report(
+            &ctx,
+            &record.items,
+            &children.outputs,
+            &logs,
+            MAX_RESULT_BYTES,
+        );
         (report, spent.take())
     });
     (work, partial)

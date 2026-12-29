@@ -31,8 +31,7 @@ impl App {
         self.flush_partial();
         self.end_thinking();
         self.running.clear();
-        self.swarm = None;
-        self.swarm_send_armed = false;
+        self.end_swarm();
         self.aside = None;
         self.retry = None;
         self.streamed_bytes = 0;
@@ -119,6 +118,9 @@ impl App {
                     self.notice("The reply leaves something for later that wasn't noted; ask killi to note it with `later`, or see /later.");
                 }
             }
+        }
+        if agent.has_paused_swarm() && self.paused_swarm().is_none() {
+            self.notice("Swarm paused. Use /swarm resume to continue only unfinished members.");
         }
         if let Some(panel) = &mut self.skydive {
             panel.reply = notice_line.clone();
@@ -239,6 +241,7 @@ impl App {
         self.queued.clear();
         self.send_now = false;
         self.swarm_send_armed = false;
+        self.paused_swarms.clear();
         self.todos.clear();
         self.todos_expanded = false;
         self.todo_rows = None;

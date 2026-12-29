@@ -77,6 +77,7 @@ impl BgTask {
 
 pub struct Background {
     pub tasks: BTreeMap<u32, BgTask>,
+    pub(super) paused_swarms: Vec<(Option<String>, crate::session::BgRecord)>,
 
     spawn: Option<mpsc::UnboundedSender<BgFuture>>,
     slots: Arc<Semaphore>,
@@ -88,6 +89,7 @@ impl Default for Background {
     fn default() -> Self {
         Self {
             tasks: BTreeMap::new(),
+            paused_swarms: Vec::new(),
             spawn: None,
             slots: Arc::new(Semaphore::new(MAX_BACKGROUND)),
             main_busy: false,
@@ -101,7 +103,11 @@ impl Background {
     }
 
     pub fn attached(&self) -> bool {
-        self.spawn.is_some()
+        self.spawn.as_ref().is_some_and(|tx| !tx.is_closed())
+    }
+
+    pub fn paused_swarm_id(&self) -> Option<&str> {
+        self.paused_swarms.last()?.0.as_deref()
     }
 
     pub fn working(&self) -> usize {
@@ -117,6 +123,7 @@ impl Background {
 
     pub fn clear(&mut self) {
         self.tasks.clear();
+        self.paused_swarms.clear();
         self.slots = Arc::new(Semaphore::new(MAX_BACKGROUND));
     }
 

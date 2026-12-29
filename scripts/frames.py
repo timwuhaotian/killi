@@ -111,6 +111,7 @@ SCENES = {
     "takeback": dict(keys=["SLOW what makes a good slug?\r", "WAIT:1", "\x1b"], settle=0.8),
     "drop": dict(keys=["look at", "DROP:slug.py", "DROP:shot.png", "together"]),
     "swarm": dict(keys=["SWARM review the open PRs\r", "WAIT:4.5"], settle=0.2),
+    "swarm-paused": dict(keys=["SWARM review the open PRs\r", "WAIT:4.5", "\x1b"], until="/swarm resume"),
     "swarm-big": dict(keys=["SWARMBIG review every service\r", "WAIT:7"], settle=0.2),
     "swarm-done": dict(keys=["SWARM review the open PRs\r"], until="nothing blocks"),
     "background": dict(keys=["/mode orchestrate\r", "SWARM review the open PRs\r", "WAIT:3.5"], settle=0.2),

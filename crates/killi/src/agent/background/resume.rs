@@ -30,47 +30,77 @@ impl Agent {
         names.len()
     }
 
-    fn resume_task(&mut self, id: u32, record: BgRecord, recovery: &budget::Budget) {
-        let swarm = !record.items.is_empty();
-        let mut paused = Vec::new();
-        for (n, log) in record.logs.iter().enumerate() {
+    pub(in crate::agent) fn restart_swarm(&mut self, record: BgRecord) -> Result<u32> {
+        if !self.background_ready() {
+            bail!("This session isn't taking background work.");
+        }
+        if record.items.is_empty()
+            || record.logs.len() != record.items.len()
+            || record.sent.len() != record.items.len()
+        {
+            bail!("The swarm's recovery record is incomplete.");
+        }
+        let recovery = budget::Budget::new(self.settings.budget);
+        let paused = self.paused_members(&record).collect::<Result<Vec<_>>>()?;
+        admit(&recovery, &paused)?;
+        let id = self.ctx.tasks.borrow_mut().reserve_id();
+        self.launch_recovered(id, record, paused, Ok(&recovery));
+        Ok(id)
+    }
+
+    fn paused_members(&self, record: &BgRecord) -> impl Iterator<Item = Result<Paused>> {
+        record.logs.iter().enumerate().map(move |(n, log)| {
+            let swarm = !record.items.is_empty();
             let label = if swarm {
                 format!("{} #{}", record.label, n + 1)
             } else {
                 record.label.clone()
             };
             let sent = record.sent.get(n).map(String::as_str).unwrap_or_default();
-            paused.push(self.paused_child(log, &label, sent));
-        }
-        let children = paused
-            .iter()
-            .filter(|paused| matches!(paused, Ok(Paused::Child(_))))
-            .count();
-        let admission = recovery.admit_subagents(children);
+            self.paused_child(log, &label, sent)
+                .map_err(|e| anyhow!("{label}: {e:#}"))
+        })
+    }
+
+    fn resume_task(&mut self, id: u32, record: BgRecord, recovery: &budget::Budget) {
+        let paused: Vec<_> = self
+            .paused_members(&record)
+            .map(|member| {
+                member.unwrap_or_else(|e| {
+                    Paused::Reported(tools::Output::error(format!(
+                        "Could not go on after the session resumed: {e:#}"
+                    )))
+                })
+            })
+            .collect();
+        let admission = admit(recovery, &paused).map(|()| recovery);
+        self.launch_recovered(id, record, paused, admission);
+    }
+
+    fn launch_recovered(
+        &mut self,
+        id: u32,
+        record: BgRecord,
+        paused: Vec<Paused>,
+        admission: Result<&budget::Budget, budget::BudgetExhausted>,
+    ) {
         let mut jobs: Vec<Job> = Vec::new();
         let mut reported = 0;
         for paused in paused {
-            match paused {
-                Ok(Paused::Child(mut child)) if admission.is_ok() => {
+            match (paused, admission) {
+                (Paused::Child(mut child), Ok(recovery)) => {
                     child.agent.budget = Some(recovery.clone());
                     jobs.push(Ok(*child));
                 }
-                Ok(Paused::Child(_)) => {
+                (Paused::Child(_), Err(reason)) => {
                     reported += 1;
-                    let reason = admission.expect_err("admission failed");
                     jobs.push(Err(tools::Output::error(format!(
                         "Could not resume this subagent because {reason}."
                     ))));
                 }
-                Ok(Paused::Reported(output)) => {
+                (Paused::Reported(output), _) => {
                     reported += 1;
                     jobs.push(Err(output));
-                }
-                Err(e) => {
-                    reported += 1;
-                    jobs.push(Err(tools::Output::error(format!(
-                        "Could not go on after the session resumed: {e:#}"
-                    ))));
                 }
             }
         }
@@ -84,9 +114,10 @@ impl Agent {
             .collect();
         let steers = routes.iter().map(|(_, steer)| steer.clone()).collect();
         let ctx = self.ctx.clone();
-        let (work, partial): (BgWork, _) = if swarm {
+        let (work, partial): (BgWork, _) = if !record.items.is_empty() {
             let crew = Crew::new(jobs, self.swarm_parallel.get(), ctx.clone());
-            let (work, partial) = swarm_work(crew, ctx, record.items.clone(), record.logs.clone());
+            let (work, partial) =
+                swarm_work(crew, ctx, record.clone(), self.controls.background.clone());
             (work, Some(partial))
         } else {
             let job = jobs
@@ -164,6 +195,14 @@ impl Agent {
             route,
         })))
     }
+}
+
+fn admit(recovery: &budget::Budget, paused: &[Paused]) -> Result<(), budget::BudgetExhausted> {
+    let children = paused
+        .iter()
+        .filter(|p| matches!(p, Paused::Child(_)))
+        .count();
+    recovery.admit_subagents(children)
 }
 
 fn was_sent(log: &Path, sent: &str) -> bool {

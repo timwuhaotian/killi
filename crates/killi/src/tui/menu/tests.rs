@@ -139,8 +139,14 @@ fn subcommands_are_discoverable_and_fuzzy_complete_without_blocking_arguments() 
     let none = |_: &str| Vec::new();
     assert_eq!(
         values(&suggest("/swarm ", &entries, none).unwrap()),
-        ["on", "off"]
+        ["on", "off", "resume"]
     );
+    assert_eq!(
+        values(&suggest("/swarm res", &entries, none).unwrap()),
+        ["resume"]
+    );
+    assert!(suggest("/swarm resume", &entries, none).is_none());
+    assert!(suggest("/swarm resume writing", &entries, none).is_none());
     assert_eq!(
         values(&suggest("/goal ", &entries, none).unwrap()),
         [

@@ -109,8 +109,7 @@ impl App {
                 output,
             } => {
                 if self.swarm.as_ref().is_some_and(|s| s.id == id) {
-                    self.swarm = None;
-                    self.swarm_send_armed = false;
+                    self.end_swarm();
                 }
                 let running = self.take_running(&id);
                 let elapsed = running.as_ref().map(|r| r.started.elapsed());
@@ -324,6 +323,22 @@ impl App {
                 .retain(|r| r.label.as_deref() != Some(label.as_str())),
             _ => {}
         }
+    }
+
+    pub(super) fn end_swarm(&mut self) {
+        self.swarm_send_armed = false;
+        if let Some(mut swarm) = self.swarm.take()
+            && swarm.unfinished()
+            && self.controls.background.borrow().paused_swarm_id() == Some(&swarm.id)
+        {
+            swarm.pause();
+            self.paused_swarms.push(swarm);
+        }
+    }
+
+    pub(super) fn paused_swarm(&self) -> Option<&swarm::Swarm> {
+        let swarm = self.paused_swarms.last()?;
+        (self.controls.background.borrow().paused_swarm_id() == Some(&swarm.id)).then_some(swarm)
     }
 
     fn take_running(&mut self, id: &str) -> Option<Running> {

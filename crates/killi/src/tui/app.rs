@@ -28,6 +28,7 @@ impl App {
             thinking: None,
             running: Vec::new(),
             swarm: None,
+            paused_swarms: Vec::new(),
             todos: Vec::new(),
             todos_expanded: false,
             asking: None,

@@ -133,6 +133,10 @@ impl Crew {
         Some(done)
     }
 
+    pub(in crate::agent) fn limited(&self) -> bool {
+        self.limited.is_some()
+    }
+
     pub(in crate::agent) fn done(&self) -> usize {
         self.outputs.borrow().iter().flatten().count()
     }

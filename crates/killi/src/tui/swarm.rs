@@ -26,12 +26,14 @@ struct Member {
 
     calls: usize,
     doing: String,
+    retry: Option<String>,
 }
 
 pub struct Swarm {
     pub id: String,
     description: String,
     started: Instant,
+    paused_at: Option<Instant>,
     members: Vec<Member>,
 }
 
@@ -40,18 +42,23 @@ impl Swarm {
         let members = items
             .iter()
             .map(|item| Member {
-                item: item.split_whitespace().collect::<Vec<_>>().join(" "),
+                item: text::sanitize_row(item)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 state: State::Queued,
                 started: None,
                 ended: None,
                 calls: 0,
                 doing: String::new(),
+                retry: None,
             })
             .collect();
         Self {
             id,
-            description,
+            description: text::sanitize_row(&description).into_owned(),
             started: Instant::now(),
+            paused_at: None,
             members,
         }
     }
@@ -72,17 +79,18 @@ impl Swarm {
         if let Some(member) = self.members.get_mut(index) {
             member.calls += 1;
             member.doing = tool_text(summary);
+            member.retry = None;
         }
     }
 
     pub fn retry(&mut self, index: usize, attempt: u32, wait: Duration, reason: &str) {
         self.start(index);
         if let Some(member) = self.members.get_mut(index) {
-            member.doing = format!(
+            member.retry = Some(format!(
                 "⚠ retry {attempt} in {} · {}",
                 clock(wait),
-                clip(&gist(reason), 32)
-            );
+                clip(&text::sanitize_row(&gist(reason)), 32)
+            ));
         }
     }
 
@@ -100,8 +108,27 @@ impl Swarm {
         self.members.iter().filter(|m| m.state == state).count()
     }
 
+    pub fn unfinished(&self) -> bool {
+        self.members.iter().any(|m| m.state != State::Done)
+    }
+
+    pub fn pause(&mut self) {
+        let paused_at = *self.paused_at.get_or_insert_with(Instant::now);
+        for member in &mut self.members {
+            if member.state == State::Running {
+                member.ended = Some(paused_at);
+                member.retry = None;
+            }
+        }
+    }
+
     pub fn rows(&self, width: usize, frame: usize, budget: usize) -> Vec<String> {
-        let mut rows = vec![self.header(width, frame)];
+        let active = if self.paused_at.is_some() {
+            'Ⅱ'
+        } else {
+            QUARTER[frame % QUARTER.len()]
+        };
+        let mut rows = vec![self.header(width, active)];
         let mut room = budget.saturating_sub(1);
         let name = self
             .members
@@ -116,11 +143,11 @@ impl Swarm {
             rows.extend(
                 self.members
                     .iter()
-                    .map(|m| member_row(m, width, frame, name)),
+                    .map(|m| member_row(m, width, active, name)),
             );
             return rows;
         }
-        let strip = self.strip(width, frame);
+        let strip = self.strip(width, active);
         room = room.saturating_sub(strip.len());
         rows.extend(strip);
         let working: Vec<&Member> = self
@@ -137,18 +164,21 @@ impl Swarm {
             working
                 .iter()
                 .take(shown)
-                .map(|m| member_row(m, width, frame, name)),
+                .map(|m| member_row(m, width, active, name)),
         );
         if working.len() > shown {
-            rows.push(format!(
-                "  {DIM}… {} more working{RESET}",
-                working.len() - shown
-            ));
+            let status = if self.paused_at.is_some() {
+                "paused"
+            } else {
+                "working"
+            };
+            let more = working.len() - shown;
+            rows.push(fit(&format!("  {DIM}… {more} more {status}{RESET}"), width));
         }
         rows
     }
 
-    fn header(&self, width: usize, frame: usize) -> String {
+    fn header(&self, width: usize, active: char) -> String {
         let (total, running, waiting, failed) = (
             self.members.len(),
             self.count(State::Running),
@@ -158,7 +188,7 @@ impl Swarm {
         let finished = total - running - waiting;
         let counts = |with_waiting: bool| {
             let mut parts = vec![format!("{finished}/{total} done")];
-            if running > 0 {
+            if running > 0 && self.paused_at.is_none() {
                 parts.push(format!("{running} running"));
             }
             if with_waiting && waiting > 0 {
@@ -167,17 +197,20 @@ impl Swarm {
             if failed > 0 {
                 parts.push(format!("{DANGER}{failed} failed{RESET}{DIM}"));
             }
-            parts.push(clock(self.started.elapsed()));
+            let end = self.paused_at.unwrap_or_else(Instant::now);
+            parts.push(clock(end.duration_since(self.started)));
             format!(
                 "{DIM}{}{RESET}",
                 parts.join(&format!(" {FAINT}·{RESET}{DIM} "))
             )
         };
         let meter = banner::bar(finished as f32 / total.max(1) as f32, METER);
-        let lead = format!(
-            "{BOLD}{LAGOON}{}{RESET} {BOLD}{LAGOON}swarm{RESET} ",
-            QUARTER[frame % QUARTER.len()]
-        );
+        let label = if self.paused_at.is_some() {
+            "swarm paused · /swarm resume ·"
+        } else {
+            "swarm"
+        };
+        let lead = format!("{BOLD}{LAGOON}{active}{RESET} {BOLD}{LAGOON}{label}{RESET} ");
         let tails = [
             format!(" {meter} {}", counts(true)),
             format!(" {meter} {}", counts(false)),
@@ -193,6 +226,9 @@ impl Swarm {
         } else {
             &tails[2]
         };
+        if self.paused_at.is_some() && left(tail) < 8 {
+            return fit(&format!("{lead}{}", tail.trim_start()), width);
+        }
         let room = left(tail).max(8);
         fit(
             &format!("{lead}{}{tail}", clip(&self.description, room)),
@@ -200,8 +236,12 @@ impl Swarm {
         )
     }
 
-    fn strip(&self, width: usize, frame: usize) -> Vec<String> {
-        let cells: Vec<String> = self.members.iter().map(|m| glyph(m.state, frame)).collect();
+    fn strip(&self, width: usize, active: char) -> Vec<String> {
+        let cells: Vec<String> = self
+            .members
+            .iter()
+            .map(|m| glyph(m.state, active))
+            .collect();
         cells
             .chunks(width.saturating_sub(4).max(1))
             .take(STRIP_ROWS)
@@ -238,16 +278,16 @@ fn clip_middle(text: &str, max: usize) -> String {
     format!("{head}…{}", tail.iter().rev().collect::<String>())
 }
 
-fn glyph(state: State, frame: usize) -> String {
+fn glyph(state: State, active: char) -> String {
     match state {
         State::Queued => format!("{FAINT}○{RESET}"),
-        State::Running => format!("{BOLD}{LAGOON}{}{RESET}", QUARTER[frame % QUARTER.len()]),
+        State::Running => format!("{BOLD}{LAGOON}{active}{RESET}"),
         State::Done => format!("{LAGOON}✓{RESET}"),
         State::Failed => format!("{BOLD}{DANGER}✗{RESET}"),
     }
 }
 
-fn member_row(member: &Member, width: usize, frame: usize, name: usize) -> String {
+fn member_row(member: &Member, width: usize, active: char, name: usize) -> String {
     let item = clip_middle(&member.item, name);
     let item = format!(
         "{item}{}",
@@ -268,13 +308,14 @@ fn member_row(member: &Member, width: usize, frame: usize, name: usize) -> Strin
             crate::tools::count(member.calls, "call")
         )
     });
-    let doing = if member.state == State::Running && !member.doing.is_empty() {
-        format!("  {DIM}{}{RESET}", member.doing)
+    let action = member.retry.as_ref().unwrap_or(&member.doing);
+    let doing = if member.state == State::Running && !action.is_empty() {
+        format!("  {DIM}{action}{RESET}")
     } else {
         String::new()
     };
     fit(
-        &format!("  {} {item}{stats}{doing}", glyph(member.state, frame)),
+        &format!("  {} {item}{stats}{doing}", glyph(member.state, active)),
         width,
     )
 }
@@ -286,7 +327,7 @@ pub fn finished_row(
     took: Duration,
     width: usize,
 ) -> String {
-    let glyph = glyph(if failed { State::Failed } else { State::Done }, 0);
+    let glyph = glyph(if failed { State::Failed } else { State::Done }, QUARTER[0]);
     let note = format!(
         " {DIM}· {} · {}{RESET}",
         clock(took),
@@ -305,178 +346,4 @@ pub fn finished_row(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn unstyled(line: &str) -> String {
-        let mut out = String::new();
-        let mut chars = line.chars();
-        while let Some(c) = chars.next() {
-            if c == '\x1b' {
-                chars.by_ref().find(char::is_ascii_alphabetic);
-            } else {
-                out.push(c);
-            }
-        }
-        out
-    }
-
-    fn swarm(count: usize) -> Swarm {
-        Swarm::new(
-            "call_1".into(),
-            "Review PRs batch 1".into(),
-            (1..=count).map(|n| format!("PR {}", 1500 + n)).collect(),
-        )
-    }
-
-    #[test]
-    fn header_counts_what_has_started_finished_and_failed() {
-        let mut s = swarm(5);
-        assert!(unstyled(&s.rows(100, 0, 12)[0]).contains("0/5 done · 5 queued"));
-        s.call(0, "bash cargo test");
-        s.call(1, "read src/lib.rs");
-        s.call(2, "grep -n x");
-        s.finish(0, false);
-        s.finish(1, true);
-        let header = unstyled(&s.rows(100, 0, 12)[0]);
-        assert!(
-            header.contains("2/5 done · 1 running · 2 queued · 1 failed"),
-            "{header}"
-        );
-        assert!(header.contains("swarm Review PRs batch 1"), "{header}");
-        let narrower = unstyled(&s.rows(80, 0, 12)[0]);
-        assert!(
-            narrower.contains("swarm Review PRs batch 1")
-                && narrower.contains("2/5 done · 1 running · 1 failed"),
-            "{narrower}"
-        );
-    }
-
-    #[test]
-    fn every_subagent_has_a_row_with_its_state_and_work() {
-        let mut s = swarm(4);
-        s.call(0, "bash cargo test");
-        s.call(0, "bash npm run build");
-        s.call(1, "read src/lib.rs");
-        s.finish(1, false);
-        let rows: Vec<String> = s.rows(80, 0, 12).iter().map(|r| unstyled(r)).collect();
-        assert_eq!(rows.len(), 5);
-        assert!(
-            rows[1].starts_with("  ◐ PR 1501")
-                && rows[1].contains("2 calls")
-                && rows[1].ends_with("$ npm run build"),
-            "{}",
-            rows[1]
-        );
-        assert!(
-            rows[2].starts_with("  ✓ PR 1502")
-                && rows[2].contains("1 call")
-                && !rows[2].contains("read"),
-            "{}",
-            rows[2]
-        );
-        assert!(
-            rows[3].starts_with("  ○ PR 1503") && !rows[3].contains("call"),
-            "{}",
-            rows[3]
-        );
-    }
-
-    #[test]
-    fn a_waiting_member_shows_the_retry_it_waits_on() {
-        let mut s = swarm(3);
-        s.call(0, "read src/lib.rs");
-        s.retry(
-            0,
-            2,
-            Duration::from_secs(32),
-            "HTTP 429 Too Many Requests: {\"error\":{\"message\":\"slow down\"}}",
-        );
-        for width in [118, 80, 60] {
-            let rows: Vec<String> = s.rows(width, 0, 12).iter().map(|r| unstyled(r)).collect();
-            assert!(rows[1].contains("⚠ retry 2 in 32s"), "{width}: {}", rows[1]);
-            assert!(text::width(&rows[1]) <= width, "{width}: {}", rows[1]);
-        }
-
-        let row = unstyled(&s.rows(118, 0, 12)[1]);
-        assert!(
-            row.contains("⚠ retry 2 in 32s · HTTP 429: slow down"),
-            "{row}"
-        );
-
-        s.call(0, "bash make");
-        let row = unstyled(&s.rows(100, 0, 12)[1]);
-        assert!(row.contains("$ make") && !row.contains("retry"), "{row}");
-    }
-
-    #[test]
-    fn a_big_swarm_is_a_strip_and_the_working_rows_within_the_budget() {
-        let mut s = swarm(128);
-        for n in 0..20 {
-            s.call(n, "bash make");
-            if n < 6 {
-                s.finish(n, false);
-            }
-        }
-        for width in [118, 80, 60] {
-            let rows = s.rows(width, 1, 12);
-            assert!(rows.len() <= 12, "{width}: {} rows", rows.len());
-            assert!(rows.iter().all(|r| text::width(r) <= width), "{width}");
-            let strip: usize = rows[1..]
-                .iter()
-                .map(|r| unstyled(r))
-                .take_while(|r| !r.contains(" call"))
-                .map(|r| r.trim().chars().count())
-                .sum();
-            assert_eq!(strip, 128.min((width - 4) * STRIP_ROWS), "{width}");
-            let last = unstyled(rows.last().unwrap());
-            assert!(last.contains("more working"), "{width}: {last}");
-        }
-    }
-
-    #[test]
-    fn the_header_keeps_its_count_in_a_narrow_window() {
-        let mut s = swarm(30);
-        s.call(0, "bash make");
-        s.finish(0, true);
-        let header = unstyled(&s.rows(60, 0, 8)[0]);
-        assert!(
-            text::width(&header) <= 60 && header.contains("1/30 done"),
-            "{header}"
-        );
-    }
-
-    #[test]
-    fn a_long_name_keeps_its_end() {
-        assert_eq!(
-            clip_middle("packages/service-09", 19),
-            "packages/service-09"
-        );
-        let cut = clip_middle("packages/service-09", 12);
-        assert!(
-            text::width(&cut) <= 12 && cut.contains('…') && cut.ends_with("e-09"),
-            "{cut}"
-        );
-        assert!(text::width(&clip_middle("日本語のとても長い名前です", 9)) <= 9);
-    }
-
-    #[test]
-    fn a_subagent_leaves_one_line_when_it_ends() {
-        let row = unstyled(&finished_row(
-            "PR 1581",
-            false,
-            12,
-            Duration::from_secs(182),
-            80,
-        ));
-        assert_eq!(row, "  ↳ ✓ PR 1581 · 3m02s · 12 calls");
-        let row = unstyled(&finished_row(
-            "PR 1594",
-            true,
-            1,
-            Duration::from_secs(5),
-            80,
-        ));
-        assert_eq!(row, "  ↳ ✗ PR 1594 failed · 5s · 1 call");
-    }
-}
+mod tests;

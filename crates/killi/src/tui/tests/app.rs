@@ -553,10 +553,16 @@ fn the_model_picker_explains_when_the_filter_hides_every_keyed_model() {
 #[test]
 fn the_swarm_argument_menu_offers_modes_and_parallel_counts() {
     let mut app = test_app();
+    app.entries.push(Entry {
+        name: "swarm".into(),
+        aliases: Vec::new(),
+        description: String::new(),
+    });
     app.editor.insert("/swarm ");
     let menu = app.suggestions().expect("swarm arguments");
     let values: Vec<&str> = menu.items.iter().map(|item| item.value.as_str()).collect();
     assert!(values.contains(&"on") && values.contains(&"off"));
+    assert!(values.contains(&"resume"), "{values:?}");
     assert!(values.contains(&"parallel 8"), "{values:?}");
 }
 

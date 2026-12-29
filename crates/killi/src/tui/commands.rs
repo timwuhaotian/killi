@@ -214,7 +214,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         name: "swarm",
         aliases: &[],
-        args: "[task|on|off|parallel <n>]",
+        args: "[task|on|off|resume|parallel <n>]",
         about: "Swarm mode: split work across many subagents",
     },
     Command {

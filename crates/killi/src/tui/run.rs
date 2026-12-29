@@ -211,6 +211,20 @@ pub(super) async fn handle_command(
         "schedule" => schedule::command(app, agent, keys, rx, arg).await?,
         "goal" => goal_command(app, agent, arg),
         "memory" | "remember" => memory_command(app, agent, command, arg),
+        "swarm" if arg == "resume" => match (app.paused_swarm().is_some(), agent.resume_swarm()) {
+            (visible, Ok(id)) => {
+                if visible {
+                    app.paused_swarms.pop();
+                }
+                app.wakes = 0;
+                app.wake_held = false;
+                app.live_tasks();
+                app.notice(&format!(
+                    "Resuming unfinished swarm items as background task {id}."
+                ));
+            }
+            (_, Err(e)) => app.error_from("/swarm resume", &e),
+        },
         "swarm"
             if arg
                 .split_whitespace()

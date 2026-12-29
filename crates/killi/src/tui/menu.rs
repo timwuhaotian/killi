@@ -87,7 +87,11 @@ fn subcommands(name: &str) -> &'static [(&'static str, &'static str)] {
             ("en-US", "Listen in English"),
             ("zh-CN", "Listen in Mandarin Chinese"),
         ],
-        "swarm" => &[("on", "Enable swarm mode"), ("off", "Disable swarm mode")],
+        "swarm" => &[
+            ("on", "Enable swarm mode"),
+            ("off", "Disable swarm mode"),
+            ("resume", "Resume unfinished swarm items"),
+        ],
         "goal" => &[
             ("edit", "Replace the goal text"),
             (

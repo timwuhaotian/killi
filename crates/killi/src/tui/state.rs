@@ -189,6 +189,7 @@ pub(super) struct App {
     pub(super) running: Vec<Running>,
 
     pub(super) swarm: Option<swarm::Swarm>,
+    pub(super) paused_swarms: Vec<swarm::Swarm>,
     pub(super) todos: Vec<Todo>,
 
     pub(super) todos_expanded: bool,
