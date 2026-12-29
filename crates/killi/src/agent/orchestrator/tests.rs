@@ -1,6 +1,8 @@
 use super::*;
 use crate::agent::tests::{idle_agent, ok, recording_stub, sse, test_client_at};
 
+mod output;
+
 fn billed(text: &str, prompt: u64) -> String {
     format!(
         "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":{prompt},\"completion_tokens\":5}}}}\n\ndata: [DONE]\n\n"
@@ -76,6 +78,7 @@ fn only_a_bare_done_counts_as_done() {
     assert!(done("Done!"));
     assert!(!done("Done means finished, but first run the tests."));
     assert!(!done("The work is done."));
+    assert!(!done("DONE\nCorrect the test result first."));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -366,6 +369,7 @@ async fn esc_while_the_orchestrator_plans_still_takes_the_prompt_back() {
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let strong = format!("http://{}", silent.local_addr().unwrap());
     let (sink, _) = notes();
+    let original = sink.clone();
     let mut agent = orchestrated(
         "orchestrator-retract",
         "http://127.0.0.1:1",
@@ -380,6 +384,7 @@ async fn esc_while_the_orchestrator_plans_still_takes_the_prompt_back() {
         agent.retract().unwrap(),
         "no token came yet, so the prompt goes back"
     );
+    assert!(Rc::ptr_eq(&agent.sink, &original));
     assert!(!agent.messages.iter().any(|m| m["content"] == "fix it"));
 }
 

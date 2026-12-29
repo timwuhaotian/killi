@@ -5,6 +5,14 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+- Fresh subagents and swarms can use `worker_model` and `worker_effort`. Both are optional. Forks still inherit the parent’s model and effort.
+- `agent_swarm` accepts `shared_context` for common findings. Long reports keep both ends so the parent can see final status lines.
+- Background reports and their delivery records are saved together. Compaction links to omitted user requests and no longer replays requests invented in summaries.
+- Advisor-reviewed `-p` and `--json` runs return the corrected answer without rejected drafts. Interactive streaming is unchanged.
+- `grep` supports `offset` and returns continuation offsets. Large MCP listings are paged; `schema` inspects a tool by exact name without running it.
+- Anthropic retries preserve block order after a rejected thinking signature. Sibling skill commands share one copy of their parent instructions per prompt.
+- Capability tests require successful tool and verifier exits. Reports include tokens and requests per accepted task on matched runs.
+
 ## 0.17.8 — 2026-12-29
 
 - Correct Apple silicon binary architecture validation during release builds.

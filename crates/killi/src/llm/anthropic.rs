@@ -342,23 +342,33 @@ fn assistant_blocks(
     dropped: &HashSet<String>,
 ) -> Vec<Value> {
     let items = message["reasoning_items"].as_array();
-    let thoughts: Vec<&Value> = items
-        .into_iter()
-        .flatten()
-        .filter(|item| replayable_thought(item, claude, dropped))
-        .collect();
+    let mut thought_slots = Vec::new();
+    for item in items.into_iter().flatten() {
+        let replay = match item["type"].as_str() {
+            Some("redacted_thinking") => true,
+            Some("thinking") => {
+                !claude
+                    || item
+                        .get("signature")
+                        .is_some_and(|s| !dropped.contains(s.as_str().unwrap_or("")))
+            }
+            _ => continue,
+        };
+        thought_slots.push(replay.then_some(item));
+    }
     let calls: Vec<&Value> = message["tool_calls"]
         .as_array()
         .into_iter()
         .flatten()
         .collect();
     let content = message["content"].as_str().unwrap_or_default();
-    if let Some(blocks) = ordered_blocks(items, &thoughts, &calls, content, tool_names) {
+    if let Some(blocks) = ordered_blocks(items, &thought_slots, &calls, content, tool_names) {
         return blocks;
     }
-    let mut blocks: Vec<Value> = thoughts
-        .iter()
-        .map(|item| without_block_order(item))
+    let mut blocks: Vec<Value> = thought_slots
+        .into_iter()
+        .flatten()
+        .map(without_block_order)
         .collect();
 
     if blocks.is_empty()
@@ -377,22 +387,9 @@ fn assistant_blocks(
     blocks
 }
 
-fn replayable_thought(item: &Value, claude: bool, dropped: &HashSet<String>) -> bool {
-    match item["type"].as_str() {
-        Some("redacted_thinking") => true,
-        Some("thinking") => {
-            !claude
-                || item
-                    .get("signature")
-                    .is_some_and(|s| !dropped.contains(s.as_str().unwrap_or("")))
-        }
-        _ => false,
-    }
-}
-
 fn ordered_blocks(
     items: Option<&Vec<Value>>,
-    thoughts: &[&Value],
+    thought_slots: &[Option<&Value>],
     calls: &[&Value],
     content: &str,
     tool_names: &BTreeMap<String, String>,
@@ -416,7 +413,7 @@ fn ordered_blocks(
         .collect::<Option<_>>()?;
     let count = |kind: &str| kinds.iter().filter(|seen| **seen == kind).count();
     let text_blocks = count("text");
-    if count("thinking") != thoughts.len()
+    if count("thinking") != thought_slots.len()
         || count("tool_use") != calls.len()
         || lengths.len() != text_blocks
         || text_blocks > 0 && lengths.iter().sum::<usize>() != content.chars().count()
@@ -435,13 +432,17 @@ fn ordered_blocks(
         slices.push(head);
         rest = tail;
     }
-    let mut thoughts = thoughts.iter();
+    let mut thoughts = thought_slots.iter();
     let mut calls = calls.iter();
     let mut slices = slices.into_iter();
     let mut blocks = Vec::with_capacity(kinds.len());
     for kind in kinds {
         match kind {
-            "thinking" => blocks.push(without_block_order(thoughts.next()?)),
+            "thinking" => {
+                if let Some(item) = thoughts.next()? {
+                    blocks.push(without_block_order(item));
+                }
+            }
             "text" => {
                 let slice = slices.next()?;
                 if !slice.trim().is_empty() {

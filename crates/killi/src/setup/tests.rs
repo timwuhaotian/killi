@@ -155,7 +155,7 @@ fn reload_picks_up_skills_and_instructions_added_mid_session() {
 
     write_skill(&root, "second");
     std::fs::write(root.join("AGENTS.md"), "Always say hello.").unwrap();
-    setup.refresh(fresh_config());
+    setup.refresh(fresh_config()).unwrap();
 
     assert!(
         setup.prompt.text.contains("first, second"),
@@ -221,7 +221,7 @@ fn search_settings_follow_web_search_config_and_reload() {
         api_key: Some("k".into()),
         ..Default::default()
     };
-    setup.refresh(config);
+    setup.refresh(config).unwrap();
     assert_eq!(
         setup.settings.search.provider, "tavily",
         "/reload re-derives the re-read config"
@@ -460,7 +460,7 @@ fn reload_without_the_skill_tool_keeps_skills_out_of_the_prompt() {
     let mut setup = setup(&root, Vec::new());
 
     write_skill(&root, "late");
-    setup.refresh(fresh_config());
+    setup.refresh(fresh_config()).unwrap();
 
     assert!(!setup.prompt.text.contains("# Skills"));
     assert!(setup.skill_prompt("late", "").is_some());

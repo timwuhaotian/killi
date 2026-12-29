@@ -392,6 +392,7 @@ pub struct Settings {
     pub swarm_parallel: usize,
 
     pub subagent_timeout: Duration,
+    pub(crate) worker: Worker,
     pub search: crate::tools::SearchSettings,
     pub skills: Skills,
     pub hooks: Rc<HooksConfig>,

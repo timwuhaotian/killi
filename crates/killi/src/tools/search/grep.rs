@@ -10,29 +10,21 @@ enum Mode {
     Count,
 }
 
-fn match_ranges(regex: &Regex, text: &str, lines: &[&str], multiline: bool) -> Vec<(usize, usize)> {
-    if !multiline {
-        return lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| regex.is_match(line))
-            .map(|(n, _)| (n, n))
-            .collect();
-    }
+fn match_ranges(
+    regex: &Regex,
+    text: &str,
+    last_line: usize,
+) -> impl Iterator<Item = (usize, usize)> {
     let mut starts = vec![0];
     starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-    let line_of = |offset: usize| starts.partition_point(|&s| s <= offset).saturating_sub(1);
-    regex
-        .find_iter(text)
-        .map(|m| {
-            let last_line = lines.len().saturating_sub(1);
-            let first = line_of(m.start()).min(last_line);
-            (
-                first,
-                line_of(m.end().saturating_sub(1).max(m.start())).clamp(first, last_line),
-            )
-        })
-        .collect()
+    let line_of = move |offset: usize| starts.partition_point(|&s| s <= offset).saturating_sub(1);
+    regex.find_iter(text).map(move |m| {
+        let first = line_of(m.start()).min(last_line);
+        (
+            first,
+            line_of(m.end().saturating_sub(1).max(m.start())).clamp(first, last_line),
+        )
+    })
 }
 
 #[derive(Default)]
@@ -114,27 +106,22 @@ impl PreviousLine {
     }
 }
 
-struct Pending {
-    from: usize,
-    to: usize,
-    block: Block,
-}
-
 struct Block {
     text: String,
     named: bool,
 }
 
 impl Block {
-    fn new() -> Self {
-        Block {
-            text: String::new(),
-            named: false,
+    fn new(first: usize, context: usize, printed: Option<usize>) -> Self {
+        let from = first.saturating_sub(context);
+        let mut text = String::new();
+        if context > 0 && printed.is_some_and(|p| from > p + 1) {
+            text.push_str("--\n");
         }
-    }
-
-    fn separator(&mut self) {
-        self.text.push_str("--\n");
+        Self {
+            text,
+            named: printed.is_some_and(|p| from <= p),
+        }
     }
 
     fn line(&mut self, path: &str, line: &PreviousLine) {
@@ -147,143 +134,104 @@ impl Block {
             let _ = writeln!(self.text, "{path}{sep}{number}{sep} {}", line.text);
         }
     }
-
-    fn flush(&mut self, out: &mut String) -> Result<(), Stop> {
-        if out.len() + self.text.len() > MAX_BYTES {
-            for line in self.text.split_inclusive('\n') {
-                if out.len() + line.len() > MAX_BYTES {
-                    break;
-                }
-                out.push_str(line);
-            }
-            return Err(Stop::Bytes);
-        }
-        out.push_str(&self.text);
-        self.text.clear();
-        Ok(())
-    }
 }
 
-fn flush_pending(pending: &mut Option<Pending>, out: &mut String) -> Result<(), Stop> {
-    let Some(mut chunk) = pending.take() else {
-        return Ok(());
-    };
-    chunk.block.flush(out)
+fn multiline_content(
+    text: &str,
+    regex: &Regex,
+    context: usize,
+    path: &str,
+    page: &mut Page,
+) -> Result<(), Stop> {
+    let mut printed = None;
+    let mut start = 0;
+    let lines: Vec<_> = text.lines().collect();
+    let mut ranges = match_ranges(regex, text, lines.len() - 1).peekable();
+    while let Some((first, last)) = ranges.next() {
+        let selected = page.select()?;
+        let next = ranges.peek().map_or(lines.len(), |r| r.0);
+        let context_end = (last + context + 1).min(next);
+        if !selected {
+            start = context_end;
+            continue;
+        }
+        let end = context_end.max(last + 1);
+        let mut chunk = Block::new(first, context, printed);
+        let from = first.saturating_sub(context).max(start);
+        for (number, text) in lines.iter().enumerate().take(end).skip(from) {
+            let line = PreviousLine::new(
+                number,
+                (*text).to_string(),
+                (first..=last).contains(&number),
+            );
+            chunk.line(path, &line);
+            if chunk.text.len() > MAX_BYTES {
+                break;
+            }
+        }
+        page.emit(&chunk.text)?;
+        start = end;
+        printed = Some(last + context);
+    }
+    Ok(())
 }
 
 pub(super) fn stream_content(
     reader: &mut impl BufRead,
     regex: &Regex,
     context: usize,
-    limit: usize,
     path: &str,
-    out: &mut String,
-    matches: &mut usize,
+    page: &mut Page,
 ) -> io::Result<FileResult> {
     let mut buf = Vec::new();
-    let mut previous: VecDeque<PreviousLine> = VecDeque::new();
-    let mut pending: Option<Pending> = None;
-    let mut printed: Option<usize> = None;
+    let mut previous = VecDeque::new();
+    let mut pending: Option<Block> = None;
+    let mut printed = None;
+    let mut through = None;
     let mut number = 0;
-    let mut stop_after_pending = false;
-    let mut stop = None;
-    while !stop_after_pending || pending.is_some() {
+    let stop = loop {
         let Some(text) = next_line(reader, &mut buf)? else {
-            break;
+            break pending.and_then(|chunk| page.emit(&chunk.text).err());
         };
         let matched = regex.is_match(&text);
-
-        let in_pending = pending.as_ref().is_some_and(|chunk| {
-            (chunk.from..=chunk.to).contains(&number)
-                || (matched && number.saturating_sub(context) <= chunk.to)
-        });
-        let need_line = matched || in_pending || context > 0;
-        if need_line {
-            let line = PreviousLine::new(number, text.into_owned(), matched);
-            if matched && !stop_after_pending {
-                if *matches == limit {
-                    if let Some(chunk) = pending.as_mut() {
-                        if in_pending {
-                            chunk.block.line(path, &line);
-                        }
-                        stop_after_pending = true;
-                    } else {
-                        stop = Some(Stop::Limit);
-                        break;
-                    }
-                } else {
-                    *matches += 1;
-
-                    let joins = pending
-                        .as_ref()
-                        .is_some_and(|chunk| number.saturating_sub(context) <= chunk.to);
-                    if joins {
-                        let Some(chunk) = pending.as_mut() else {
-                            unreachable!()
-                        };
-                        for prev in previous.iter().filter(|prev| prev.number > chunk.to) {
-                            chunk.block.line(path, prev);
-                        }
-                        chunk.block.line(path, &line);
-                        chunk.to = chunk.to.max(number + context);
-                        printed = Some(printed.map_or(chunk.to, |p| p.max(chunk.to)));
-                    } else {
-                        if let Err(failed) = flush_pending(&mut pending, out) {
-                            stop = Some(failed);
-                            break;
-                        }
-                        let from = number
-                            .saturating_sub(context)
-                            .max(printed.map_or(0, |p| p + 1));
-                        let to = number + context;
-                        let mut chunk = Block::new();
-                        if context > 0 && printed.is_some_and(|p| from > p + 1) && from <= to {
-                            chunk.separator();
-                        }
-                        for prev in previous.iter().filter(|prev| prev.number >= from) {
-                            chunk.line(path, prev);
-                        }
-                        if from <= number {
-                            chunk.line(path, &line);
-                        }
-                        printed = Some(printed.map_or(to, |p| p.max(to)));
-                        if from <= to {
-                            pending = Some(Pending {
-                                from,
-                                to,
-                                block: chunk,
-                            });
-                        }
-                    }
-                }
-            } else if in_pending && let Some(chunk) = pending.as_mut() {
-                chunk.block.line(path, &line);
+        if matched {
+            if let Some(chunk) = pending.take()
+                && let Err(stop) = page.emit(&chunk.text)
+            {
+                break Some(stop);
             }
-            if context > 0 {
-                previous.push_back(line);
-                if previous.len() > context {
-                    previous.pop_front();
+            through = Some(number + context);
+            match page.select() {
+                Err(stop) => break Some(stop),
+                Ok(false) => previous.clear(),
+                Ok(true) => {
+                    let mut chunk = Block::new(number, context, printed);
+                    for line in previous.drain(..) {
+                        chunk.line(path, &line);
+                    }
+                    chunk.line(path, &PreviousLine::new(number, text.into_owned(), true));
+                    printed = through;
+                    pending = Some(chunk);
                 }
+            }
+        } else if through.is_some_and(|end| number <= end) {
+            if let Some(chunk) = pending.as_mut() {
+                chunk.line(path, &PreviousLine::new(number, text.into_owned(), false));
+            }
+        } else if context > 0 {
+            previous.push_back(PreviousLine::new(number, text.into_owned(), false));
+            if previous.len() > context {
+                previous.pop_front();
             }
         }
-
-        if pending
-            .as_ref()
-            .is_some_and(|chunk| !matched && number > chunk.to)
-            && let Err(failed) = flush_pending(&mut pending, out)
+        if through == Some(number)
+            && let Some(chunk) = pending.take()
+            && let Err(stop) = page.emit(&chunk.text)
         {
-            return Ok(FileResult {
-                matches: 0,
-                stop: Some(failed),
-            });
+            break Some(stop);
         }
         number += 1;
-    }
-    if let Err(failed) = flush_pending(&mut pending, out) {
-        stop = Some(failed);
-    } else if stop_after_pending {
-        stop = Some(Stop::Limit);
-    }
+    };
     Ok(FileResult { matches: 0, stop })
 }
 
@@ -308,13 +256,64 @@ fn stream_matches(
     })
 }
 
-fn stop_note(stop: Stop, limit: usize) -> String {
-    match stop {
-        Stop::Limit => format!(
-            "{limit} matches limit reached; use limit={} for more or refine the pattern.",
-            limit * 2
-        ),
-        Stop::Bytes => "50KB limit reached; refine the pattern or path.".into(),
+pub(super) struct Page {
+    skip: u64,
+    limit: usize,
+    pub(super) shown: usize,
+    pub(super) out: String,
+    truncated: bool,
+}
+
+impl Page {
+    pub(super) fn new(skip: u64, limit: usize) -> Self {
+        Self {
+            skip,
+            limit,
+            shown: 0,
+            out: String::new(),
+            truncated: false,
+        }
+    }
+
+    fn select(&mut self) -> Result<bool, Stop> {
+        if self.skip > 0 {
+            self.skip -= 1;
+            return Ok(false);
+        }
+        if self.truncated {
+            return Err(Stop::Bytes);
+        }
+        if self.shown == self.limit {
+            return Err(Stop::Limit);
+        }
+        Ok(true)
+    }
+
+    fn emit(&mut self, text: &str) -> Result<(), Stop> {
+        if self.out.len() + text.len() > MAX_BYTES {
+            if self.shown != 0 {
+                return Err(Stop::Bytes);
+            }
+            let prefix = truncate(text, MAX_BYTES);
+            let end = prefix.rfind('\n').map_or(prefix.len(), |i| i + 1);
+            self.out.push_str(&prefix[..end]);
+            self.truncated = true;
+        } else {
+            self.out.push_str(text);
+        }
+        self.shown += 1;
+        Ok(())
+    }
+
+    fn file(&mut self, mode: &Mode, path: &str, count: usize) -> Result<(), Stop> {
+        if count == 0 || !self.select()? {
+            return Ok(());
+        }
+        if *mode == Mode::Files {
+            self.emit(&format!("{path}\n"))
+        } else {
+            self.emit(&format!("{path}:{count}\n"))
+        }
     }
 }
 
@@ -345,16 +344,16 @@ pub(super) fn grep_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
         Err(message) => return Output::error(message),
     };
 
-    let mut out = String::new();
-    let mut matches = 0;
-    let mut files = 0;
+    let offset = super::uint(args, "offset").unwrap_or(0);
+    let mut page = Page::new(offset, limit);
+    let mut stopped = None;
     let mut notes = Vec::new();
     let mut errors = SearchErrors::default();
     let mut skipped = SkippedLarge::default();
     let mut scanned_files = 0;
     let mut scanned_bytes = 0_u64;
     let mut scan_limited = false;
-    'files: for entry in walk {
+    for entry in walk {
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -403,57 +402,22 @@ pub(super) fn grep_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
                 continue;
             }
             let text = String::from_utf8_lossy(&bytes);
-            let lines: Vec<&str> = text.lines().collect();
-            let ranges = match_ranges(&regex, &text, &lines, true);
-            if ranges.is_empty() || lines.is_empty() {
+            if text.is_empty() {
                 continue;
             }
-            if mode != Mode::Content {
-                if files == limit {
-                    notes.push(format!(
-                        "{limit} files limit reached; use limit={} for more or refine the pattern.",
-                        limit * 2
-                    ));
-                    break;
-                }
-                files += 1;
-                matches += ranges.len();
-                out.push_str(&if mode == Mode::Files {
-                    format!("{shown_path}\n")
+            let result = if mode == Mode::Content {
+                multiline_content(&text, &regex, context, &shown_path, &mut page)
+            } else {
+                let count = if mode == Mode::Files {
+                    usize::from(regex.is_match(&text))
                 } else {
-                    format!("{shown_path}:{}\n", ranges.len())
-                });
-                continue;
-            }
-            let mut is_match = vec![false; lines.len()];
-            for &(first, last) in &ranges {
-                is_match[first..=last.min(lines.len().saturating_sub(1))].fill(true);
-            }
-            let mut printed: Option<usize> = None;
-            for &(first, last) in &ranges {
-                if matches == limit {
-                    notes.push(stop_note(Stop::Limit, limit));
-                    break 'files;
-                }
-                matches += 1;
-                let from = first
-                    .saturating_sub(context)
-                    .max(printed.map_or(0, |p| p + 1));
-                let to = (last + context).min(lines.len().saturating_sub(1));
-                let mut chunk = Block::new();
-                if context > 0 && printed.is_some_and(|p| from > p + 1) && from <= to {
-                    chunk.separator();
-                }
-                for n in from..=to {
-                    let line = PreviousLine::new(n, lines[n].to_string(), is_match[n]);
-                    chunk.line(&shown_path, &line);
-                }
-                if out.len() + chunk.text.len() > MAX_BYTES {
-                    notes.push(stop_note(Stop::Bytes, limit));
-                    break 'files;
-                }
-                out.push_str(&chunk.text);
-                printed = Some(printed.map_or(to, |p| p.max(to)));
+                    regex.find_iter(&text).count()
+                };
+                page.file(&mode, &shown_path, count)
+            };
+            if let Err(stop) = result {
+                stopped = Some(stop);
+                break;
             }
             continue;
         }
@@ -466,15 +430,7 @@ pub(super) fn grep_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
             }
         };
         let result = if mode == Mode::Content {
-            stream_content(
-                &mut reader,
-                &regex,
-                context,
-                limit,
-                &shown_path,
-                &mut out,
-                &mut matches,
-            )
+            stream_content(&mut reader, &regex, context, &shown_path, &mut page)
         } else {
             stream_matches(&mut reader, &regex, mode == Mode::Files)
         };
@@ -486,28 +442,31 @@ pub(super) fn grep_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
             }
         };
         if let Some(stop) = result.stop {
-            notes.push(stop_note(stop, limit));
+            stopped = Some(stop);
             break;
         }
-        if mode != Mode::Content {
-            if result.matches == 0 {
-                continue;
-            }
-            if files == limit {
-                notes.push(format!(
-                    "{limit} files limit reached; use limit={} for more or refine the pattern.",
-                    limit * 2
-                ));
-                break;
-            }
-            files += 1;
-            matches += result.matches;
-            out.push_str(&if mode == Mode::Files {
-                format!("{shown_path}\n")
-            } else {
-                format!("{shown_path}:{}\n", result.matches)
-            });
+        if mode != Mode::Content
+            && let Err(stop) = page.file(&mode, &shown_path, result.matches)
+        {
+            stopped = Some(stop);
+            break;
         }
+    }
+    let shown = page.shown;
+    let mut out = page.out;
+    if let Some(stop) = stopped {
+        let cap = match stop {
+            Stop::Limit if mode == Mode::Content => format!("{limit} matches"),
+            Stop::Limit => format!("{limit} files"),
+            Stop::Bytes => "50KB".into(),
+        };
+        notes.push(format!(
+            "{cap} limit reached. Use offset={} to continue.",
+            offset + shown as u64
+        ));
+    }
+    if page.truncated {
+        notes.push("One match exceeded 50KB and was truncated; use read for its full text.".into());
     }
     if scan_limited {
         notes.push(format!("Search incomplete: internal scan work limit reached ({MAX_SCAN_FILES} files or 1GiB); narrow the pattern or path."));
@@ -519,7 +478,7 @@ pub(super) fn grep_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
         notes.push(note);
     }
     let incomplete = scan_limited || errors.count > 0 || skipped.count > 0;
-    if matches == 0 {
+    if shown == 0 {
         let mut text = "No matches found.".to_string();
         if !notes.is_empty() {
             text.push_str(&format!("\n[{}]", notes.join(" ")));
@@ -534,8 +493,8 @@ pub(super) fn grep_blocking(cwd: &Path, root: &Path, args: &Value) -> Output {
         out.push_str(&format!("[{}]", notes.join(" ")));
     }
     let brief = match mode {
-        Mode::Content => format!("{matches} match{}", if matches == 1 { "" } else { "es" }),
-        _ => format!("{files} file{}", if files == 1 { "" } else { "s" }),
+        Mode::Content => format!("{shown} match{}", if shown == 1 { "" } else { "es" }),
+        _ => format!("{shown} file{}", if shown == 1 { "" } else { "s" }),
     };
     Output::ok(out.trim_end().to_string()).brief(brief)
 }

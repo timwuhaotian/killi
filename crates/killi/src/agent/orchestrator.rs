@@ -25,18 +25,53 @@ impl Stage {
 }
 
 fn done(text: &str) -> bool {
-    let first = text.trim().lines().next().unwrap_or_default().trim();
-    first
+    text.trim()
         .trim_end_matches(['.', '!', '。', '！', ' '])
         .eq_ignore_ascii_case("done")
 }
 
+struct ReviewedTurn<'a> {
+    agent: &'a mut Agent,
+    sink: Sink,
+}
+
+impl Drop for ReviewedTurn<'_> {
+    fn drop(&mut self) {
+        self.agent.sink = self.sink.clone();
+    }
+}
+
 impl Agent {
-    pub(super) async fn orchestrate(&mut self, stage: Stage) -> Option<String> {
+    pub(super) fn orchestrator_client(&self) -> Option<&Rc<Client>> {
         if self.depth > 0 || self.settings.peer_task || !self.settings.orchestrator {
             return None;
         }
-        let advisor = self.advisor.clone()?;
+        self.advisor.as_ref()
+    }
+
+    pub(super) async fn run_reviewed(
+        &mut self,
+        user: &str,
+        images: &[Image],
+    ) -> Result<(String, Stop)> {
+        let sink = self.sink.clone();
+        let progress: Sink = Rc::new(move |event| {
+            if !matches!(event, Event::Text(_) | Event::Settled) {
+                sink(event);
+            }
+        });
+        let sink = std::mem::replace(&mut self.sink, progress);
+        let turn = ReviewedTurn { agent: self, sink };
+        let (text, stop) = turn.agent.run_bounded(user, images, true).await?;
+        if !text.is_empty() {
+            (turn.sink)(Event::Text(text.clone()));
+            (turn.sink)(Event::Settled);
+        }
+        Ok((text, stop))
+    }
+
+    pub(super) async fn orchestrate(&mut self, stage: Stage) -> Option<String> {
+        let advisor = self.orchestrator_client()?.clone();
         let alias = advisor.model.alias.clone();
         if let Some(window) = advisor.model.context_window
             && self.stats.context > window
@@ -118,8 +153,13 @@ impl Agent {
             text: text.clone(),
             took,
         });
+        let revision = if stage == Stage::Review {
+            " When you finish, give the user a complete corrected answer that replaces your previous draft, not just the changes."
+        } else {
+            ""
+        };
         Some(format!(
-            "<system-reminder>From the orchestrator ({alias}), a stronger model that read this conversation and can't run tools. Follow it where it fits the user's request; you still decide.\n\n{}</system-reminder>",
+            "<system-reminder>From the orchestrator ({alias}), a stronger model that read this conversation and can't run tools. Follow it where it fits the user's request; you still decide.{revision}\n\n{}</system-reminder>",
             neutralize_reminder_tags(&text)
         ))
     }

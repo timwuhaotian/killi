@@ -126,7 +126,7 @@ impl Skills {
         })
     }
 
-    fn content(skill: &Skill) -> Option<String> {
+    fn content(skill: &Skill, include_parent: bool) -> Option<String> {
         if let Some(text) = skill.builtin {
             return Some(format!(
                 "<skill name=\"{}\">\n{}\n</skill>",
@@ -136,7 +136,14 @@ impl Skills {
         }
         let text = fs::read_to_string(&skill.path).ok()?;
         if let Some(parent) = &skill.parent {
-            let parent_text = fs::read_to_string(&parent.path).ok()?;
+            let parent_text = if include_parent {
+                fs::read_to_string(&parent.path).ok()?
+            } else {
+                format!(
+                    "Apply the `{}` instructions above to this playbook.",
+                    parent.name
+                )
+            };
             let folder = parent.path.parent().unwrap_or(Path::new("."));
             let playbook = skill.path.strip_prefix(folder).unwrap_or(&skill.path);
             return Some(format!(
@@ -160,7 +167,7 @@ impl Skills {
 
     pub fn run(&self, args: &Value) -> Output {
         if let Some(name) = args["name"].as_str().filter(|n| !n.is_empty()) {
-            return match self.find(name).and_then(Skills::content) {
+            return match self.find(name).and_then(|skill| Self::content(skill, true)) {
                 Some(text) => Output::ok(text).brief("loaded"),
                 None => {
                     let close: Vec<String> = self
@@ -220,9 +227,19 @@ impl Skills {
 
     pub fn invocation(&self, name: &str, args: &str) -> Option<String> {
         let (request, more) = self.calls(args);
-        let mut blocks = vec![block(self.find(name)?, &request)?];
-        for (skill, request) in more {
-            blocks.push(block(skill, &request)?);
+        let mut parents = HashSet::new();
+        let mut blocks = Vec::with_capacity(more.len() + 1);
+        for (skill, request) in std::iter::once((self.find(name)?, request)).chain(more) {
+            let include_parent = skill
+                .parent
+                .as_ref()
+                .is_none_or(|p| parents.insert(&p.path));
+            let content = Self::content(skill, include_parent)?;
+            let request = if request.is_empty() { FOLLOW } else { &request };
+            blocks.push(format!(
+                "Use the {} skill for this.\n\n{content}\n\n{request}",
+                skill.name
+            ));
         }
         Some(blocks.join("\n\n"))
     }
@@ -262,19 +279,6 @@ impl Skills {
         }
         None
     }
-}
-
-fn block(skill: &Skill, request: &str) -> Option<String> {
-    let content = Skills::content(skill)?;
-    let request = if request.trim().is_empty() {
-        FOLLOW
-    } else {
-        request.trim()
-    };
-    Some(format!(
-        "Use the {} skill for this.\n\n{content}\n\n{request}",
-        skill.name
-    ))
 }
 
 const FOLLOW: &str = "Follow the skill.";

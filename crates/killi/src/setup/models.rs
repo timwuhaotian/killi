@@ -59,6 +59,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn worker_configuration_rejects_unusable_models_and_efforts() {
+        for (extra, reason) in [
+            ("worker_model = 'test/unknown'", "unknown model"),
+            ("worker_model = 'test/hidden'", "filtered"),
+            ("worker_model = 'test/text'", "tool use"),
+            ("worker_model = 'test/keyless'", "needs a key"),
+            (
+                "worker_model = 'test/fast'\nworker_effort = 'medium'",
+                "worker_effort",
+            ),
+            (
+                "worker_model = 'test/fast'\nworker_effort = 'off'",
+                "worker_effort",
+            ),
+            ("worker_effort = 'bogus'", "worker_effort"),
+        ] {
+            let config: Config = toml::from_str(&format!(
+                "{extra}\n\
+                 [providers.test]\ntype = 'openai'\napi_key = 'k'\n\
+                 [providers.keyless]\ntype = 'openai'\n\
+                 [models.'test/keyless']\nprovider = 'keyless'\nmodel = 'keyless'\n\
+                 [models.'test/text']\nprovider = 'test'\nmodel = 'text'\ncapabilities = {{ tool_use = false }}\n\
+                 [models.'test/fast']\nprovider = 'test'\nmodel = 'fast'\nsupport_efforts = ['low', 'high']\ncapabilities = {{ always_thinking = true }}\n\
+                 [models_filter.test]\nexclude = ['hidden']"
+            )).unwrap();
+            let Err(error) = crate::agent::Worker::resolve(&config) else {
+                panic!("accepted {extra}");
+            };
+            assert!(format!("{error:#}").contains(reason), "{extra}: {error:#}");
+        }
+    }
+
+    #[test]
     fn an_advisor_can_be_text_only_but_a_root_agent_cannot() {
         let config: Config = toml::from_str(
             "advisor_model = \"test/text\"\n\

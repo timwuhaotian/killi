@@ -13,6 +13,9 @@ pub(super) const SKIPPED_EARLIER: &str = "<system-reminder>Tool calls for an ear
 
 impl Agent {
     pub async fn run(&mut self, user: &str, images: &[Image]) -> Result<(String, Stop)> {
+        if !self.controls.interactive && self.orchestrator_client().is_some() {
+            return self.run_reviewed(user, images).await;
+        }
         self.run_bounded(user, images, true).await
     }
 
@@ -24,7 +27,7 @@ impl Agent {
         self.run_bounded(GOAL_RESUME_PROMPT, &[], false).await
     }
 
-    async fn run_bounded(
+    pub(super) async fn run_bounded(
         &mut self,
         user: &str,
         images: &[Image],
@@ -278,7 +281,11 @@ impl Agent {
                     && !self.background_working()
                     && let Some((notice, note)) = unfinished(
                         &reply.text,
-                        typed && !called && !told_unstarted && continued_text.is_empty(),
+                        typed
+                            && !called
+                            && !told_unstarted
+                            && reviews == 0
+                            && continued_text.is_empty(),
                     )
                 {
                     let again = told_unfinished > 0;
@@ -350,7 +357,8 @@ impl Agent {
                 {
                     reviews += 1;
                     self.push(json!({"role": "user", "content": note}))?;
-                    self.hold_reply(&mut held, &reply.text);
+                    held.clear();
+                    continued_text.clear();
                     continue;
                 }
                 let stop = self

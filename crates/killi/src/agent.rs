@@ -13,6 +13,7 @@ mod orchestrator;
 mod peer_guard;
 mod request;
 mod restore;
+mod settings;
 mod skydive;
 mod step_limit;
 mod subagent;
@@ -53,6 +54,7 @@ pub use types::{
     Aside, Controls, Event, Image, Question, Settings, Sink, Slot, Stats, Steered, Stop, Todo,
 };
 
+pub(crate) use settings::Worker;
 pub(crate) use subagent::subagent_prompt;
 pub(crate) use task::task_agent;
 

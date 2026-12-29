@@ -87,6 +87,8 @@ pub struct Output {
     pub display: Option<String>,
 
     pub image: Option<String>,
+
+    pub background_report: Option<u32>,
 }
 
 impl Output {
@@ -97,6 +99,7 @@ impl Output {
             brief: String::new(),
             display: None,
             image: None,
+            background_report: None,
         }
     }
     pub fn error(text: impl Into<String>) -> Self {
@@ -115,6 +118,7 @@ impl Output {
             brief,
             display: None,
             image: None,
+            background_report: None,
         }
     }
     pub fn brief(mut self, brief: impl Into<String>) -> Self {
@@ -304,16 +308,17 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             route::GREP,
-            "Search file contents with a Rust regex; uses .gitignore. Matches are `path:line: text`, one name per block; `-` marks context.",
+            "Rust regex search; honors .gitignore. `path:line: text`, one path per block; `-` marks context.",
             json!({"type": "object", "properties": {
                 "pattern": {"type": "string"},
-                "path": {"type": "string", "description": "File or directory, default working directory"},
-                "glob": {"type": "string", "description": "Only files matching, e.g. *.rs"},
+                "path": {"type": "string", "description": "File or directory, default cwd"},
+                "glob": {"type": "string", "description": "File filter, e.g. *.rs"},
                 "ignore_case": {"type": "boolean"},
-                "context": {"type": "integer", "description": "Lines before and after each match"},
-                "output": {"type": "string", "enum": ["content", "files", "count"], "description": "files: only paths; count: matches per file"},
-                "multiline": {"type": "boolean", "description": "Let the pattern span lines (. matches newline)"},
-                "limit": {"type": "integer", "description": "Max matches (files in files/count mode), default 100"}
+                "context": {"type": "integer", "description": "Lines on each side"},
+                "output": {"type": "string", "enum": ["content", "files", "count"], "description": "files: paths; count: per file"},
+                "multiline": {"type": "boolean", "description": "Span lines; . matches newline"},
+                "offset": {"type": "integer", "description": "Skip N results"},
+                "limit": {"type": "integer", "description": "Max results, default 100"}
             }, "required": ["pattern"]}),
         ),
         tool(
@@ -378,7 +383,7 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             route::AGENT,
-            "Subagent with your tools and model returns a report. Calls in one reply run in parallel. fork: true shares conversation; false sends only prompt. Forward original request and needed facts, not your plan.",
+            "Subagent returns a report. Calls in one reply run in parallel. fork: true shares conversation; false sends only prompt. Forward original request and needed facts, not your plan.",
             json!({"type": "object", "properties": {
                 "description": {"type": "string", "description": "3-5 words"},
                 "prompt": {"type": "string"},
@@ -387,11 +392,12 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             route::AGENT_SWARM,
-            "Parallel subagents with your model and tools. Each sees only prompt_template with its {{item}} filled in. Queues overflow; reports in order. Use agent for dissimilar tasks.",
+            "Parallel subagents, one per {{item}}. Queues overflow; reports in order. Use agent for dissimilar tasks.",
             json!({"type": "object", "properties": {
                 "description": {"type": "string", "description": "3-5 words"},
                 "prompt_template": {"type": "string", "description": "Contains {{item}}"},
-                "items": {"type": "array", "items": {"type": "string"}, "description": "2 to 128, each giving a distinct prompt"}
+                "shared_context": {"type": "string", "description": "Common findings and path:line references, up to 8 KiB"},
+                "items": {"type": "array", "items": {"type": "string"}, "description": "2–128 distinct prompts"}
             }, "required": ["description", "prompt_template", "items"]}),
         ),
         tool(

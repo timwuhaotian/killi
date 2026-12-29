@@ -137,7 +137,176 @@ async fn a_message_moves_a_running_subagent_to_the_background_and_its_report_com
     assert!(again.text.contains("already had"), "{}", again.text);
     let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
     assert!(log.contains("\"type\":\"bg_start\""), "{log}");
-    assert!(log.contains("\"type\":\"bg_end\""), "{log}");
+    assert!(!log.contains("\"type\":\"bg_end\""), "{log}");
+    let entry: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!(entry["bg_delivered"], json!([1]));
+    assert_eq!(entry["message"], *agent.messages.last().unwrap());
+    assert!(
+        crate::session::load(&agent.session.log_path)
+            .unwrap()
+            .background
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn task_output_delivers_only_when_its_result_is_recorded() {
+    let (controls, mut rx) = attached();
+    let mut agent = idle_agent("bg-output", controls.clone(), Rc::new(|_| {}));
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    let id = agent.launch(
+        running_start("check"),
+        Box::pin(async {
+            (
+                tools::Output::error("failed check"),
+                Stats {
+                    requests: 3,
+                    ..Stats::default()
+                },
+            )
+        }),
+    );
+    rx.recv().await.unwrap().await;
+    let args = json!({"id": id});
+    let (call_id, call) = tool_call("check", "task_output", args.clone());
+    agent.push(json!({"role": "assistant", "tool_calls": [{
+        "id": call_id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}
+    }]})).unwrap();
+    let log = agent.session.log_path.clone();
+    let output = agent.dispatch(&call, &args).await;
+    assert!(output.is_error && output.text.contains("failed check"));
+    assert!(
+        crate::session::load(&log)
+            .unwrap()
+            .background
+            .contains_key(&id)
+    );
+    assert_eq!(controls.background.borrow().undelivered(), 1);
+    assert_eq!(agent.stats.requests, 0);
+
+    agent
+        .finish_call(&call_id, &call, output, Duration::ZERO, None)
+        .unwrap();
+    let loaded = crate::session::load(&log).unwrap();
+    assert!(loaded.background.is_empty());
+    assert!(loaded.tools[&call_id].is_error);
+    let text = std::fs::read_to_string(&log).unwrap();
+    let entry: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(entry["bg_delivered"], json!([id]));
+    assert_eq!(entry["message"]["tool_call_id"], call_id);
+    assert_eq!(loaded.messages, *agent.messages);
+    assert_eq!(controls.background.borrow().undelivered(), 0);
+    agent.deliver_background().unwrap();
+    assert_eq!(reminders_with(&agent, "failed check"), 0);
+    assert_eq!(agent.stats.requests, 3);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_deferred_batch_acknowledges_only_the_reports_it_still_delivers() {
+    let (controls, mut rx) = attached();
+    let mut agent = idle_agent("bg-defer", controls.clone(), Rc::new(|_| {}));
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    for text in ["first result", "second result", "third result"] {
+        agent.launch(
+            running_start("check"),
+            Box::pin(async move {
+                (
+                    tools::Output::ok(text),
+                    Stats {
+                        requests: 1,
+                        ..Stats::default()
+                    },
+                )
+            }),
+        );
+        rx.recv().await.unwrap().await;
+    }
+    agent.push(json!({"role": "assistant", "tool_calls": [{
+        "id": "read", "type": "function", "function": {"name": "task_output", "arguments": "{\"id\":2}"}
+    }]})).unwrap();
+    agent
+        .push(json!({"role": "user", "content": "before"}))
+        .unwrap();
+    agent.deliver_background().unwrap();
+    agent.deliver_background().unwrap();
+    agent
+        .push(json!({"role": "user", "content": "after"}))
+        .unwrap();
+    let log = agent.session.log_path.clone();
+    assert_eq!(crate::session::load(&log).unwrap().background.len(), 3);
+    assert_eq!(controls.background.borrow().undelivered(), 3);
+    assert_eq!(agent.stats.requests, 0);
+
+    let from = agent.messages.len();
+    agent
+        .execute_calls(
+            vec![tool_call("read", "task_output", json!({"id": 2}))],
+            false,
+        )
+        .await
+        .unwrap();
+    agent.deliver_background().unwrap();
+    let added = &agent.messages[from..];
+    assert_eq!(added.len(), 4);
+    assert!(last_tool(&agent).contains("second result"));
+    assert_eq!(added[1]["content"], "before");
+    assert_eq!(added[3]["content"], "after");
+    assert_eq!(reminders_with(&agent, "first result"), 1);
+    assert_eq!(reminders_with(&agent, "second result"), 0);
+    assert_eq!(reminders_with(&agent, "third result"), 1);
+    assert_eq!(agent.stats.requests, 3);
+    let loaded = crate::session::load(&log).unwrap();
+    assert_eq!(loaded.messages, *agent.messages);
+    assert!(loaded.background.is_empty());
+    let text = std::fs::read_to_string(&log).unwrap();
+    let batch: Value = serde_json::from_str(text.lines().rev().nth(1).unwrap()).unwrap();
+    assert_eq!(batch["bg_delivered"], json!([1, 3]));
+    assert_eq!(batch["message"], added[2]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_running_poll_or_blocked_call_cannot_acknowledge_a_later_report() {
+    let (controls, mut rx) = attached();
+    let mut agent = idle_agent("bg-poll", controls.clone(), Rc::new(|_| {}));
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    let id = agent.launch(
+        running_start("check"),
+        Box::pin(async { (tools::Output::ok("fresh report"), Stats::default()) }),
+    );
+    let args = json!({"id": id});
+    let (call_id, call) = tool_call("poll", "task_output", args.clone());
+    let output = agent.dispatch(&call, &args).await;
+    assert!(output.text.contains("still running"));
+    rx.recv().await.unwrap().await;
+    agent
+        .finish_call(&call_id, &call, output, Duration::ZERO, None)
+        .unwrap();
+    let calls = vec![tool_call(
+        "msg",
+        "agent_message",
+        json!({"id": id, "message": "hi"}),
+    )];
+    agent.execute_calls(calls, false).await.unwrap();
+    let calls = vec![
+        tool_call("blocked", "task_output", args),
+        tool_call("screen", "skydive", json!({})),
+    ];
+    agent.execute_calls(calls, false).await.unwrap();
+    assert!(
+        crate::session::load(&agent.session.log_path)
+            .unwrap()
+            .background
+            .contains_key(&id)
+    );
+    assert_eq!(controls.background.borrow().undelivered(), 1);
+    agent.deliver_background().unwrap();
+    assert_eq!(reminders_with(&agent, "fresh report"), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -220,6 +389,12 @@ async fn a_stopped_background_subagent_brings_no_report() {
     let stop = vec![tool_call("s", "task_stop", json!({"id": 1}))];
     agent.execute_calls(stop, false).await.unwrap();
     assert!(last_tool(&agent).contains("Stopped task 1"));
+    assert!(
+        crate::session::load(&agent.session.log_path)
+            .unwrap()
+            .background
+            .is_empty()
+    );
     assert_eq!(work.await, 1);
     assert_eq!(
         controls.background.borrow().tasks[&1].state,
@@ -422,6 +597,9 @@ async fn a_resumed_session_continues_its_paused_subagents_from_their_logs() {
     agent.deliver_background().unwrap();
     assert_eq!(reminders_with(&agent, "already reported"), 1);
     assert_eq!(reminders_with(&agent, "finished after the resume"), 1);
+    drop(agent);
+    let (_, report) = Session::resume(&log).unwrap();
+    assert!(report.loaded.background.is_empty());
     let continued = std::fs::read_to_string(folder.join("agent-2.jsonl")).unwrap();
     assert!(
         continued.contains("stopped while you were working"),

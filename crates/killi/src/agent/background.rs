@@ -83,6 +83,7 @@ pub struct Background {
     slots: Arc<Semaphore>,
 
     pub main_busy: bool,
+    pub(super) deferred_at: Option<usize>,
 }
 
 impl Default for Background {
@@ -93,6 +94,7 @@ impl Default for Background {
             spawn: None,
             slots: Arc::new(Semaphore::new(MAX_BACKGROUND)),
             main_busy: false,
+            deferred_at: None,
         }
     }
 }
@@ -123,6 +125,7 @@ impl Background {
 
     pub fn clear(&mut self) {
         self.tasks.clear();
+        self.deferred_at = None;
         self.paused_swarms.clear();
         self.slots = Arc::new(Semaphore::new(MAX_BACKGROUND));
     }

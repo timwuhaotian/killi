@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod discovery;
+
 use super::*;
 
 const SERVER: &str = r#"while IFS= read -r line; do

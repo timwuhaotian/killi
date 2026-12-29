@@ -80,6 +80,9 @@ pub struct Config {
 
     pub backup_model: Option<String>,
 
+    pub worker_model: Option<String>,
+    pub worker_effort: Option<String>,
+
     pub advisor_model: Option<String>,
 
     #[serde(default = "orchestrator_by_default")]

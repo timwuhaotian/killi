@@ -124,22 +124,60 @@ impl Agent {
             self.deferred_messages.push((message, meta));
             return Ok(());
         }
+        self.push_with_reports(message, meta, &[])
+    }
+
+    pub(super) fn push_with_reports(
+        &mut self,
+        message: Value,
+        meta: Option<Value>,
+        reports: &[u32],
+    ) -> Result<()> {
         let tool = message["role"] == "tool";
-        self.append_message(message, meta)?;
-        if tool && !self.deferred_messages.is_empty() && unanswered(&self.messages).is_empty() {
-            for (message, meta) in std::mem::take(&mut self.deferred_messages) {
-                self.append_message(message, meta)?;
+        self.append_message(message, meta, reports)?;
+        if !tool {
+            return Ok(());
+        }
+        let deferred = if self.depth == 0 {
+            self.controls.background.borrow().deferred_at
+        } else {
+            None
+        };
+        if (deferred.is_some() || !self.deferred_messages.is_empty())
+            && unanswered(&self.messages).is_empty()
+        {
+            let mut messages = std::mem::take(&mut self.deferred_messages).into_iter();
+            if let Some(at) = deferred {
+                self.controls.background.borrow_mut().deferred_at = None;
+                for (message, meta) in messages.by_ref().take(at) {
+                    self.append_message(message, meta, &[])?;
+                }
+                self.deliver_background()?;
+            }
+            for (message, meta) in messages {
+                self.append_message(message, meta, &[])?;
             }
         }
         Ok(())
     }
 
-    fn append_message(&mut self, message: Value, meta: Option<Value>) -> Result<()> {
+    pub(super) fn append_message(
+        &mut self,
+        message: Value,
+        meta: Option<Value>,
+        reports: &[u32],
+    ) -> Result<()> {
         let mut entry = json!({"type": "message", "message": message});
         if let Some(meta) = meta {
             entry["tool"] = meta;
         }
+        if !reports.is_empty() {
+            entry["bg_delivered"] = json!(reports);
+        }
         self.session.record(&entry)?;
+        for &id in reports {
+            self.mark_delivered(id);
+        }
         Rc::make_mut(&mut self.messages).push(message);
         self.share();
         Ok(())

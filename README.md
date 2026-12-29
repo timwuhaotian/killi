@@ -81,6 +81,20 @@ Any OpenAI-compatible, Anthropic-compatible or OpenAI Responses model, including
 
 [Benchmarks + measurements](docs/bench.json) · [Design](docs/decisions.md) · [Capability tests](docs/eval.md)
 
+## Worker models
+
+Fresh subagents and swarms inherit the parent’s model and effort by default. To override either,
+set these optional keys at the top of `~/.killi/config.toml`, before any table:
+
+```toml
+worker_model = "provider/model"
+worker_effort = "low"
+```
+
+Use a configured, tool-capable alias and an effort it supports. With only `worker_model`, killi
+uses that model’s default effort. Its provider receives the worker’s instructions, task and tool
+results. Forks keep the parent’s model, effort and conversation. `/reload` applies changes to new workers.
+
 ## Trade-offs
 
 - Commands and edits run **without approval prompts**. `/undo` and git are the safety net.

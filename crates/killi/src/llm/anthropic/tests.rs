@@ -471,8 +471,8 @@ fn an_id_the_api_refuses_is_mapped_alike_on_the_call_and_its_result() {
     assert_eq!(out[2]["content"][1]["tool_use_id"], "toolu_ok");
 }
 
-fn thinking_off_body(model: &str) -> Value {
-    let model = ResolvedModel {
+fn thinking_off_model(model: &str) -> ResolvedModel {
+    ResolvedModel {
         alias: "m".into(),
         model: model.into(),
         display_name: None,
@@ -489,7 +489,11 @@ fn thinking_off_body(model: &str) -> Value {
         thinking: Thinking::Off,
         cache_control: false,
         plan: None,
-    };
+    }
+}
+
+fn thinking_off_body(model: &str) -> Value {
+    let model = thinking_off_model(model);
     let messages = vec![json!({"role": "user", "content": "hi"})];
     let prepared = prepare(&model, &messages, &[], &HashSet::new()).unwrap();
     serde_json::from_slice(&prepared.body).unwrap()
@@ -621,9 +625,8 @@ fn a_streamed_interleaved_reply_replays_in_its_own_order() {
     );
 }
 
-#[test]
-fn a_stored_mixed_message_replays_each_block_where_the_stream_delivered_it() {
-    let message = json!({
+fn mixed_message() -> Value {
+    json!({
         "role": "assistant",
         "content": "Checking.It works!",
         "reasoning_items": [
@@ -636,7 +639,12 @@ fn a_stored_mixed_message_replays_each_block_where_the_stream_delivered_it() {
             {"id": "a", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"x\"}"}},
             {"id": "b", "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"y\"}"}},
         ],
-    });
+    })
+}
+
+#[test]
+fn a_stored_mixed_message_replays_each_block_where_the_stream_delivered_it() {
+    let message = mixed_message();
     let blocks = assistant_blocks(&message, true, &Default::default(), &HashSet::new());
     assert_eq!(
         block_kinds(&blocks),
@@ -652,6 +660,57 @@ fn a_stored_mixed_message_replays_each_block_where_the_stream_delivered_it() {
             .iter()
             .all(|block| block.get("killi_blocks").is_none())
     );
+}
+
+#[test]
+fn a_signature_rejected_after_switching_to_claude_keeps_the_retry_order_on_the_next_turn() {
+    let minimax = thinking_off_model("MiniMax-M3.1-Flash");
+    let claude = thinking_off_model("claude-sonnet-4-6");
+    let history = vec![
+        json!({"role": "user", "content": "go"}),
+        mixed_message(),
+        json!({"role": "tool", "tool_call_id": "a", "content": "one"}),
+        json!({"role": "tool", "tool_call_id": "b", "content": "two"}),
+    ];
+    let mut next = history.clone();
+    next.push(json!({"role": "assistant", "content": "done"}));
+    next.push(json!({"role": "user", "content": "continue"}));
+    let original = prepare(&minimax, &history, &[], &HashSet::new()).unwrap();
+    for (index, signature) in [(0, "s0"), (3, "s1")] {
+        let mut retry = prepare(&claude, &history, &[], &HashSet::new()).unwrap();
+        let error = format!("messages.1.content.{index}: Invalid `signature` in `thinking` block");
+        let rejected = omit_rejected_thinking(&mut retry.body, &error).unwrap();
+        assert_eq!(rejected, signature);
+        let dropped = HashSet::from([rejected]);
+        assert_eq!(
+            prepare(&claude, &history, &[], &dropped).unwrap().body,
+            retry.body
+        );
+        let retry: Value = serde_json::from_slice(&retry.body).unwrap();
+        let turn = prepare(&claude, &next, &[], &dropped).unwrap();
+        let turn: Value = serde_json::from_slice(&turn.body).unwrap();
+        assert_eq!(turn["messages"][1], retry["messages"][1]);
+        assert_eq!(
+            prepare(&minimax, &history, &[], &dropped).unwrap().body,
+            original.body
+        );
+    }
+    assert_eq!(history[1], mixed_message());
+}
+
+#[test]
+fn rejecting_a_thought_does_not_make_an_incomplete_order_valid() {
+    let mut message = mixed_message();
+    message["reasoning_items"][0]["killi_blocks"] =
+        json!(["text", "tool_use", "thinking", "tool_use", "text"]);
+    message["reasoning_items"][1] = json!({"type": "redacted_thinking", "data": "opaque"});
+    let dropped = HashSet::from(["s0".to_string()]);
+    let blocks = assistant_blocks(&message, true, &Default::default(), &dropped);
+    assert_eq!(
+        block_kinds(&blocks),
+        ["redacted_thinking", "text", "tool_use", "tool_use"]
+    );
+    assert_eq!(blocks[1]["text"], "Checking.It works!");
 }
 
 #[test]

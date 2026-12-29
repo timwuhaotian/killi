@@ -34,6 +34,12 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
 - `backup_model = "alias"`: the model every session switches to when its own exhausts its
   retries on a 429 rate limit. `/backup-model` sets and applies it at once, in this session
   and every new one (`/backup-model none` drops it); a hand edit takes the next killi start.
+- `worker_model = "alias"` selects a tool-capable model for fresh subagents and swarms. This sends
+  their instructions, task and tool results to that model's provider. Forks keep the parent's
+  model, effort and history. Omit to inherit the parent model.
+- `worker_effort = "low"` overrides thinking for fresh workers only. Use a value supported by
+  the worker model. With `worker_model` alone, workers use that model's default effort; with
+  neither key they inherit the parent's effort. `/reload` applies both to new workers.
 - `advisor_model = "alias"`: the stronger model a session's model asks through its `advisor`
   tool when it wants a second opinion. A session has the tool only when it starts with an
   advisor set, so `/advisor` applies it at once where the tool is already there and from `/new`

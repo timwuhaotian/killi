@@ -997,6 +997,11 @@ fn near_keys_share_a_search_not_its_tuning() {
     );
     assert_ne!(
         near_key(&named("grep", r#"{"pattern":"x"}"#)),
+        near_key(&named("grep", r#"{"pattern":"x","offset":100}"#)),
+        "a continuation is not a repeated search"
+    );
+    assert_ne!(
+        near_key(&named("grep", r#"{"pattern":"x"}"#)),
         near_key(&named("grep", r#"{"pattern":"y"}"#)),
         "another pattern is another search"
     );

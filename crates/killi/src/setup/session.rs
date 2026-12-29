@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use anyhow::Result;
 
-use crate::agent::{Agent, Controls, Settings, Sink};
+use crate::agent::{Agent, Controls, Settings, Sink, Worker};
 use crate::config::{Config, DEFAULT_SWARM_PARALLEL, ResolvedModel, Thinking};
 use crate::llm::Client;
 use crate::mcp::Mcp;
@@ -48,6 +48,7 @@ impl Setup {
             }
             None => {}
         }
+        let worker = Worker::resolve(&config)?;
         let skills = Skills::discover(cwd, &config.skills.dirs);
         let memory = crate::memory::for_prompt();
         let prompt = prompt::build(cwd, &skills, config.guidance(), &memory.items);
@@ -111,6 +112,7 @@ impl Setup {
                 .unwrap_or(DEFAULT_SWARM_PARALLEL)
                 .max(1),
             subagent_timeout: subagent_timeout(&config),
+            worker,
             search: config.search.settings(),
             skills: skills.clone(),
             hooks: Rc::new(config.hooks.clone()),

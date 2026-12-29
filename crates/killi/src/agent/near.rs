@@ -84,6 +84,9 @@ pub(super) fn near_key(call: &ToolCall) -> Option<u64> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     (&call.name, target.as_ref()).hash(&mut hasher);
+    if call.name == "grep" {
+        tools::uint(&args, "offset").unwrap_or(0).hash(&mut hasher);
+    }
     Some(hasher.finish())
 }
 

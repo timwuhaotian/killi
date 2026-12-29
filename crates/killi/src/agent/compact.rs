@@ -2,6 +2,9 @@ use super::*;
 use crate::config::CompactAt;
 
 mod kept;
+mod requests;
+#[cfg(test)]
+mod tests;
 
 use kept::without_bound_thinking;
 pub(super) use kept::{cut_at, estimate_tokens, kept_prompt, tail_start};
@@ -172,33 +175,14 @@ impl Agent {
         let (old, tail) = self
             .messages
             .split_at(tail_from.unwrap_or(self.messages.len()));
-        let mut kept = Vec::new();
-        let mut size = 0;
-        for prompt in crate::session::user_prompts(old).into_iter().rev() {
-            size += prompt.chars().count().min(KEPT_PROMPT_CHARS);
-            if size > KEPT_PROMPTS_CHARS && !kept.is_empty() {
-                break;
-            }
-            kept.push(prompt);
-        }
-        kept.reverse();
-        let requests: String = kept
-            .iter()
-            .map(|prompt| {
-                let saved = cut_at(prompt).and_then(|_| tools::spill(&self.ctx, "request", prompt));
-                format!(
-                    "<request>\n{}\n</request>\n",
-                    kept_prompt(prompt, saved.as_deref())
-                )
-            })
-            .collect();
+        let (archive, requests) = requests::render(&self.ctx, old);
         let goes_on = if tail.is_empty() {
             "Continue from where it left off; don't redo finished work."
         } else {
             "The last steps before the compaction follow this message as they were: continue from where they leave off, and don't redo finished work."
         };
         let summary = format!(
-            "{mark} to save space. Below are the user's requests so far, word for word, and a summary of the work. {goes_on}</system-reminder>\n\n<user-requests>\n{requests}</user-requests>\n\n<summary>\n{}\n</summary>",
+            "{mark} to save space. Below are the user's recent requests and a summary of the work. {goes_on}{archive}\n</system-reminder>\n\n<user-requests>\n{requests}</user-requests>\n\n<summary>\n{}\n</summary>",
             reply.text.trim(),
             mark = crate::session::COMPACTED_MARK,
         );

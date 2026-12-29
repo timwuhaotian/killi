@@ -179,18 +179,26 @@ impl Agent {
         if ready.is_empty() {
             return Ok(());
         }
+        if !unanswered(&self.messages).is_empty() {
+            self.controls
+                .background
+                .borrow_mut()
+                .deferred_at
+                .get_or_insert(self.deferred_messages.len());
+            return Ok(());
+        }
         let mut parts = vec![REPORTS_HEAD.to_string()];
         for id in &ready {
             parts.push(self.report_text(*id));
         }
-        self.push(json!({
-            "role": "user",
-            "content": format!("<system-reminder>{}</system-reminder>", parts.join("\n\n")),
-        }))?;
-        for id in ready {
-            self.mark_delivered(id);
-        }
-        Ok(())
+        self.append_message(
+            json!({
+                "role": "user",
+                "content": format!("<system-reminder>{}</system-reminder>", parts.join("\n\n")),
+            }),
+            None,
+            &ready,
+        )
     }
 
     pub(super) fn report_text(&self, id: u32) -> String {
@@ -227,7 +235,7 @@ impl Agent {
         subagent::add_stats(&mut self.stats, &late);
     }
 
-    pub(super) fn mark_delivered(&mut self, id: u32) {
+    pub(in crate::agent) fn mark_delivered(&mut self, id: u32) {
         let stats = {
             let mut registry = self.controls.background.borrow_mut();
             let Some(task) = registry.tasks.get_mut(&id) else {
@@ -240,7 +248,6 @@ impl Agent {
             std::mem::take(&mut task.stats)
         };
         subagent::add_stats(&mut self.stats, &stats);
-        let _ = self.session.record(&json!({"type": "bg_end", "id": id}));
     }
 
     pub(in crate::agent) fn background_id(&self, args: &Value) -> Option<u32> {
@@ -363,6 +370,7 @@ impl Agent {
             let ended = std::mem::take(&mut *partial.spent.borrow_mut());
             subagent::add_stats(&mut task.stats, &ended);
         }
+        let _ = self.session.record(&json!({"type": "bg_end", "id": id}));
         self.mark_delivered(id);
         Some(true)
     }

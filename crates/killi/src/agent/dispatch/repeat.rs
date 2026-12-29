@@ -98,9 +98,10 @@ impl Agent {
         };
         let (count, same) = self.repeats.entry(key).or_default().note(result, &tail);
         let meta = json!({"name": call.name, "is_error": output.is_error, "brief": output.brief, "ms": millis(took)});
-        self.push_meta(
+        self.push_with_reports(
             json!({"role": "tool", "tool_call_id": id, "content": output.text}),
             Some(meta),
+            output.background_report.as_slice(),
         )?;
         self.partial_agents.remove(id);
         if REPEAT_WARNINGS.contains(&count) {

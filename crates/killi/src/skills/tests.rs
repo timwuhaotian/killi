@@ -176,6 +176,62 @@ fn sub_commands_are_skills_that_load_parent_and_playbook() {
 }
 
 #[test]
+fn siblings_share_parent_instructions_only_within_one_prompt() {
+    let root = std::env::temp_dir().join(format!("killi-skills-shared-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join(".git")).unwrap();
+    for (name, children) in [
+        ("design", ["polish", "clarify"]),
+        ("docs", ["revise", "proof"]),
+    ] {
+        let dir = root.join(".agents/skills").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let mut parent = format!("---\nname: {name}\n---\nShared {name} rules.\n");
+        for child in children {
+            parent.push_str(&format!("| `{child}` | [playbook]({child}.md) |\n"));
+            fs::write(
+                dir.join(format!("{child}.md")),
+                format!("{child} playbook."),
+            )
+            .unwrap();
+        }
+        fs::write(dir.join("SKILL.md"), parent).unwrap();
+    }
+    let skills = Skills::discover(&root, &["/nonexistent".to_string()]);
+
+    let prompt = skills
+        .invocation("polish", "src/app /clarify labels")
+        .unwrap();
+    assert_eq!(prompt.matches("Shared design rules.").count(), 1);
+    assert!(prompt.contains("polish playbook.\n</skill>\n\nsrc/app"));
+    assert!(prompt.ends_with("clarify playbook.\n</skill>\n\nlabels"));
+    assert_eq!(
+        typed(&prompt).as_deref(),
+        Some("/polish src/app\n/clarify labels")
+    );
+
+    let standalone = skills.invocation("clarify", "labels").unwrap();
+    let loaded = skills.run(&json!({"name": "clarify"})).text;
+    assert!(loaded.contains("Shared design rules."));
+    assert!(standalone.contains(&loaded));
+
+    let mixed = skills
+        .invocation("polish", "/revise intro /clarify /proof text")
+        .unwrap();
+    assert_eq!(mixed.matches("Shared design rules.").count(), 1);
+    assert_eq!(mixed.matches("Shared docs rules.").count(), 1);
+    assert!(mixed.contains("`design` instructions"));
+    assert!(mixed.contains("`docs` instructions"));
+    assert!(mixed.contains("revise playbook.\n</skill>\n\nintro"));
+    assert!(mixed.ends_with("proof playbook.\n</skill>\n\ntext"));
+    assert_eq!(
+        typed(&mixed).as_deref(),
+        Some("/polish\n/revise intro\n/clarify\n/proof text")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn one_prompt_can_invoke_several_skills() {
     let root = std::env::temp_dir().join(format!("killi-skills-more-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

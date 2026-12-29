@@ -26,39 +26,23 @@ impl Agent {
             }
             tokio::time::sleep(POLL).await;
         }
-        if self.background_ended(id) {
-            let text = self.report_text(id);
-            let failed = self
-                .controls
-                .background
-                .borrow()
-                .tasks
-                .get(&id)
-                .is_some_and(|task| !matches!(task.report, Some((_, false))));
-            let delivered = self
-                .controls
-                .background
-                .borrow()
-                .tasks
-                .get(&id)
-                .is_some_and(|task| task.delivered);
-            self.mark_delivered(id);
-            let text = if delivered {
-                format!("{text}\n[You already had this report.]")
-            } else {
-                text
-            };
-            return if failed {
-                tools::Output::error(text)
-            } else {
-                tools::Output::ok(text)
-            }
-            .brief(format!("task {id} ended"));
-        }
         let registry = self.controls.background.borrow();
         let Some(task) = registry.tasks.get(&id) else {
             return tools::Output::error(format!("No background task {id}."));
         };
+        if task.ended() {
+            let mut text = self.report_text(id);
+            if task.delivered {
+                text.push_str("\n[You already had this report.]");
+            }
+            let mut output = if matches!(task.report, Some((_, false))) {
+                tools::Output::ok(text)
+            } else {
+                tools::Output::error(text)
+            };
+            output.background_report = (!task.delivered).then_some(id);
+            return output.brief(format!("task {id} ended"));
+        }
         let mut text = match task.state {
             BgState::Queued => format!(
                 "Task {id} (“{}”) is waiting for a free slot ({}s): {MAX_BACKGROUND} background subagents run at once.",

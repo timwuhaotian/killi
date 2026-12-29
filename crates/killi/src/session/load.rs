@@ -34,6 +34,7 @@ pub struct Loaded {
     pub version: Option<String>,
 
     pub choice: Choice,
+    pub worker_override: bool,
 
     pub goal: Option<crate::goal::Goal>,
 
@@ -78,6 +79,7 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
         floor: 0,
         version: None,
         choice: Choice::default(),
+        worker_override: false,
         goal: None,
         todos: None,
         recap: None,
@@ -104,6 +106,7 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
                 };
                 if entry["type"] == "session" {
                     loaded.version = entry["version"].as_str().map(String::from);
+                    loaded.worker_override = entry["worker_override"] == true;
                 }
             }
             Some("goal") => {
@@ -113,6 +116,13 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
                 loaded.recap = entry["text"].as_str().map(String::from);
             }
             Some("message") => {
+                if let Some(ids) = entry["bg_delivered"].as_array() {
+                    for id in ids.iter().filter_map(Value::as_u64) {
+                        if let Ok(id) = u32::try_from(id) {
+                            loaded.background.remove(&id);
+                        }
+                    }
+                }
                 if let (Some(id), Some(tool)) =
                     (entry["message"]["tool_call_id"].as_str(), entry.get("tool"))
                 {

@@ -66,6 +66,7 @@ fn loaded(messages: Vec<Value>) -> Loaded {
         floor: 0,
         version: None,
         choice: Choice::default(),
+        worker_override: false,
         goal: None,
         todos: None,
         recap: None,

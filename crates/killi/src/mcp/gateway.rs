@@ -1,3 +1,5 @@
+mod discovery;
+
 use super::*;
 
 use super::connection::RpcError;
@@ -23,9 +25,11 @@ impl Mcp {
         };
         Some(json!({"type": "function", "function": {
             "name": crate::tools::route::MCP,
-            "description": format!("Use tools on MCP servers: {names}. Call with only `server` to list its tools and their arguments, then with `tool` and `arguments` to run one."),
+            "description": format!("MCP servers: {names}. Use `server` alone to list tools, add `schema` to inspect one by exact name, or `tool` and `arguments` to run it."),
             "parameters": {"type": "object", "properties": {
                 "server": {"type": "string"},
+                "schema": {"type": "string", "description": "Exact tool name for lookup only. Omit `tool` and `arguments`."},
+                "offset": {"type": "integer", "minimum": 0, "description": "Continue a large listing at the returned zero-based offset."},
                 "tool": {"type": "string"},
                 "arguments": {"type": "object", "description": "The tool's arguments as a JSON object, exactly as its `Arguments:` schema shows."}
             }, "required": ["server"]}
@@ -101,42 +105,24 @@ impl Mcp {
         if let Some(refused) = self.refused(server) {
             return refused;
         }
-        match args["tool"].as_str().filter(|t| !t.is_empty()) {
-            None => match self.tools(server).await {
-                Ok(tools) => {
-                    let mut text = format!("Tools on {server}:\n");
-                    for tool in &tools {
-                        text.push_str(&format!(
-                            "\n## {}\n{}\nArguments: {}\n",
-                            tool["name"].as_str().unwrap_or_default(),
-                            tool["description"].as_str().unwrap_or_default().trim(),
-                            tool.get("inputSchema")
-                                .map(Value::to_string)
-                                .unwrap_or_else(|| "{}".into()),
-                        ));
-                    }
-                    Output::ok(text).brief(format!("{} tools", tools.len()))
-                }
-                Err(e) => Output::error(format!("Could not reach MCP server {server}: {e:#}")),
-            },
-            Some(tool) => match self.tool_arguments(server, tool, args).await {
+        if args.get("schema").is_none()
+            && args.get("offset").is_none()
+            && let Some(tool) = args["tool"].as_str().filter(|t| !t.is_empty())
+        {
+            return match self.tool_arguments(server, tool, args).await {
                 Ok(arguments) => self.call(server, tool, arguments, images).await,
                 Err(refused) => refused,
-            },
+            };
         }
-    }
-
-    async fn tool_schema(&self, server: &str, tool: &str) -> Option<Value> {
-        self.tools(server)
-            .await
-            .ok()?
-            .into_iter()
-            .find(|t| t["name"].as_str() == Some(tool))
+        self.discover(server, args).await
     }
 
     async fn shape(&self, server: &str, tool: &str) -> Shape {
-        let schema = self.tool_schema(server, tool).await;
-        Shape::of(schema.as_ref().and_then(|t| t.get("inputSchema")))
+        self.with_tools(server, |tools| {
+            Shape::of(discovery::named(tools, tool).and_then(|t| t.get("inputSchema")))
+        })
+        .await
+        .unwrap_or_else(|_| Shape::of(None))
     }
 
     async fn tool_arguments(
@@ -183,8 +169,12 @@ impl Mcp {
     }
 
     pub(super) async fn tools(&self, server: &str) -> Result<Vec<Value>> {
+        self.with_tools(server, <[Value]>::to_vec).await
+    }
+
+    async fn with_tools<T>(&self, server: &str, inspect: impl FnOnce(&[Value]) -> T) -> Result<T> {
         if let Some(tools) = self.listed.borrow().get(server) {
-            return Ok(tools.clone());
+            return Ok(inspect(tools));
         }
         let connection = self.connection(server).await?;
         let mut tools = Vec::new();
@@ -194,17 +184,18 @@ impl Mcp {
                 Some(c) => json!({"cursor": c}),
                 None => json!({}),
             };
-            let result = connection.request("tools/list", params).await?;
-            tools.extend(result["tools"].as_array().cloned().unwrap_or_default());
+            let mut result = connection.request("tools/list", params).await?;
+            if let Some(page) = result.get_mut("tools").and_then(Value::as_array_mut) {
+                tools.append(page);
+            }
             match result["nextCursor"].as_str() {
                 Some(next) if !next.is_empty() => cursor = Some(next.to_string()),
                 _ => break,
             }
         }
-        self.listed
-            .borrow_mut()
-            .insert(server.to_string(), tools.clone());
-        Ok(tools)
+        let output = inspect(&tools);
+        self.listed.borrow_mut().insert(server.to_string(), tools);
+        Ok(output)
     }
 
     async fn call(&self, server: &str, tool: &str, arguments: Value, images: bool) -> Output {

@@ -32,6 +32,141 @@ fn grep_finds_matches_with_line_numbers_and_skips_dot_git() {
 }
 
 #[test]
+fn grep_pages_by_matching_file_not_occurrence() {
+    let dir = tree();
+    std::fs::write(dir.join("a.txt"), "alpha\nalpha\n").unwrap();
+    for multiline in [false, true] {
+        for (mode, first, second, last) in [
+            ("files", "a.txt", "notes.txt", "src/a.rs"),
+            ("count", "a.txt:2", "notes.txt:1", "src/a.rs:1"),
+        ] {
+            let page = |offset| {
+                let args = json!({"pattern": "alpha", "output": mode, "multiline": multiline, "limit": 1, "offset": offset});
+                forward_slashes(&grep_blocking(&dir, &dir, &args).text)
+            };
+            assert!(page(0).starts_with(&format!("{first}\n[")));
+            assert!(page(0).contains("offset=1"));
+            assert!(page(1).starts_with(&format!("{second}\n[")));
+            assert!(page(1).contains("offset=2"));
+            assert_eq!(page(2), last);
+            assert_eq!(page(3), "No matches found.");
+        }
+    }
+}
+
+#[test]
+fn grep_context_pages_do_not_replay_matches_or_shared_lines() {
+    let dir = tree();
+    std::fs::write(
+        dir.join("x"),
+        "before\nhit a\nhit b\nshared\nhit c\nafter\n",
+    )
+    .unwrap();
+    for multiline in [false, true] {
+        let page = |offset| {
+            let args = json!({"pattern": "hit", "multiline": multiline, "context": 2, "limit": 1, "offset": offset});
+            grep_blocking(&dir, &dir, &args).text
+        };
+        let first = page(0);
+        assert!(first.starts_with("x-1- before\n:2: hit a\n["), "{first}");
+        assert!(first.contains("offset=1"));
+        let second = page(1);
+        assert!(second.starts_with("x:3: hit b\n-4- shared\n["), "{second}");
+        assert!(second.contains("offset=2"));
+        assert_eq!(page(2), "x:5: hit c\n-6- after");
+        assert_eq!(page(3), "No matches found.");
+    }
+}
+
+#[test]
+fn grep_multiline_offsets_count_ranges_across_files() {
+    let dir = tree();
+    std::fs::write(dir.join("a"), "start\nend\nstart\nend\n").unwrap();
+    std::fs::write(dir.join("b"), "before\nstart\nend\n").unwrap();
+    let page = |offset| {
+        let args = json!({"pattern": r"start\nend", "multiline": true, "context": 1, "limit": 1, "offset": offset});
+        grep_blocking(&dir, &dir, &args).text
+    };
+    let second = page(1);
+    assert!(second.starts_with("a:3: start\n:4: end\n["), "{second}");
+    assert!(second.contains("offset=2"));
+    assert_eq!(page(2), "b-1- before\n:2: start\n:3: end");
+    assert_eq!(page(10), "No matches found.");
+}
+
+#[test]
+fn grep_byte_pages_resume_after_only_the_matches_emitted() {
+    let dir = tree();
+    let contents: String = (1..=220)
+        .map(|n| format!("hit {n} {}\n", "x".repeat(600)))
+        .collect();
+    std::fs::write(dir.join("x"), contents).unwrap();
+    for multiline in [false, true] {
+        let mut offset = 0;
+        while offset < 220 {
+            let args = json!({"pattern": "hit", "multiline": multiline, "context": 2, "limit": 500, "offset": offset});
+            let out = grep_blocking(&dir, &dir, &args);
+            let rows: Vec<_> = out
+                .text
+                .lines()
+                .take_while(|s| !s.starts_with('['))
+                .collect();
+            assert!(rows.len() > 1 && out.text.len() <= MAX_BYTES + 100);
+            assert_eq!(out.brief, format!("{} matches", rows.len()));
+            assert!(rows[0].starts_with("x:"));
+            for line in rows {
+                offset += 1;
+                assert!(line.contains(&format!(":{offset}: hit {offset} ")));
+            }
+            if offset < 220 {
+                assert!(out.text.contains("50KB limit reached"));
+                assert!(out.text.contains(&format!("offset={offset} ")));
+            } else {
+                assert!(!out.text.contains("offset="));
+            }
+        }
+        assert_eq!(offset, 220);
+    }
+}
+
+#[test]
+fn grep_byte_pages_count_only_complete_file_rows() {
+    let dir = tree();
+    let suffix = "x".repeat(190);
+    for n in 0..280 {
+        std::fs::write(dir.join(format!("{n:03}{suffix}")), "hit\nhit\n").unwrap();
+    }
+    for mode in ["files", "count"] {
+        let page = |offset| {
+            let args = json!({"pattern": "hit", "output": mode, "limit": 500, "offset": offset});
+            grep_blocking(&dir, &dir, &args).text
+        };
+        let first = page(0);
+        let (rows, note) = first.split_once("[50KB limit reached").unwrap();
+        assert!(rows.len() <= MAX_BYTES);
+        let shown = rows.lines().count();
+        assert!(note.contains(&format!("offset={shown} ")));
+        let rest = page(shown);
+        assert!(rest.starts_with(&format!("{shown:03}{suffix}")));
+        assert_eq!(shown + rest.lines().count(), 280);
+    }
+}
+
+#[test]
+fn grep_oversized_multiline_match_still_advances() {
+    let dir = tree();
+    let contents = format!("start\n{}end\nstart end\n", "x\n".repeat(10000));
+    std::fs::write(dir.join("x"), contents).unwrap();
+    let mut args = json!({"pattern": "start.*?end", "multiline": true});
+    let first = grep_blocking(&dir, &dir, &args);
+    assert_eq!(first.brief, "1 match");
+    assert!(first.text.contains("truncated"));
+    assert!(first.text.contains("offset=1"));
+    args["offset"] = json!(1);
+    assert_eq!(grep_blocking(&dir, &dir, &args).text, "x:10003: start end");
+}
+
+#[test]
 fn grep_shows_context_and_other_output_modes() {
     let dir = tree();
     std::fs::write(
@@ -89,18 +224,16 @@ fn streaming_grep_keeps_every_match_and_overlapping_context() {
     let contents = b"before\nneedle one\nneedle two\nafter\nafter two\n";
     let mut reader = std::io::Cursor::new(contents.as_slice());
     let regex = Regex::new("needle").unwrap();
-    let mut out = String::new();
-    let mut matches = 0;
-    stream_content(&mut reader, &regex, 0, 10, "x.txt", &mut out, &mut matches).unwrap();
-    assert_eq!(matches, 2);
-    assert_eq!(out, "x.txt:2: needle one\nx.txt:3: needle two\n");
+    let mut page = grep::Page::new(0, 10);
+    stream_content(&mut reader, &regex, 0, "x.txt", &mut page).unwrap();
+    assert_eq!(page.shown, 2);
+    assert_eq!(page.out, "x.txt:2: needle one\nx.txt:3: needle two\n");
 
     let mut reader = std::io::Cursor::new(contents.as_slice());
-    let mut out = String::new();
-    let mut matches = 0;
-    stream_content(&mut reader, &regex, 2, 10, "x.txt", &mut out, &mut matches).unwrap();
+    let mut page = grep::Page::new(0, 10);
+    stream_content(&mut reader, &regex, 2, "x.txt", &mut page).unwrap();
     assert_eq!(
-        out,
+        page.out,
         "x.txt-1- before\n:2: needle one\n:3: needle two\n-4- after\n-5- after two\n"
     );
     let _ = dir;
@@ -280,18 +413,9 @@ fn a_block_of_joined_matches_past_the_budget_still_prints_what_fits() {
         .collect();
     let mut reader = std::io::Cursor::new(contents.as_bytes());
     let regex = Regex::new("needle").unwrap();
-    let mut out = String::new();
-    let mut matches = 0;
-    let result = stream_content(
-        &mut reader,
-        &regex,
-        1,
-        1000,
-        "x.txt",
-        &mut out,
-        &mut matches,
-    )
-    .unwrap();
+    let mut page = grep::Page::new(0, 1000);
+    let result = stream_content(&mut reader, &regex, 1, "x.txt", &mut page).unwrap();
+    let out = page.out;
     assert!(matches!(result.stop, Some(Stop::Bytes)));
     assert!(
         out.starts_with("x.txt:1: needle"),

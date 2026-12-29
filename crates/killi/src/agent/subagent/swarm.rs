@@ -316,3 +316,62 @@ pub(in crate::agent) fn swarm_work(
     });
     (work, partial)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::tests::{idle_agent, ok, recording_stub, sse, test_client_at};
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn resumed_swarm_keeps_shared_findings_once_for_running_and_queued_children() {
+        let controls = Controls {
+            interactive: true,
+            ..Controls::default()
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        controls.background.borrow_mut().attach(tx);
+        let mut agent = idle_agent("shared-swarm", controls, Rc::new(|_| {}));
+        agent.swarm_parallel.set(1);
+        agent
+            .push(json!({"role": "system", "content": "sys"}))
+            .unwrap();
+        agent
+            .push(json!({"role": "user", "content": "parent-only detail"}))
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        agent.client = Rc::new(test_client_at("test", &url));
+        let context = "src/router.rs:21 dispatches {{item}}";
+        let call = ToolCall {
+            extra_content: None,
+            id: "s".into(),
+            name: "agent_swarm".into(),
+            arguments: json!({
+                "prompt_template": "Review {{item}}",
+                "items": ["alpha.rs", "beta.rs"],
+                "shared_context": context,
+            })
+            .to_string(),
+        };
+        tokio::select! {
+            result = listener.accept() => { result.unwrap(); }
+            output = agent.run_swarm("s", &call) => panic!("{}", output.text),
+            () = tokio::time::sleep(Duration::from_secs(5)) => panic!("first request never started"),
+        }
+        let (url, seen) = recording_stub(vec![ok(&sse("done Status: ready", "stop")); 2]).await;
+        agent.client = Rc::new(test_client_at("test", &url));
+        let id = agent.resume_swarm().unwrap();
+        assert_eq!(rx.try_recv().unwrap().await, id);
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (request, own, other) in [
+            (&requests[0], "alpha.rs", "beta.rs"),
+            (&requests[1], "beta.rs", "alpha.rs"),
+        ] {
+            assert_eq!(request.matches(context).count(), 1);
+            assert_eq!(request.matches(own).count(), 1);
+            assert!(!request.contains(other));
+            assert!(!request.contains("parent-only detail"));
+        }
+    }
+}

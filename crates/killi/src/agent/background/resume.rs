@@ -183,6 +183,9 @@ impl Agent {
             len,
         );
 
+        if report.loaded.worker_override {
+            agent.restore_child_choice(&report.loaded.choice)?;
+        }
         agent.recover()?;
         agent.interrupted = false;
         Ok(Paused::Child(Box::new(Child {

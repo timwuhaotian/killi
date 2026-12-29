@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::agent::Agent;
+use crate::agent::{Agent, Worker};
 use crate::config::{Config, DEFAULT_SWARM_PARALLEL};
 use crate::mcp::Mcp;
 use crate::prompt;
@@ -18,11 +18,11 @@ impl Setup {
     }
 
     pub fn reload(&mut self) -> Result<()> {
-        self.refresh(Config::load()?);
-        Ok(())
+        self.refresh(Config::load()?)
     }
 
-    pub(super) fn refresh(&mut self, config: Config) {
+    pub(super) fn refresh(&mut self, config: Config) -> Result<()> {
+        self.settings.worker = Worker::resolve(&config)?;
         self.skills = Skills::discover(&self.cwd, &config.skills.dirs);
         self.rebuild_prompt(config.guidance());
         self.settings.skills = self.skills.clone();
@@ -37,6 +37,7 @@ impl Setup {
         self.settings.orchestrator = config.advisor_orchestrate;
         self.settings.subagent_timeout = subagent_timeout(&config);
         self.config = config;
+        Ok(())
     }
 
     pub fn refresh_prompt(&mut self) {

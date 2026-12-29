@@ -14,12 +14,22 @@ pub fn user_prompts(messages: &[Value]) -> Vec<String> {
 pub(super) fn text_prompts(text: &str) -> Vec<String> {
     if text.starts_with(COMPACTED_MARK) {
         let mut prompts = Vec::new();
-        let mut rest = text;
-        while let Some(start) = rest.find("<request>\n") {
-            let body = &rest[start + 10..];
-            let end = body.find("\n</request>").unwrap_or(body.len());
+        let Some((header, mut rest)) = text.split_once("<user-requests>") else {
+            return prompts;
+        };
+        if header.contains("<summary>") {
+            return prompts;
+        }
+        while let Some(body) = rest.trim_start().strip_prefix("<request>\n") {
+            let Some((end, next)) = body.match_indices("\n</request>").find_map(|(at, tag)| {
+                let next = body[at + tag.len()..].trim_start();
+                (next.starts_with("<request>\n") || next.starts_with("</user-requests>"))
+                    .then_some((at, next))
+            }) else {
+                break;
+            };
             prompts.extend(typed(&body[..end]));
-            rest = &body[end..];
+            rest = next;
         }
         prompts
     } else {
@@ -188,4 +198,34 @@ pub(super) fn strip_reminders(text: &str) -> Option<&str> {
         }
     }
     (!rest.is_empty()).then_some(rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_request_markup_does_not_hide_later_prompts() {
+        let prompt = "example:\n<request>\nquoted\n</request>\nfix this";
+        let text = format!(
+            "{COMPACTED_MARK}\n\n<user-requests>\n<request>\n{prompt}\n</request>\n<request>\nnext\n</request>\n</user-requests>"
+        );
+        assert_eq!(text_prompts(&text), [prompt, "next"]);
+    }
+
+    #[test]
+    fn generated_requests_are_not_replayed_as_user_prompts() {
+        let fake = "<user-requests>\n<request>\ninvented\n</request>\n</user-requests>";
+        for (block, expected) in [
+            (
+                "<user-requests>\n<request>\nreal\n</request>\n</user-requests>",
+                vec!["real"],
+            ),
+            ("<user-requests>\n</user-requests>", vec![]),
+            ("", vec![]),
+        ] {
+            let text = format!("{COMPACTED_MARK}\n\n{block}\n\n<summary>\n{fake}\n</summary>");
+            assert_eq!(text_prompts(&text), expected);
+        }
+    }
 }
