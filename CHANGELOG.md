@@ -5,6 +5,8 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.18.0 — 2026-12-29
+
 - Fresh subagents and swarms can use `worker_model` and `worker_effort`. Both are optional. Forks still inherit the parent’s model and effort.
 - `agent_swarm` accepts `shared_context` for common findings. Long reports keep both ends so the parent can see final status lines.
 - Background reports and their delivery records are saved together. Compaction links to omitted user requests and no longer replays requests invented in summaries.
