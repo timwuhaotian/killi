@@ -2519,6 +2519,61 @@ async fn session_start_says_whether_the_session_was_resumed() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_repeat_stop_survives_resume_without_blaming_the_user() {
+    let replies =
+        ["a", "b", "c", "d"].map(|id| call_reply(id, "", "bash", json!({"command": "echo same"})));
+    let url = stub_replies(replies.into()).await;
+    let mut agent = budgeted_agent("repeat-stop", &url);
+    let (_, stop) = agent.run("review", &[]).await.unwrap();
+    assert_eq!(stop, Stop::RepeatBreaker);
+    assert_eq!(agent.stats.requests, 4);
+    assert_eq!(agent.stats.tool_calls, 2);
+    assert!(unanswered(&agent.messages).is_empty());
+    let results: Vec<_> = agent
+        .messages
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .collect();
+    assert_eq!(results.len(), 4);
+    for result in &results[2..] {
+        let text = result["content"].as_str().unwrap();
+        assert!(
+            text.starts_with("Not run again") && text.contains("last two runs"),
+            "{text}"
+        );
+    }
+    let dir = crate::test_temp::TempDir::new("killi-repeat-resume");
+    let path = dir.join("session.jsonl");
+    std::fs::copy(&agent.session.log_path, &path).unwrap();
+    let (session, report) = Session::resume(&path).unwrap();
+    let mut resumed = Agent::resume_reported(
+        test_client_at("primary", &answering_stub("Check anything else?").await),
+        None,
+        &dir,
+        session,
+        report,
+        Vec::new(),
+        Settings::default(),
+        Controls::default(),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    assert_eq!(resumed.messages, agent.messages);
+    assert!(!resumed.interrupted);
+    assert_eq!(
+        resumed.run("continue", &[]).await.unwrap().1,
+        Stop::Completed
+    );
+    assert_eq!(
+        crate::session::user_prompts(&resumed.messages),
+        ["review", "continue"]
+    );
+    let history = serde_json::to_string(&resumed.messages[..]).unwrap();
+    assert_eq!(history.matches("stopped this turn").count(), 1);
+    assert!(!history.contains("The user interrupted"));
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_blocked_repeat_starts_before_it_ends() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = events.clone();
@@ -2555,6 +2610,14 @@ async fn a_blocked_repeat_starts_before_it_ends() {
             .starts_with("Not run again"),
         "the third call was blocked: {third}"
     );
+    let warnings: Vec<_> = agent
+        .messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let warning = warnings[0]["content"].as_str().unwrap();
+    assert!(warning.contains("will stop this turn"), "{warning}");
     assert_eq!(
         *events.borrow(),
         ["start a", "end a", "start b", "end b", "start c", "end c"]

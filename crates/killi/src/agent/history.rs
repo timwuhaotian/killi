@@ -270,6 +270,9 @@ pub(super) fn ends_unanswered(messages: &[Value]) -> bool {
         if message["role"] != "user" {
             return message["role"] == "tool";
         }
+        if message["content"] == super::turn::REPEAT_STOPPED {
+            return false;
+        }
         let summary = message["content"]
             .as_str()
             .is_some_and(|text| text.starts_with(crate::session::COMPACTED_MARK));

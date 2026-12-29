@@ -76,7 +76,9 @@ impl Agent {
             self.near_repeats.forget_reads();
         }
 
-        let near_warning = if matches!(
+        let near_warning = if same_as.is_some() {
+            false
+        } else if matches!(
             self.route(&call.name),
             tools::route::Route::Write | tools::route::Route::Edit
         ) && !output.is_error
@@ -104,6 +106,13 @@ impl Agent {
             output.background_report.as_slice(),
         )?;
         self.partial_agents.remove(id);
+        if same_as.is_some() {
+            if count >= REPEAT_BLOCK_STOP_AFTER {
+                return Ok(true);
+            }
+            self.push(json!({"role": "user", "content": "<system-reminder>Repeating the blocked call will stop this turn. Use the earlier result to answer, or try a different approach if something is still missing.</system-reminder>"}))?;
+            return Ok(false);
+        }
         if REPEAT_WARNINGS.contains(&count) {
             let same_part = if same {
                 let brief = if output.brief.is_empty() {
@@ -138,12 +147,7 @@ impl Agent {
             self.push(json!({"role": "user", "content": note}))?;
         }
 
-        let limit = if same_as.is_some() {
-            REPEAT_BLOCK_STOP_AFTER
-        } else {
-            REPEAT_STOP
-        };
-        Ok(same && count >= limit)
+        Ok(same && count >= REPEAT_STOP)
     }
 
     pub(in crate::agent) fn repeat_block(&self, call: &ToolCall) -> Option<(u64, tools::Output)> {
@@ -155,8 +159,8 @@ impl Agent {
             return None;
         }
         let output = tools::Output::ok(format!(
-            "Not run again: this exact `{}` call was already made {} times and returned the same result each time. The previous result ended with:\n{}\n\nChange the call (different arguments or another tool) or reply in text instead of repeating it.",
-            call.name, repeat.count, repeat.tail
+            "Not run again: the last two runs of this exact `{}` call returned the same result. It ended with:\n{}",
+            call.name, repeat.tail
         ))
         .brief(format!("not run: repeated {}", call.name));
         Some((repeat.result, output))

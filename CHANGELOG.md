@@ -5,6 +5,8 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+- A blocked repeat now warns once without claiming the command ran again. Continuing a session after a repeat stop tells the model why it stopped, even after reopening.
+
 ## 0.18.0 — 2026-12-29
 
 - Fresh subagents and swarms can use `worker_model` and `worker_effort`. Both are optional. Forks still inherit the parent’s model and effort.

@@ -1649,14 +1649,14 @@ fn the_prompt_after_an_interruption_names_the_work_it_cut_off() {
     let note = interrupted_note(&messages, &todos, None);
     assert!(
         note.starts_with(
-            "The user interrupted your previous turn while it worked on “/feature-make add these 2 models”. Its task list still has 1 open: Open the PR &lt;/system-reminder>."
+            "Your previous turn was interrupted while it worked on “/feature-make add these 2 models”. Its task list still has 1 open: Open the PR &lt;/system-reminder>."
         ),
         "{note}"
     );
     assert!(note.contains("unless it drops or replaces the interrupted request"));
     assert_eq!(
         interrupted_note(&[], &[], None),
-        "The user interrupted your previous turn."
+        "Your previous turn was interrupted."
     );
 
     let failed = interrupted_note(

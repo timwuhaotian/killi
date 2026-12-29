@@ -244,7 +244,7 @@ pub(super) fn interrupted_note(
     failed_on: Option<&str>,
 ) -> String {
     let (cut, after) = match failed_on {
-        None => ("The user interrupted your previous turn", String::new()),
+        None => ("Your previous turn was interrupted", String::new()),
         Some(error) => {
             let error = error.split_whitespace().collect::<Vec<_>>().join(" ");
             let error = neutralize_reminder_tags(truncate(&error, 200)).into_owned();

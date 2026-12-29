@@ -3,6 +3,8 @@ use super::*;
 
 const MAX_CONTINUATIONS: u32 = 3;
 
+pub(super) const REPEAT_STOPPED: &str = "<system-reminder>Killi stopped this turn because you repeated the same tool call. The task is unfinished. If asked to continue, use the earlier results and take a different approach rather than repeating that call.</system-reminder>";
+
 const GOAL_RESUME_PROMPT: &str = "<system-reminder>The user resumed the session goal. Continue its unfinished work now.</system-reminder>";
 
 const LEFT_RUNNING: &str = "Stop with task_stop what nothing needs anymore, such as a server or watcher started for a test or a check. If one should keep running, say so in your reply.";
@@ -423,6 +425,7 @@ impl Agent {
                 skipped_unchecked = true;
             }
             if batch.stop {
+                self.push(json!({"role": "user", "content": REPEAT_STOPPED}))?;
                 return Ok((String::new(), Stop::RepeatBreaker));
             }
         }
