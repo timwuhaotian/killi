@@ -93,7 +93,7 @@ impl App {
                         self.notice(note);
                     }
                     Stop::RepeatBreaker => {
-                        let note = "Stopped: the agent kept repeating the same tool call. Tell it what to read or run instead, or pick another model with /model.";
+                        let note = "Stopped: the agent kept repeating a tool call or its reasoning. Suggest a different approach or switch models with /model.";
                         notice_line = first_line(note, 120);
                         self.notice(note);
                     }

@@ -3,6 +3,8 @@ use super::*;
 
 const MAX_CONTINUATIONS: u32 = 3;
 
+pub(super) const REASONING_STOPPED: &str = "<system-reminder>Killi stopped this turn because your reasoning kept repeating across tool requests. The task is unfinished. If asked to continue, use the earlier results and take a different approach.</system-reminder>";
+
 pub(super) const REPEAT_STOPPED: &str = "<system-reminder>Killi stopped this turn because you repeated the same tool call. The task is unfinished. If asked to continue, use the earlier results and take a different approach rather than repeating that call.</system-reminder>";
 
 const GOAL_RESUME_PROMPT: &str = "<system-reminder>The user resumed the session goal. Continue its unfinished work now.</system-reminder>";
@@ -235,6 +237,7 @@ impl Agent {
 
             overflow_compacted = false;
             media_stripped = false;
+            let reasoning_streak = self.reasoning_streak(&reply);
             let truncated = reply.finish_reason.as_deref() == Some("length");
             if truncated && thought_only(&reply) {
                 self.drop_cut_thought(&reply)?;
@@ -414,6 +417,17 @@ impl Agent {
                     Stop::Completed,
                 ));
             }
+            if reasoning_streak >= NEAR_REPEAT_WARN_AT && !self.pending_steer() {
+                for (id, _) in calls {
+                    self.push(json!({"role": "tool", "tool_call_id": id, "content": "Not run: the same long reasoning repeated across tool requests."}))?;
+                }
+                if reasoning_streak > NEAR_REPEAT_WARN_AT {
+                    self.push(json!({"role": "user", "content": REASONING_STOPPED}))?;
+                    return Ok((String::new(), Stop::RepeatBreaker));
+                }
+                self.push(json!({"role": "user", "content": "<system-reminder>Use the latest results to answer or take a different approach. Repeating the same reasoning again will stop this turn, even with different tool arguments.</system-reminder>"}))?;
+                continue;
+            }
             let batch = self.execute_calls(calls, truncated).await?;
             screen = batch.screen;
             skydive_only |= screen.is_some();
@@ -472,6 +486,7 @@ impl Agent {
             self.push_images(&images)?;
         }
         if steered_any {
+            self.near_repeats.note_reasoning(None);
             self.push(json!({"role": "user", "content": STEERED}))?;
         }
         let plan = self.controls.plan.get();

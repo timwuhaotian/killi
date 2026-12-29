@@ -5,19 +5,32 @@ pub(super) const NEAR_REPEAT_WARN_AT: u32 = 3;
 #[derive(Default)]
 pub(super) struct NearRepeats {
     counts: HashMap<u64, u32>,
+    reasoning: Option<(u64, u32)>,
 
     reads: HashMap<String, (Vec<(usize, usize)>, u32)>,
 }
 
 impl NearRepeats {
     pub(super) fn clear(&mut self) {
+        self.reasoning = None;
         self.counts.clear();
         self.reads.clear();
     }
 
     #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
-        self.counts.is_empty() && self.reads.is_empty()
+        self.reasoning.is_none() && self.counts.is_empty() && self.reads.is_empty()
+    }
+
+    pub(super) fn note_reasoning(&mut self, fingerprint: Option<u64>) -> u32 {
+        self.reasoning = fingerprint.map(|hash| {
+            let count = match self.reasoning {
+                Some((previous, count)) if previous == hash => count + 1,
+                _ => 1,
+            };
+            (hash, count)
+        });
+        self.reasoning.map_or(0, |(_, count)| count)
     }
 
     pub(super) fn forget_reads(&mut self) {

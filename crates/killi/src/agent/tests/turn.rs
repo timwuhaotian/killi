@@ -2518,6 +2518,80 @@ async fn session_start_says_whether_the_session_was_resumed() {
     }
 }
 
+fn reasoning_calls(reasoning: &str, patterns: &[&str]) -> String {
+    let calls: Vec<_> = patterns
+        .iter()
+        .enumerate()
+        .map(|(index, pattern)| {
+            json!({"index": index, "id": "call", "type": "function", "function": {
+                "name": "grep", "arguments": json!({"pattern": pattern}).to_string()
+            }})
+        })
+        .collect();
+    let chunk = json!({"choices": [{"delta": {"reasoning_content": reasoning, "tool_calls": calls}, "finish_reason": "tool_calls"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn repeated_reasoning_blocks_whole_batches_even_as_arguments_change() {
+    let reasoning = "字".repeat(1000);
+    let url = stub_replies(vec![
+        reasoning_calls(&reasoning, &["one", "two"]),
+        reasoning_calls(&reasoning, &["three"]),
+        reasoning_calls(&reasoning, &["four", "five"]),
+        reasoning_calls(&reasoning, &["six", "seven"]),
+        reasoning_calls(&reasoning, &["eight"]),
+        sse("done", "stop"),
+    ])
+    .await;
+    let mut agent = budgeted_agent("reasoning-loop", &url);
+    assert_eq!(
+        agent.run("review", &[]).await.unwrap().1,
+        Stop::RepeatBreaker
+    );
+    assert_eq!(agent.stats.requests, 4);
+    assert_eq!(agent.stats.tool_calls, 3);
+    assert!(unanswered(&agent.messages).is_empty());
+    assert!(!history::ends_unanswered(&agent.messages));
+    let results: Vec<_> = agent
+        .messages
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .collect();
+    assert_eq!(results.len(), 7);
+    for (i, result) in results[3..].iter().enumerate() {
+        assert_eq!(result["tool_call_id"], format!("call__{}", i + 4));
+        assert!(result["content"].as_str().unwrap().starts_with("Not run:"));
+    }
+    assert_eq!(agent.run("continue", &[]).await.unwrap().1, Stop::Completed);
+    assert_eq!(agent.stats.tool_calls, 4);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn changed_reasoning_recovers_after_a_warning_and_short_replies_do_not_trip_it() {
+    let short = "字".repeat(999);
+    let long = "a".repeat(1000);
+    let other = "b".repeat(1000);
+    let mut replies: Vec<_> = [
+        &short, &short, &short, &long, &long, &other, &other, &other, &long,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, text)| reasoning_calls(text, &[&i.to_string()]))
+    .collect();
+    replies.push(sse("done", "stop"));
+    let mut agent = budgeted_agent("reasoning-recovery", &stub_replies(replies).await);
+    assert_eq!(agent.run("review", &[]).await.unwrap().1, Stop::Completed);
+    assert_eq!(agent.stats.tool_calls, 8);
+    let blocked: Vec<_> = agent
+        .messages
+        .iter()
+        .filter(|m| m["role"] == "tool" && m["content"].as_str().unwrap().starts_with("Not run:"))
+        .collect();
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0]["tool_call_id"], "call__8");
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_repeat_stop_survives_resume_without_blaming_the_user() {
     let replies =

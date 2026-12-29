@@ -3,6 +3,14 @@ use super::*;
 use super::calls::neutralized;
 
 impl Agent {
+    pub(in crate::agent) fn reasoning_streak(&mut self, reply: &Reply) -> u32 {
+        const MIN_CHARS: usize = 1000;
+        let eligible = reply.tool_calls.iter().any(|call| !answer_keyed(call))
+            && reply.reasoning.trim().chars().nth(MIN_CHARS - 1).is_some();
+        self.near_repeats
+            .note_reasoning(eligible.then(|| hash_text(&reply.reasoning)))
+    }
+
     pub(in crate::agent) fn finish_call(
         &mut self,
         id: &str,

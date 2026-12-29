@@ -5,6 +5,8 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+- Killi now catches loops where the model repeats long reasoning while changing tool arguments. It skips the third batch and stops the turn if the next reply repeats it again.
+
 ## 0.18.1 — 2026-12-29
 
 - A blocked repeat now warns once without claiming the command ran again. Continuing a session after a repeat stop tells the model why it stopped, even after reopening.
