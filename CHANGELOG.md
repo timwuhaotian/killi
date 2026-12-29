@@ -5,6 +5,10 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.17.7 — 2026-12-29
+
+- Windows release publishing now reads source and metadata files as UTF-8 and handles non-UTF-8 command output without failing.
+
 ## 0.17.6 — 2026-12-29
 
 - Windows release publishing now handles non-UTF-8 command output without failing.

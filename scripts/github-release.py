@@ -59,7 +59,7 @@ def file_sha256(path):
 
 
 def cargo_version(root):
-    version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    version = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     if not isinstance(version, str) or not version:
         raise ValueError("Cargo.toml has no workspace package version")
     return version
@@ -69,7 +69,7 @@ def check_source(root, tag):
     version = cargo_version(root)
     if tag != f"v{version}":
         raise ValueError(f"tag {tag} does not match Cargo.toml version v{version}")
-    notes((root / "CHANGELOG.md").read_text(), version)
+    notes((root / "CHANGELOG.md").read_text(encoding="utf-8"), version)
     return version
 
 
@@ -89,7 +89,7 @@ def verified_bundle(bundle, version, source_sha):
         if actual_files != expected_files:
             raise ValueError(f"{directory} must contain exactly {binary} and metadata.json")
         metadata = json.loads(
-            (artifact / "metadata.json").read_text(),
+            (artifact / "metadata.json").read_text(encoding="utf-8"),
             object_pairs_hook=metadata_object,
         )
         if not isinstance(metadata, dict) or set(metadata) != {"version", "source_sha", "sha256"}:

@@ -82,6 +82,11 @@ class Fixture(unittest.TestCase):
 
 
 class SourceTests(Fixture):
+    def test_source_files_are_read_as_utf8(self):
+        with patch.object(Path, "read_text", return_value='[workspace.package]\nversion = "1.2.3"\n') as read:
+            self.assertEqual(github_release.cargo_version(self.root), VERSION)
+            self.assertEqual(read.call_args.kwargs["encoding"], "utf-8")
+
     def test_matching_tag_cargo_version_and_notes(self):
         self.assertEqual(github_release.check_source(self.root, "v1.2.3"), VERSION)
 
