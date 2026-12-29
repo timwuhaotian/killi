@@ -129,7 +129,7 @@ jobs:
             cp "target/release/$source_binary" "artifact/$BINARY"
           fi
           if [[ -n "$TARGET" && "$TARGET" != "$HOST" ]]; then
-            lipo -verify_arch arm64 "artifact/$BINARY"
+            lipo "artifact/$BINARY" -verify_arch arm64
           fi
           python - <<'PY'
           import hashlib
