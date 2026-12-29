@@ -5,6 +5,11 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.17.4 — 2026-12-29
+
+- Esc keeps the swarm panel visible with frozen timers, call counts and each member's last action. After an interruption or provider limit, use `/swarm resume` in the same session to continue unfinished work in the background. Completed reports are reused. You can switch models first.
+- Windows x64 builds are now available as `killi-windows-x64.exe` on GitHub Releases, with support for `killi update`.
+
 ## 0.17.3 — 2026-12-28
 
 - The idle planet is redrawn as a banded, evenly lit Saturn with a wide, unbroken ring. A highlight laps the ring every 5 seconds with `✦` sparks following it, and a click now spins the planet one full turn so it settles without a jump.
