@@ -2593,21 +2593,99 @@ async fn changed_reasoning_recovers_after_a_warning_and_short_replies_do_not_tri
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_repeat_compacts_without_the_loop_and_finishes_by_reading_another_file() {
+    let task = |status: &str| {
+        call_reply(
+            status,
+            "",
+            "todo_write",
+            json!({"todos": [{"content": "Check the second version", "status": status}]}),
+        )
+    };
+    let read = |id: &str, path: &str| call_reply(id, "", "read", json!({"path": path}));
+    let (url, bodies) = recording_stub(vec![
+        ok(&task("in_progress")),
+        ok(&read("a", "first.txt")),
+        ok(&read("b", "first.txt")),
+        ok(&read("c", "first.txt")),
+        ok(&read("d", "first.txt")),
+        ok(&sse("The first version is red.", "stop")),
+        ok(&read("e", "second.txt")),
+        ok(&task("completed")),
+        ok(&sse("Red changed to blue.", "stop")),
+    ])
+    .await;
+    let mut agent = budgeted_agent("repeat-compact", &url);
+    std::fs::write(agent.ctx.cwd.join("first.txt"), "red\n".repeat(500)).unwrap();
+    std::fs::write(agent.ctx.cwd.join("second.txt"), "blue").unwrap();
+    let (text, stop) = agent.run("Compare the two files", &[]).await.unwrap();
+    assert_eq!(
+        (text.as_str(), stop),
+        ("Red changed to blue.", Stop::Completed)
+    );
+    assert_eq!(agent.stats.tool_calls, 5);
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 9);
+    let next: Value = serde_json::from_str(&bodies[6]).unwrap();
+    let messages = next["messages"].as_array().unwrap();
+    assert_eq!(
+        crate::session::user_prompts(messages),
+        ["Compare the two files"]
+    );
+    assert!(bodies[6].contains("The first version is red."));
+    assert!(bodies[6].contains("[in_progress] Check the second version"));
+    assert!(
+        messages
+            .iter()
+            .all(|m| m["role"] != "tool" && m["tool_calls"].is_null())
+    );
+    let after_read: Value = serde_json::from_str(&bodies[7]).unwrap();
+    let messages = after_read["messages"].as_array().unwrap();
+    assert!(unanswered(messages).is_empty());
+    assert!(
+        messages
+            .iter()
+            .any(|m| m["tool_call_id"] == "e" && m["content"].as_str().unwrap().contains("blue"))
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_repeat_stop_survives_resume_without_blaming_the_user() {
-    let replies =
-        ["a", "b", "c", "d"].map(|id| call_reply(id, "", "bash", json!({"command": "echo same"})));
-    let url = stub_replies(replies.into()).await;
+    let bash = |id: &str| {
+        call_reply(
+            id,
+            "",
+            "bash",
+            json!({"command": "echo same >> runs.txt && echo same"}),
+        )
+    };
+    let (url, bodies) = recording_stub(vec![
+        ok(&bash("a")),
+        ok(&bash("b")),
+        ok(&bash("c")),
+        ok(&bash("d")),
+        ok(&sse("The command already succeeded.", "stop")),
+        ok(&bash("e")),
+    ])
+    .await;
     let mut agent = budgeted_agent("repeat-stop", &url);
     let (_, stop) = agent.run("review", &[]).await.unwrap();
     assert_eq!(stop, Stop::RepeatBreaker);
-    assert_eq!(agent.stats.requests, 4);
+    assert_eq!(agent.stats.requests, 6);
     assert_eq!(agent.stats.tool_calls, 2);
+    assert_eq!(
+        std::fs::read_to_string(agent.ctx.cwd.join("runs.txt"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
     assert!(unanswered(&agent.messages).is_empty());
-    let results: Vec<_> = agent
-        .messages
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .collect();
+    assert!(agent.messages.iter().any(|m| m["tool_call_id"] == "e"));
+    let summary: Value = serde_json::from_str(&bodies.lock().unwrap()[4]).unwrap();
+    let messages = summary["messages"].as_array().unwrap();
+    assert!(unanswered(messages).is_empty());
+    let results: Vec<_> = messages.iter().filter(|m| m["role"] == "tool").collect();
     assert_eq!(results.len(), 4);
     for result in &results[2..] {
         let text = result["content"].as_str().unwrap();
@@ -2620,8 +2698,9 @@ async fn a_repeat_stop_survives_resume_without_blaming_the_user() {
     let path = dir.join("session.jsonl");
     std::fs::copy(&agent.session.log_path, &path).unwrap();
     let (session, report) = Session::resume(&path).unwrap();
+    let url = stub_replies(vec![bash("f"), sse("Check anything else?", "stop")]).await;
     let mut resumed = Agent::resume_reported(
-        test_client_at("primary", &answering_stub("Check anything else?").await),
+        test_client_at("primary", &url),
         None,
         &dir,
         session,
@@ -2634,10 +2713,15 @@ async fn a_repeat_stop_survives_resume_without_blaming_the_user() {
     .unwrap();
     assert_eq!(resumed.messages, agent.messages);
     assert!(!resumed.interrupted);
+    let (text, stop) = resumed.run("continue", &[]).await.unwrap();
     assert_eq!(
-        resumed.run("continue", &[]).await.unwrap().1,
-        Stop::Completed
+        (text.as_str(), stop),
+        ("Check anything else?", Stop::Completed)
     );
+    assert_eq!(resumed.stats.requests, 2);
+    assert_eq!(resumed.stats.tool_calls, 0);
+    assert!(!dir.join("runs.txt").exists());
+    assert!(resumed.messages.iter().any(|m| m["tool_call_id"] == "f"));
     assert_eq!(
         crate::session::user_prompts(&resumed.messages),
         ["review", "continue"]
@@ -2645,6 +2729,43 @@ async fn a_repeat_stop_survives_resume_without_blaming_the_user() {
     let history = serde_json::to_string(&resumed.messages[..]).unwrap();
     assert_eq!(history.matches("stopped this turn").count(), 1);
     assert!(!history.contains("The user interrupted"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_repeat_with_no_summary_still_blocks_the_call_on_continue() {
+    let read = |id: &str| call_reply(id, "", "read", json!({"path": "first.txt"}));
+    let url = stub_replies(vec![
+        read("a"),
+        read("b"),
+        read("c"),
+        read("d"),
+        read("summary-a"),
+        read("summary-b"),
+        call_reply("check", "", "bash", json!({"command": "echo check"})),
+        read("e"),
+        sse("Done.", "stop"),
+        read("f"),
+        sse("New result.", "stop"),
+    ])
+    .await;
+    let mut agent = budgeted_agent("repeat-no-summary", &url);
+    std::fs::write(agent.ctx.cwd.join("first.txt"), "red").unwrap();
+    assert_eq!(
+        agent.run("review", &[]).await.unwrap().1,
+        Stop::RepeatBreaker
+    );
+    assert_eq!(agent.stats.requests, 6);
+    assert_eq!(
+        agent.run("继续修完并合并部署", &[]).await.unwrap().1,
+        Stop::Completed
+    );
+    assert_eq!(agent.stats.tool_calls, 3);
+    assert_eq!(
+        agent.run("Review again", &[]).await.unwrap().1,
+        Stop::Completed
+    );
+    assert_eq!(agent.stats.tool_calls, 4);
+    assert!(unanswered(&agent.messages).is_empty());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2691,7 +2812,7 @@ async fn a_blocked_repeat_starts_before_it_ends() {
         .collect();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     let warning = warnings[0]["content"].as_str().unwrap();
-    assert!(warning.contains("will stop this turn"), "{warning}");
+    assert!(warning.contains("Do not repeat"), "{warning}");
     assert_eq!(
         *events.borrow(),
         ["start a", "end a", "start b", "end b", "start c", "end c"]

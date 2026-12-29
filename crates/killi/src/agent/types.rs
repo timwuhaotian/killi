@@ -428,6 +428,7 @@ pub(super) struct PendingPrompt {
 
 #[derive(Default)]
 pub(super) struct Repeat {
+    pub(super) guarded: bool,
     pub(super) count: u32,
     pub(super) result: u64,
 

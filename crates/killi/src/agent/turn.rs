@@ -70,6 +70,7 @@ impl Agent {
 
         self.repeats.clear();
         self.near_repeats.clear();
+        let mut repeat_recovered = self.resume_repeat();
         self.swarm_used = 0;
         self.count_cut_off();
         self.learned_this_turn = false;
@@ -439,6 +440,26 @@ impl Agent {
                 skipped_unchecked = true;
             }
             if batch.stop {
+                if !repeat_recovered && let Some(call) = batch.repeated {
+                    repeat_recovered = true;
+                    match self.compact_with(None, CompactMode::Repeat).await {
+                        Ok(()) => {
+                            self.guard_repeat(&call, false);
+                            let label = format!("{} {}", call.name, call.arguments);
+                            let label = neutralize_reminder_tags(truncate(&label, 400));
+                            self.push(json!({"role": "user", "content": format!("<system-reminder>Recovered from a tool loop. Do not repeat this exact call: {label}. Use the summary and take a different step or answer. Repeating it will stop this turn.</system-reminder>")}))?;
+                            continue;
+                        }
+                        Err(error) => {
+                            if let Some(reason) = error.downcast_ref::<budget::BudgetExhausted>() {
+                                return Ok((answer(held, continued_text), Stop::Budget(*reason)));
+                            }
+                            (self.sink)(Event::Notice(format!(
+                                "Repeat recovery failed: {error:#}"
+                            )));
+                        }
+                    }
+                }
                 self.push(json!({"role": "user", "content": REPEAT_STOPPED}))?;
                 return Ok((String::new(), Stop::RepeatBreaker));
             }

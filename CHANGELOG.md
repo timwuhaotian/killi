@@ -5,6 +5,10 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.18.3 — 2026-12-29
+
+- When the agent keeps requesting a blocked tool call, killi now summarizes progress once and lets it try a different approach. The original call stays blocked. Asking for it again stops the turn, and continuing or reopening the session does not run it again.
+
 ## 0.18.2 — 2026-12-29
 
 - Killi now catches loops where the model repeats long reasoning while changing tool arguments. It skips the third batch and stops the turn if the next reply repeats it again.

@@ -25,6 +25,7 @@ pub(super) const DEFAULT_OUTPUT_RESERVE: u64 = 4_096;
 pub(super) enum CompactMode {
     Full,
     Reduced,
+    Repeat,
 }
 
 pub(super) const REDUCED_RESULT_CHARS: usize = 2_000;
@@ -107,10 +108,13 @@ impl Agent {
         (context, suffix, limit, reserve): (u64, u64, u64, u64),
     ) -> Result<()> {
         let mut request = match mode {
-            CompactMode::Full => self.messages.to_vec(),
+            CompactMode::Full | CompactMode::Repeat => self.messages.to_vec(),
             CompactMode::Reduced => reduced(&self.messages),
         };
         let mut instruction = COMPACT_INSTRUCTION.to_string();
+        if mode == CompactMode::Repeat {
+            instruction.push_str("\nThe agent got stuck repeating a tool call. Preserve the useful results, completed work, open tasks and a different next step. Do not replay the loop.");
+        }
         if let Some(focus) = focus.filter(|f| !f.trim().is_empty()) {
             instruction.push_str(&format!(
                 "\nThe user asked the summary to focus on: {focus}"
@@ -124,7 +128,7 @@ impl Agent {
             .complete_with_fallback(&request, false, &mut unsettled)
             .await
         {
-            Err(error) if mode == CompactMode::Full && is_overflow(&error) => {
+            Err(error) if mode != CompactMode::Reduced && is_overflow(&error) => {
                 request = reduced(&self.messages);
                 request.push(instruction);
                 self.complete_with_fallback(&request, false, &mut unsettled)
@@ -171,7 +175,10 @@ impl Agent {
             );
         }
 
-        let tail_from = tail_start(&self.messages, self.tail_budget(limit));
+        let tail_from = match mode {
+            CompactMode::Repeat => None,
+            _ => tail_start(&self.messages, self.tail_budget(limit)),
+        };
         let (old, tail) = self
             .messages
             .split_at(tail_from.unwrap_or(self.messages.len()));

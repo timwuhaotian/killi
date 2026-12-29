@@ -21,6 +21,7 @@ pub(super) fn skipped_for_message(message: &Value) -> bool {
 #[derive(Debug, Default)]
 pub(super) struct Batch {
     pub(super) stop: bool,
+    pub(super) repeated: Option<ToolCall>,
     pub(super) screen: Option<String>,
 }
 
@@ -74,8 +75,10 @@ impl Agent {
                     ),
                 );
                 let started = Instant::now();
-                batch.stop |=
-                    self.finish_call(id, call, output, started.elapsed(), Some(same_as))?;
+                if self.finish_call(id, call, output, started.elapsed(), Some(same_as))? {
+                    batch.stop = true;
+                    batch.repeated.get_or_insert_with(|| call.clone());
+                }
                 i += 1;
                 continue;
             }
@@ -106,7 +109,10 @@ impl Agent {
             if self.route(&calls[i].1.name) == tools::route::Route::Subagent && self.depth == 0 {
                 let end = calls[i..]
                     .iter()
-                    .position(|(_, c)| self.route(&c.name) != tools::route::Route::Subagent)
+                    .position(|(_, c)| {
+                        self.route(&c.name) != tools::route::Route::Subagent
+                            || self.repeat_block(c).is_some()
+                    })
                     .map_or(calls.len(), |n| i + n);
                 let started = Instant::now();
                 let outputs = self.run_subagents(&calls[i..end]).await;

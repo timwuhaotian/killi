@@ -2,7 +2,74 @@ use super::*;
 
 use super::calls::neutralized;
 
+const REFUSED: &str = "Not run again: the last two runs of this exact";
+const GUARDED: &str = "Not run again: this exact call already caused a repeat stop. Use the earlier results or take a different approach.";
+
 impl Agent {
+    pub(in crate::agent) fn guard_repeat(&mut self, call: &ToolCall, warn_first: bool) {
+        self.repeats.insert(
+            hash_call(call),
+            Repeat {
+                guarded: true,
+                count: if warn_first {
+                    REPEAT_BLOCK_AFTER
+                } else {
+                    REPEAT_BLOCK_STOP_AFTER - 1
+                },
+                ..Repeat::default()
+            },
+        );
+    }
+
+    pub(in crate::agent) fn resume_repeat(&mut self) -> bool {
+        let Some((stop, history)) = self.messages.split_last() else {
+            return false;
+        };
+        if stop["role"] != "user" || stop["content"] != super::super::turn::REPEAT_STOPPED {
+            return false;
+        }
+        let Some(at) = history.iter().rposition(|m| m["role"] == "assistant") else {
+            return false;
+        };
+        let Some(calls) = history[at]["tool_calls"].as_array() else {
+            return false;
+        };
+        let results = &history[at + 1..];
+        let Some(blocked) = results
+            .iter()
+            .find(|m| m["role"] == "tool" && m["content"] == GUARDED)
+            .or_else(|| {
+                results.iter().rev().find(|m| {
+                    m["role"] == "tool"
+                        && m["content"]
+                            .as_str()
+                            .is_some_and(|text| text.starts_with(REFUSED))
+                })
+            })
+        else {
+            return false;
+        };
+        let Some(call) = calls
+            .iter()
+            .find(|call| call["id"] == blocked["tool_call_id"])
+        else {
+            return false;
+        };
+        let function = &call["function"];
+        let (Some(name), Some(arguments)) =
+            (function["name"].as_str(), function["arguments"].as_str())
+        else {
+            return false;
+        };
+        let call = ToolCall {
+            name: name.into(),
+            arguments: arguments.into(),
+            ..ToolCall::default()
+        };
+        self.guard_repeat(&call, true);
+        true
+    }
+
     pub(in crate::agent) fn reasoning_streak(&mut self, reply: &Reply) -> u32 {
         const MIN_CHARS: usize = 1000;
         let eligible = reply.tool_calls.iter().any(|call| !answer_keyed(call))
@@ -67,6 +134,10 @@ impl Agent {
             output.text = self.shorten(&output.text);
         }
         let result = same_as.unwrap_or_else(|| hash_text(&output.text));
+        let edited = matches!(
+            self.route(&call.name),
+            tools::route::Route::Write | tools::route::Route::Edit
+        ) && !output.is_error;
         if same_as.is_none()
             && !parallel_read(call)
             && !matches!(
@@ -77,20 +148,17 @@ impl Agent {
             )
         {
             let is_bash = self.route(&call.name) == tools::route::Route::Bash;
-            self.repeats.retain(|key, _| {
+            self.repeats.retain(|key, repeat| {
                 let kind = key & REPEAT_KIND_MASK;
-                kind != REPEAT_READ && (is_bash || kind != REPEAT_BASH)
+                (repeat.guarded && !edited)
+                    || (kind != REPEAT_READ && (is_bash || kind != REPEAT_BASH))
             });
             self.near_repeats.forget_reads();
         }
 
         let near_warning = if same_as.is_some() {
             false
-        } else if matches!(
-            self.route(&call.name),
-            tools::route::Route::Write | tools::route::Route::Edit
-        ) && !output.is_error
-        {
+        } else if edited {
             self.near_repeats.clear();
             false
         } else {
@@ -118,7 +186,7 @@ impl Agent {
             if count >= REPEAT_BLOCK_STOP_AFTER {
                 return Ok(true);
             }
-            self.push(json!({"role": "user", "content": "<system-reminder>Repeating the blocked call will stop this turn. Use the earlier result to answer, or try a different approach if something is still missing.</system-reminder>"}))?;
+            self.push(json!({"role": "user", "content": "<system-reminder>Do not repeat the blocked call. Use the earlier result to answer, or try a different approach if something is still missing.</system-reminder>"}))?;
             return Ok(false);
         }
         if REPEAT_WARNINGS.contains(&count) {
@@ -163,11 +231,17 @@ impl Agent {
             return None;
         }
         let repeat = self.repeats.get(&hash_call(call))?;
+        if repeat.guarded {
+            return Some((
+                repeat.result,
+                tools::Output::ok(GUARDED).brief(format!("not run: repeated {}", call.name)),
+            ));
+        }
         if repeat.count < REPEAT_BLOCK_AFTER || !repeat.same {
             return None;
         }
         let output = tools::Output::ok(format!(
-            "Not run again: the last two runs of this exact `{}` call returned the same result. It ended with:\n{}",
+            "{REFUSED} `{}` call returned the same result. It ended with:\n{}",
             call.name, repeat.tail
         ))
         .brief(format!("not run: repeated {}", call.name));
