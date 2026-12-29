@@ -5,6 +5,11 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.17.5 — 2026-12-29
+
+- Release builds now verify the Rust host architecture, validate cross-compiled Apple silicon binaries without executing them, and allow cold snapshot initialization enough time on loaded macOS runners.
+- The homepage now centers on a replayable terminal session showing killi's interface and workflow.
+
 ## 0.17.4 — 2026-12-29
 
 - Esc keeps the swarm panel visible with frozen timers, call counts and each member's last action. After an interruption or provider limit, use `/swarm resume` in the same session to continue unfinished work in the background. Completed reports are reused. You can switch models first.
