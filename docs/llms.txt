@@ -1,17 +1,24 @@
 # killi
 
-> killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It is a
-> single native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux
-> (x64 and arm64); it starts in under 10 ms, uses about 18 MB of
-> RAM while running a prompt, and is designed so 70–90% of input tokens hit the provider's prompt
-> cache. It works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM —
-> including ChatGPT subscriptions — and supports MCP servers, subagents, plan mode, skills, hooks,
-> AGENTS.md and user memory. It is an open-source (MIT), lightweight alternative to Claude Code, Codex CLI,
-> opencode and Kimi Code.
+> killi is an MIT-licensed AI coding agent for the terminal, written in Rust and distributed as a single native binary. It works with OpenAI-compatible, Anthropic-compatible and OpenAI Responses models, including ChatGPT subscriptions.
 
-- [GitHub repository](https://github.com/timwuhaotian/killi): source, install command and full README
-- [README](https://github.com/timwuhaotian/killi/blob/main/README.md): features, benchmarks and usage
-- [Install](https://github.com/timwuhaotian/killi#install): `curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh`
-- [Size and memory benchmarks](https://github.com/timwuhaotian/killi#size-and-memory): killi ~18 MB vs Claude Code 318 MB, Kimi Code 408 MB, opencode 2 332 MB (measured October–November 2026; stale — re-measure before citing)
-- [Capability tests](https://github.com/timwuhaotian/killi#capability-tests): 14 tasks; 5.6× fewer input tokens than Kimi Code
-- [docs/decisions.md](https://github.com/timwuhaotian/killi/blob/main/docs/decisions.md): design rationale
+## Setup
+
+- [macOS (Apple silicon or Intel) and Linux (x64 or arm64)](https://github.com/timwuhaotian/killi#install): With Python 3 installed, run `curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh`. The installer verifies the binary and puts it in `~/.local/bin`.
+- [Windows x64](https://github.com/timwuhaotian/killi/blob/main/README.md#install): Follow the manual PowerShell steps to download `killi-windows-x64.exe`, verify its SHA-256 digest and version, and add `$env:LOCALAPPDATA\Programs\killi` to `PATH`. The shell installer does not support Windows.
+- [Build from source](https://github.com/timwuhaotian/killi): With Rust 1.94 or newer, run `cargo install --path crates/killi` from the repository root.
+- Start with `killi login chatgpt` followed by `killi`, or launch `killi` and use `/provider` to configure an API key. `killi update` works on all supported platforms.
+
+## Usage and caveats
+
+- [Commands](https://github.com/timwuhaotian/killi#see-it-work): Use `/plan` to block edits until you approve a plan, `/swarm` to parallelize work across subagents, `@file` to attach files and `/help` to list commands.
+- [Features](https://github.com/timwuhaotian/killi#why-killi): MCP servers, skills, hooks, `AGENTS.md`, memory, background tasks, resumable logs and communication between running sessions.
+- [Trade-offs](https://github.com/timwuhaotian/killi#trade-offs): By default, commands and edits run without approval prompts. Use `/undo` or Git to restore files. The tool list stays fixed during a session, with one gateway tool for MCP. There is no LSP support.
+- macOS and Linux use Bash and report earlier pipeline failures. Windows uses `cmd.exe` and reports only the final stage's status, so earlier failures can go unnoticed.
+
+## References
+
+- [README](https://github.com/timwuhaotian/killi/blob/main/README.md): Installation, examples and development commands.
+- [Benchmark data](https://raw.githubusercontent.com/timwuhaotian/killi/main/docs/bench.json): Recorded measurements in JSON.
+- [Capability tests](https://github.com/timwuhaotian/killi/blob/main/docs/eval.md): Evaluation tasks and results.
+- [Design decisions](https://github.com/timwuhaotian/killi/blob/main/docs/decisions.md): Architecture and design rationale.

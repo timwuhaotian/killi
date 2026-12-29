@@ -1,275 +1,96 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>killi — fast, tiny, open-source AI coding agent for the terminal (Rust)</title>
-<meta name="description" content="killi is an open-source AI coding agent for the terminal, written in Rust. One 8.8–11.5 MB binary depending on platform, ~18 MB memory, 70–90% prompt-cache hits. Works with ChatGPT, Claude and any OpenAI/Anthropic-compatible LLM. MCP servers, subagents, plan mode.">
-<meta property="og:title" content="killi — the 8.8–11.5 MB AI coding agent">
-<meta property="og:description" content="18 MB RAM · 2,900-token system prompt · 70–90% prompt-cache hits. Open source (MIT). Works with ChatGPT and Claude.">
-<meta property="og:url" content="https://timwuhaotian.github.io/killi/">
-<meta property="og:type" content="website">
-<meta property="og:image" content="https://raw.githubusercontent.com/timwuhaotian/killi/main/docs/icon.png">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="killi — the 8.8–11.5 MB AI coding agent">
-<meta name="twitter:description" content="18 MB RAM · 2,900-token system prompt · 70–90% prompt-cache hits. Open source (MIT). Works with ChatGPT and Claude.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "mainEntity": [
-    {
-      "@type": "Question",
-      "name": "What is killi?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. It reads your code, runs commands and edits files like Claude Code or opencode, and works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, including ChatGPT subscriptions."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How is killi different from Claude Code?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Claude Code is Anthropic's closed-source agent tied to Anthropic models. killi is open source, model-agnostic, and much lighter: in the same benchmark, killi used about 18 MB of memory while Claude Code used 318 MB, Kimi Code 408 MB and opencode 2 332 MB. killi passed every capability task Kimi Code passed on the same model with 5.6x fewer input tokens, and 70-90% of its input tokens are served from the provider's prompt cache."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How much memory does killi use?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "About 18 MB of peak memory while running a prompt, measured with scripts/bench.py on an M4 Pro. These numbers are stale: re-measure with the refresh-metrics skill before citing them. In the same benchmark, Kimi Code used 408 MB, Claude Code 318 MB and opencode 2 332 MB. The installed binary is 8.8–11.5 MB depending on platform."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Does killi support ChatGPT?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. killi login chatgpt signs in with a ChatGPT Plus or Pro account in the browser through OpenAI's official sign-in for open-source tools. Requests go to api.openai.com/v1/responses on your plan and count toward your ChatGPT usage. killi also supports Anthropic Claude and any OpenAI-compatible or Anthropic-compatible LLM."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Is killi open source?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes. killi is open source under the MIT license at github.com/timwuhaotian/killi, free to use, and installs as one native binary, 8.8–11.5 MB depending on platform, for macOS and Linux."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Why is killi cache-friendly?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Providers cache the start of a prompt, so a request that begins exactly like the last one is cheaper and faster. killi keeps the system prompt, tool list and history fixed and append-only for the whole session, so 70-90% of input tokens come from the cache, including in plan mode, subagents and resumed sessions."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "How do I install killi?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Run curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh to install the 8.8–11.5 MB binary to ~/.local/bin after a SHA-256 check, or build from source with cargo install --path crates/killi (Rust 1.94+). killi currently runs on macOS (arm64) and Linux (x64/arm64)."
-      }
-    }
-  ]
-}
-</script>
-<style>
-:root {
-  --bg: #0b0f14;
-  --bg-raised: #121a22;
-  --bg-sunken: #070a0e;
-  --rule: #2a2f34;
-  --fg: #e8eef2;
-  --fg-muted: #8e9cab;
-  --fg-faint: #5c6b7a;
-  --lagoon: #4fd1c5;
-  --fin: #ff8c5a;
-  --warn: #f2c14e;
-  --tokens: #81bce5;
-  --branch: #d7a0ca;
-  --effort: #aaa9eb;
-  --diff-add: #152325;
-  --diff-del: #291e23;
-}
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  line-height: 1.6;
-}
-a { color: var(--lagoon); text-decoration: none; }
-a:hover { text-decoration: underline; }
-.wrap { max-width: 900px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
-header { text-align: center; padding: 3rem 1rem 1rem; }
-header img { width: 96px; height: 96px; }
-header h1 { margin: 0.5rem 0 0.25rem; font-size: 2.5rem; }
-header p { color: var(--fg-muted); margin: 0; }
-.badges { margin-top: 1rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
-.badge { display: inline-flex; height: 20px; border-radius: 3px; overflow: hidden; font-size: 11px; line-height: 20px; }
-.badge > span { padding: 0 6px; color: #fff; white-space: nowrap; }
-.badge > span:first-child { background: #2f3942; color: var(--fg); }
-.badge .v-blue { background: #007ec6; }
-.badge .v-grey { background: #5f6b7a; }
-.badge .v-orange { background: #e05d44; }
-.hero {
-  background: var(--bg-raised);
-  border: 1px solid var(--rule);
-  border-radius: 12px;
-  padding: 2rem;
-  margin: 2rem 0;
-  text-align: center;
-}
-.hero h2 { margin: 0 0 0.75rem; font-size: 1.4rem; }
-.hero .tagline { color: var(--fg-muted); margin: 0 0 1.25rem; }
-.install {
-  background: var(--bg-sunken);
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  padding: 0.9rem 1.1rem;
-  overflow-x: auto;
-  text-align: left;
-  color: var(--lagoon);
-  font-size: 0.9rem;
-}
-.install .prompt { color: var(--fg-faint); }
-.benchmarks { margin: 2.5rem 0; }
-.benchmarks h2 { border-bottom: 1px solid var(--rule); padding-bottom: 0.5rem; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; margin: 1.25rem 0; }
-.card { background: var(--bg-raised); border: 1px solid var(--rule); border-radius: 10px; padding: 1.1rem 1.25rem; }
-.card .num { font-size: 1.8rem; font-weight: 700; }
-.card .num.killi { color: var(--lagoon); }
-.card .num.claude { color: var(--fin); }
-.card .num.kimi { color: var(--warn); }
-.card .num.opencode { color: var(--tokens); }
-.card .label { color: var(--fg-muted); font-size: 0.8rem; }
-table { width: 100%; border-collapse: collapse; margin: 1.25rem 0; font-size: 0.85rem; }
-th, td { border: 1px solid var(--rule); padding: 0.55rem 0.75rem; text-align: left; }
-th { background: var(--bg-raised); }
-td.killi { color: var(--lagoon); font-weight: 700; }
-.note { color: var(--fg-faint); font-size: 0.8rem; }
-.features ul { padding-left: 1.25rem; }
-.features li { margin: 0.5rem 0; }
-.features b { color: var(--fg); }
-.faq details { background: var(--bg-raised); border: 1px solid var(--rule); border-radius: 10px; padding: 1rem 1.25rem; margin: 0.75rem 0; }
-.faq summary { cursor: pointer; font-weight: 700; }
-.faq p { margin: 0.75rem 0 0; color: var(--fg-muted); }
-footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--rule); color: var(--fg-faint); font-size: 0.85rem; text-align: center; }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>killi — an opinionated AI coding agent for your terminal</title>
+  <meta name="description" content="Replay a fix from failing test to passing build. killi is an open-source Rust coding agent for macOS, Linux and Windows.">
+  <meta property="og:title" content="killi — an opinionated AI coding agent for your terminal">
+  <meta property="og:description" content="Watch killi read the code, edit a file and rerun the tests in a replayable terminal session.">
+  <meta property="og:url" content="https://timwuhaotian.github.io/killi/">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://timwuhaotian.github.io/killi/midnight.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="replay.js"></script>
+  <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"killi","operatingSystem":"macOS, Linux, Windows","applicationCategory":"DeveloperApplication","license":"https://opensource.org/license/mit","url":"https://github.com/timwuhaotian/killi"}
+  </script>
 </head>
 <body>
-<header>
-  <img src="icon.png" alt="killi icon">
-  <h1>killi</h1>
-  <p>fast, tiny, open-source AI coding agent for your terminal</p>
-  <p class="badges">
-    <span class="badge"><span>license</span><span class="v-blue">MIT</span></span>
-    <span class="badge"><span>macOS</span><span class="v-grey">Apple silicon</span></span>
-    <span class="badge"><span>release</span><span class="v-orange">v0.6.29</span></span>
-  </p>
-</header>
-
-<main class="wrap">
-
-  <section class="hero">
-    <h2>killi — a fast, tiny AI coding agent for your terminal</h2>
-    <p class="tagline">Written in Rust · one native binary, 8.8–11.5 MB depending on platform · ~18 MB RAM · 70–90% prompt-cache hits<br>
-    Works with ChatGPT, Claude and any OpenAI/Anthropic-compatible LLM · MCP, subagents, plan mode, skills, hooks, AGENTS.md</p>
-    <div class="install"><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh</div>
-    <p class="note">macOS (arm64) and Linux (x64/arm64) · MIT licensed · <a href="https://github.com/timwuhaotian/killi">GitHub</a></p>
-  </section>
-
-  <section class="benchmarks" id="benchmarks">
-    <h2>Benchmarks</h2>
-    <p>Measured with <a href="https://github.com/timwuhaotian/killi/blob/main/scripts/bench.py">scripts/bench.py</a>
-    on an M4 Pro (killi 0.6.56, Claude Code 2.1.319, 2026-11-07; Kimi Code 2.3.0 and opencode 2.1.3, October 2026).
-    These numbers are stale: re-measure with the refresh-metrics skill before citing them.
-    Details in <a href="https://github.com/timwuhaotian/killi/blob/main/docs/bench.json">docs/bench.json</a>.</p>
-    <div class="cards">
-      <div class="card"><div class="num killi">18 MB</div><div class="label">killi memory, one prompt</div></div>
-      <div class="card"><div class="num claude">318 MB</div><div class="label">Claude Code</div></div>
-      <div class="card"><div class="num kimi">408 MB</div><div class="label">Kimi Code</div></div>
-      <div class="card"><div class="num opencode">332 MB</div><div class="label">opencode 2</div></div>
+  <header>
+    <a class="brand" href="#top" aria-label="killi home">
+      <svg viewBox="0 0 11 10" aria-hidden="true"><path fill="#99cfff" d="M0 0h2v4h1V3h1V2h1V1h2v2H6v1H5v2h1v1h1v1h1v2H6V9H5V8H4V7H3V6H2v4H0z"/><path fill="#ff847b" d="M9 0h2v2H9z"/></svg>killi
+    </a>
+    <nav><a href="#features">Workflow</a><a href="#install">Install</a><a href="https://github.com/timwuhaotian/killi">GitHub <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M3 3h10v10"/></svg></a></nav>
+  </header>
+  <main id="top">
+    <div class="scene">
+      <img class="landscape" src="midnight.png" alt="">
+      <h1><svg viewBox="0 0 32 11" role="img" aria-label="killi" fill="currentColor">
+        <path d="M0 0h3v6h1V5h1V4h3v2H7v1H6v1h1v1h1v2H5v-1H4V9H3v2H0zM10 0h3v3h-3zM10 4h3v7h-3zM15 0h3v9h2v2h-4v-1h-1zM22 0h3v9h2v2h-4v-1h-1zM29 4h3v7h-3z"/><path fill="#ff8378" d="M29 0h3v3h-3z"/>
+      </svg></h1>
+      <p class="intro">My opinionated AI coding agent for the terminal.</p>
+      <section id="demo" aria-label="Example session: fixing a failing test">
+        <div class="bar"><i></i>killi &nbsp;—&nbsp; ~/slugify</div>
+        <div class="screen">
+          <div data-frame class="prompt"><b>$</b> killi <span>"fix the failing slugify test"</span></div>
+          <div data-frame><b>READ</b> src/lib.rs <small>42 lines</small></div>
+          <div data-frame><b>RUN</b> cargo test <em>1 failed</em><div class="detail">expected "hello-world", got "Hello World"</div></div>
+          <div data-frame><b>EDIT</b> src/lib.rs<div class="diff"><em>− let slug = title.replace(' ', "_");</em><strong>+ let slug = title.to_lowercase().replace(' ', "-");</strong></div></div>
+          <div data-frame><b>RUN</b> cargo test <strong>12 passed</strong></div>
+          <div data-frame><b>DONE</b> 4 tools · 1,284 tokens · 83% cached</div>
+        </div>
+        <div class="controls">
+          <button id="play" data-state="replay"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="replay" d="M3 9a7 7 0 1 1 1 5M3 3v6h6"/><path class="play" d="M5 3v14l11-7z"/><path class="pause" d="M6 3v14m8-14v14"/></svg><span>Replay</span></button>
+          <div class="timeline"><div id="progress"></div><input id="seek" type="range" min="0" max="12" step="0.1" value="12" aria-label="Session time in seconds"></div>
+          <output id="clock" aria-live="off">0:12 / 0:12</output>
+        </div>
+      </section>
+      <a class="install" href="#install">Install killi <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v13m-6-6 6 6 6-6"/></svg></a>
     </div>
-    <table>
-      <thead><tr><th></th><th>killi</th><th>Claude Code</th><th>Kimi Code</th><th>opencode 2</th></tr></thead>
-      <tbody>
-        <tr><td>Installed size</td><td class="killi">8.8–11.5 MB</td><td>307 MB</td><td>188 MB</td><td>204 MB</td></tr>
-        <tr><td>Startup</td><td class="killi">&lt; 10 ms</td><td>72 ms</td><td>369 ms</td><td>77 ms</td></tr>
-        <tr><td>Memory, one prompt</td><td class="killi">~18 MB</td><td>318 MB</td><td>408 MB</td><td>332 MB</td></tr>
-        <tr><td>System prompt + tools</td><td class="killi">~2,900 tokens</td><td>—</td><td>—</td><td>—</td></tr>
-        <tr><td>Input tokens, same 14 evals</td><td class="killi">1×</td><td>—</td><td>5.6×</td><td>—</td></tr>
-        <tr><td>Prompt-cache hits</td><td class="killi">70–90%</td><td>—</td><td>—</td><td>—</td></tr>
-      </tbody>
-    </table>
-    <p class="note">killi passed every capability task Kimi Code passed on the same model, with 5.6× fewer input tokens.
-    See <a href="https://github.com/timwuhaotian/killi/blob/main/docs/eval.md">docs/eval.md</a>.</p>
-  </section>
-
-  <section class="features" id="features">
-    <h2>Features</h2>
-    <ul>
-      <li><b>Small and quick.</b> One native binary, 8.8–11.5 MB depending on platform, no runtime; starts in under 10 ms.</li>
-      <li><b>Few tokens.</b> ~2,900-token system prompt and tools; 5.6× fewer input tokens than Kimi Code on the same evals.</li>
-      <li><b>Cache-friendly by design.</b> Fixed system prompt and tool list, append-only history: 70–90% of input tokens come from the provider's prompt cache.</li>
-      <li><b>Any LLM.</b> OpenAI-compatible, Anthropic-compatible or OpenAI Responses; ChatGPT, OpenCode Go, Muse Code and Command Code subscriptions.</li>
-      <li><b>Your setup, carried over.</b> <code>killi import</code>, skills, MCP servers, Claude Code-style hooks and AGENTS.md.</li>
-      <li><b>Memory that follows you.</b> <code>/remember &lt;fact&gt;</code> and the agent's <code>memory</code> tool keep lasting facts in <code>~/.killi/memory.md</code>, sent with every session in every project; <code>/memory</code> lists them.</li>
-      <li><b>MCP, subagents, plan mode, undo.</b> Up to 128 parallel subagents, plan mode, background tasks, /undo.</li>
-    </ul>
-  </section>
-
-  <section class="faq" id="faq">
-    <h2>FAQ</h2>
-    <details open>
-      <summary>What is killi?</summary>
-      <p>killi is a fast, tiny, open-source AI coding agent for the terminal, written in Rust. It ships as one native binary, 8.8–11.5 MB depending on platform, for macOS (Apple silicon) and Linux (x64 and arm64) with no runtime to install, starts in under 10 ms, and uses about 18 MB of memory while running a prompt. Like Claude Code, Codex CLI, opencode or Kimi Code, it reads your code, runs commands and edits files, but it is free (MIT), works with any OpenAI-compatible, Anthropic-compatible or OpenAI Responses LLM, and is built so the provider's prompt cache keeps hitting.</p>
-    </details>
-    <details>
-      <summary>Is killi open source?</summary>
-      <p>Yes. killi is open source under the MIT license, and the full source is on GitHub at github.com/timwuhaotian/killi. It is free to use and installs as one native binary, 8.8–11.5 MB depending on platform.</p>
-    </details>
-    <details>
-      <summary>How is killi different from Claude Code?</summary>
-      <p>Claude Code is Anthropic's closed-source agent tied to Anthropic models. killi is open source, model-agnostic, and much lighter: in the same benchmark, killi used about 18 MB of memory while Claude Code used 318 MB, Kimi Code 408 MB and opencode 2 332 MB. killi passed every capability task Kimi Code passed on the same model with 5.6× fewer input tokens, and 70–90% of its input tokens are served from the provider's prompt cache.</p>
-    </details>
-    <details>
-      <summary>How much memory does killi use?</summary>
-      <p>About 18 MB of peak memory while running a prompt, measured on 2026-11-07 on an M4 Pro with scripts/bench.py (hooks disabled). These numbers are stale: re-measure with the refresh-metrics skill before citing them. For comparison, the same benchmark measured Kimi Code at 408 MB, Claude Code at 318 MB and opencode 2 at 332 MB. The installed binary itself is 8.8–11.5 MB depending on platform.</p>
-    </details>
-    <details>
-      <summary>Does killi support ChatGPT?</summary>
-      <p>Yes. <code>killi login chatgpt</code> signs in with a ChatGPT Plus or Pro account in the browser, through OpenAI's official sign-in for open-source tools. Requests go to api.openai.com/v1/responses on your plan, count toward your ChatGPT usage, and can be monitored in ChatGPT settings → Usage. killi also works with OpenAI-compatible APIs, Claude (Anthropic), and many other providers.</p>
-    </details>
-    <details>
-      <summary>Does killi support Claude / Anthropic models?</summary>
-      <p>Yes. killi accepts an Anthropic API key and speaks the Anthropic Messages protocol, so Claude models work directly. Claude models behind an OpenAI-compatible gateway can be used with the Responses protocol, with cache_control support for prompt caching.</p>
-    </details>
-    <details>
-      <summary>What is prompt caching and why does killi care?</summary>
-      <p>Providers cache the start of a prompt, so a request that begins exactly like the previous one is cheaper and faster. killi is built around this: the system prompt, the tool list and the history are fixed for the whole session and only appended to, so 70–90% of input tokens come from the cache, including in plan mode, subagents, swarms and resumed sessions.</p>
-    </details>
-    <details>
-      <summary>Does killi support MCP servers, subagents and plan mode?</summary>
-      <p>Yes. killi supports MCP servers (stdio and HTTP) from mcp.json, subagents and swarms (up to 128 in parallel), plan mode that blocks edits until you approve, Claude Code-style hooks, AGENTS.md / CLAUDE.md instructions, skills, undo, background tasks and web search.</p>
-    </details>
-  </section>
-
-</main>
-
-<footer>
-  <p>killi is open source (MIT) · <a href="https://github.com/timwuhaotian/killi">GitHub</a> ·
-  <a href="https://github.com/timwuhaotian/killi/blob/main/README.md">README</a> ·
-  <a href="llms.txt">llms.txt</a></p>
-</footer>
+    <div class="notes">
+      <section id="features">
+        <h2>How I work with killi</h2>
+        <p>I want to review the diff, not approve every command. By default, killi runs commands and edits files without asking. Use it in a trusted repo and commit your work first.</p>
+        <dl>
+          <dt>/plan</dt><dd>For a bigger change, research first. Edits stay blocked until you approve the plan.</dd>
+          <dt>/swarm</dt><dd>Split independent tasks across parallel agents. Running killi sessions can also ask each other questions.</dd>
+          <dt>/undo</dt><dd>Restore files after a turn. Keep Git handy: undo can’t reverse every side effect of a shell command.</dd>
+        </dl>
+        <a href="https://github.com/timwuhaotian/killi/blob/main/docs/decisions.md">Read the design decisions</a>
+      </section>
+      <section id="install">
+        <h2>Install killi</h2>
+        <p>On macOS (Apple silicon or Intel) and Linux (x64 or arm64), the installer uses Python 3 to verify and install one Rust binary in <code>~/.local/bin</code>.</p>
+        <div class="command"><code id="cmd">curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh</code><button id="copy">Copy</button></div>
+        <p>On Windows x64, follow the <a href="https://github.com/timwuhaotian/killi#install">PowerShell instructions</a>.</p>
+        <p>Run <code>killi login chatgpt</code>, then <code>killi</code> in your project. For an API key instead, start <code>killi</code> and enter <code>/provider</code>.</p>
+      </section>
+      <section id="faq">
+        <h2>Under the hood</h2>
+        <details><summary>Which models can I use?</summary><p>Use your ChatGPT subscription, Claude via Anthropic, or a model served through an OpenAI-compatible, OpenAI Responses or Anthropic-compatible API. killi is MIT licensed. Your provider’s usage limits and pricing still apply.</p></details>
+        <details><summary>What stays in the prompt cache?</summary><p>Providers can reuse a matching start to a prompt. killi keeps the system prompt and tool list fixed, then appends each turn to the history. That preserves the shared prefix even when you switch into plan mode.</p></details>
+        <details><summary>Can I bring my own tools?</summary><p>Connect MCP servers over stdio or HTTP through one gateway tool. Add project instructions in <code>AGENTS.md</code>, or use skills, hooks and memory across sessions.</p></details>
+        <details id="benchmarks"><summary>How does killi compare?</summary><p>The November 2026 M4 Pro benchmark measured about 18 MB of peak memory for killi during a prompt, compared with 318 MB for Claude Code. These are historical results, not estimates for current releases.</p><p><a href="bench.json">Benchmark data</a> · <a href="https://github.com/timwuhaotian/killi/blob/main/docs/eval.md">Capability tests against Kimi Code</a></p></details>
+      </section>
+      <footer>killi · MIT <a href="https://github.com/timwuhaotian/killi">GitHub</a><a href="https://github.com/timwuhaotian/killi#readme">README</a><a href="llms.txt">llms.txt</a></footer>
+    </div>
+  </main>
+  <script>
+    const copy = document.querySelector('#copy');
+    const command = document.querySelector('#cmd');
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(command.textContent);
+        copy.textContent = 'Copied';
+      } catch {
+        window.getSelection().selectAllChildren(command);
+        copy.textContent = 'Copy manually';
+      }
+      setTimeout(() => copy.textContent = 'Copy', 2500);
+    });
+  </script>
 </body>
 </html>
