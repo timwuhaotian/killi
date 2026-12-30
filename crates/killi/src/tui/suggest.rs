@@ -37,6 +37,7 @@ impl App {
             return;
         }
         if self.busy.is_some()
+            || self.skydive.is_some()
             || self.asking.is_some()
             || self.picker.is_some()
             || !self.editor.at_end()

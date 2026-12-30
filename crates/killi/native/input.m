@@ -56,6 +56,7 @@ static BOOL isKey(CGEventRef event) {
 
 static BOOL hits(pid_t pid, CGPoint at) {
     AXUIElementRef system = AXUIElementCreateSystemWide(), element = NULL;
+    if (!system) return NO;
     pid_t owner = 0;
     if (AXUIElementCopyElementAtPosition(system, at.x, at.y, &element) == kAXErrorSuccess && element)
         AXUIElementGetPid(element, &owner);
@@ -64,9 +65,8 @@ static BOOL hits(pid_t pid, CGPoint at) {
     return owner == pid;
 }
 
-static BOOL reaches(Target target, CGPoint at) {
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+static BOOL reaches(Target target, NSArray *windows, CGPoint at) {
+    BOOL covered = NO;
     for (NSDictionary *window in windows) {
         CGRect bounds;
         NSDictionary *rect = window[(__bridge id)kCGWindowBounds];
@@ -74,66 +74,112 @@ static BOOL reaches(Target target, CGPoint at) {
             [window[(__bridge id)kCGWindowAlpha] doubleValue] <= 0 || !rect ||
             !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rect, &bounds) ||
             !CGRectContainsPoint(bounds, at)) continue;
-        return [window[(__bridge id)kCGWindowOwnerPID] intValue] == target.pid || hits(target.pid, at);
+        if ([window[(__bridge id)kCGWindowOwnerPID] intValue] == target.pid)
+            return [window[(__bridge id)kCGWindowNumber] unsignedIntValue] == target.wid &&
+                (!covered || hits(target.pid, at));
+        covered = YES;
     }
     return NO;
 }
 
+static CGPoint step(CGPoint from, CGPoint to, int i, int steps) {
+    double t = steps ? (double)i / steps : 0;
+    return CGPointMake(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+}
+
+static BOOL clearPath(Target target, CGPoint from, CGPoint to, int steps, NSString **error) {
+    if (KilStopped()) return fail(error, @"cancelled");
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (int i = 0; i <= steps; i++) {
+        if (KilStopped()) return fail(error, @"cancelled");
+        if (!reaches(target, windows, step(from, to, i, steps)))
+            return fail(error, @"another window, such as the Skydive panel, covers that point");
+    }
+    return YES;
+}
+
+static BOOL pointerAt(CGPoint expected) {
+    CGEventRef current = CGEventCreate(NULL);
+    if (!current) return NO;
+    CGPoint at = CGEventGetLocation(current);
+    CFRelease(current);
+    return fabs(at.x - expected.x) <= 1 && fabs(at.y - expected.y) <= 1;
+}
+
 static void post(Target target, CGEventRef event) {
+    CGEventSetTimestamp(event, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
     if (isKey(event)) CGEventPostToPid(target.pid, event);
     else CGEventPost(kCGHIDEventTap, event);
 }
 
-static BOOL hover(Target target, CGPoint at) {
-    CGEventRef event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, at, kCGMouseButtonLeft);
-    if (!event) return NO;
-    CGEventSetFlags(event, 0);
+static BOOL postIfReady(Target target, CGEventRef event, CGPoint previous, NSString **error) {
+    BOOL mouse = !isKey(event);
+    if (mouse) {
+        CGPoint at = CGEventGetLocation(event);
+        if (!clearPath(target, at, at, 0, error)) return NO;
+    }
+    if (!ready(target, error)) return NO;
+    if (mouse) {
+        CGEventType type = CGEventGetType(event);
+        if (CGEventSourceButtonState(kCGEventSourceStateHIDSystemState, kCGMouseButtonRight) ||
+            CGEventSourceButtonState(kCGEventSourceStateHIDSystemState, kCGMouseButtonCenter) ||
+            (type != kCGEventLeftMouseDragged &&
+             CGEventSourceButtonState(kCGEventSourceStateHIDSystemState, kCGMouseButtonLeft)))
+            return fail(error, @"mouse button held; input stopped");
+        if (type != kCGEventMouseMoved && !pointerAt(previous))
+            return fail(error, @"pointer moved; input stopped");
+        if (KilStopped()) return fail(error, @"cancelled");
+    }
     post(target, event);
-    CFRelease(event);
+    return YES;
+}
+
+static BOOL hover(Target target, CGPoint at, NSString **error) {
+    CGEventRef event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, at, kCGMouseButtonLeft);
+    if (!event) return fail(error, @"cannot create input event");
+    @try {
+        CGEventSetFlags(event, 0);
+        if (!postIfReady(target, event, at, error)) return NO;
+    } @finally {
+        CFRelease(event);
+    }
     usleep(20000);
     return YES;
 }
 
 static BOOL sendEvent(Target target, CF_CONSUMED CGEventRef event, CF_CONSUMED CGEventRef up,
                       int steps, NSString **error) {
-    if (!event || (steps && !up)) {
-        if (event) CFRelease(event);
-        if (up) CFRelease(up);
-        return fail(error, @"cannot create input event");
-    }
-    BOOL ok = ready(target, error);
-    if (ok && !isKey(event)) {
-        CGPoint at = CGEventGetLocation(event);
-        if (!reaches(target, at)) ok = fail(error, @"another window, such as the Skydive panel, covers that point");
-        else if (!hover(target, at)) ok = fail(error, @"cannot create input event");
-    }
-    if (ok) {
-        post(target, event);
+    BOOL pressed = NO;
+    @try {
+        if (!event || (steps && !up)) return fail(error, @"cannot create input event");
+        CGPoint from = CGEventGetLocation(event), to = from;
         if (steps > 1) {
-            CGPoint from = CGEventGetLocation(event), to = CGEventGetLocation(up);
-            CGEventSetType(event, kCGEventLeftMouseDragged);
+            to = CGEventGetLocation(up);
             CGEventSetLocation(up, from);
+            if (!clearPath(target, from, to, steps, error)) return NO;
+        }
+        if (!isKey(event) && CGEventGetType(event) != kCGEventMouseMoved &&
+            (!up || CGEventGetIntegerValueField(event, kCGMouseEventClickState) == 1) &&
+            !hover(target, from, error)) return NO;
+        if (!postIfReady(target, event, from, error)) return NO;
+        pressed = up != NULL;
+        if (steps > 1) {
+            CGEventSetType(event, kCGEventLeftMouseDragged);
             for (int i = 1; i <= steps; i++) {
-                if (!(ok = ready(target, error))) break;
-                double t = (double)i / steps;
-                CGPoint p = CGPointMake(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+                CGPoint p = step(from, to, i, steps);
                 CGEventSetLocation(event, p);
+                if (!postIfReady(target, event, CGEventGetLocation(up), error)) return NO;
                 CGEventSetLocation(up, p);
-                CGEventSetTimestamp(event, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
-                post(target, event);
                 usleep(8000);
             }
         }
-        if (up) {
-            if (KilStopped()) ok = fail(error, @"cancelled");
-            CGEventSetTimestamp(up, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
-            post(target, up);
-        }
-        if (KilStopped()) ok = fail(error, @"cancelled");
+    } @finally {
+        if (pressed) post(target, up);
+        if (event) CFRelease(event);
+        if (up) CFRelease(up);
     }
-    CFRelease(event);
-    if (up) CFRelease(up);
-    return ok;
+    return !KilStopped() || fail(error, @"cancelled");
 }
 
 static BOOL keyboard(Target target, CGKeyCode code, CGEventFlags flags,

@@ -71,6 +71,7 @@ impl Totals {
 
 pub(super) enum Input {
     Prompt(String, Vec<Image>),
+    Skydive(String),
 
     Command(String, String, Vec<Image>),
 
@@ -217,6 +218,7 @@ pub(super) struct App {
     pub(super) searxng: Option<PendingSearxng>,
 
     pub(super) skydive: Option<skydive::Panel>,
+    pub(super) skydive_input: crate::config::SkydiveInput,
 
     pub(super) updates: Updates,
 

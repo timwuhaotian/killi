@@ -120,6 +120,7 @@ pub struct Agent {
 
     cache_key: String,
     pub stats: Stats,
+    prior_stats: Stats,
     pub controls: Controls,
     settings: Rc<Settings>,
     budget: Option<budget::Budget>,

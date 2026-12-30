@@ -1689,20 +1689,31 @@ fn the_streaming_preview_is_styled_once_per_tail() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn skydive_opens_and_closes_from_idle_and_busy_prompts() {
-    for busy in [false, true] {
+#[tokio::test(flavor = "current_thread")]
+async fn skydive_input_and_default_choices_work_in_idle_and_busy_prompts() {
+    for (busy, width) in [(false, 80), (true, 60)] {
         let mut app = test_app();
         app.busy = busy.then(Instant::now);
-        app.entries = vec![Entry {
-            name: "skydive".into(),
-            aliases: Vec::new(),
-            description: String::new(),
-        }];
+        app.width = width;
+        app.entries = commands::command_entries().collect();
         app.editor.insert("/skydive ");
-        let menu = app.suggestions().unwrap();
-        let choices: Vec<_> = menu.items.iter().map(|item| item.value.as_str()).collect();
-        assert_eq!(choices, ["en-US", "zh-CN"]);
+        let rows = app.live().0;
+        assert!(rows.iter().all(|row| text::width(row) <= width));
+        let shown: Vec<_> = rows.iter().map(|row| unstyled(row)).collect();
+        for option in ["default text", "default audio", "en-US", "zh-CN"] {
+            assert!(shown.iter().any(|row| row.contains(option)), "{shown:?}");
+        }
+        app.editor.insert("default ");
+        for code in [KeyCode::Down, KeyCode::Tab] {
+            let key = TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE));
+            if busy {
+                assert!(!app.on_key_busy(key).await);
+            } else {
+                assert!(matches!(app.on_key_idle(key).await, Idle::Continue));
+            }
+        }
+        assert_eq!(app.editor.text(), "/skydive default audio");
+        assert!(app.suggestions().is_none());
         assert!(app.run_local("skydive", "zh-CN"));
         assert!(
             app.skydive.is_none(),

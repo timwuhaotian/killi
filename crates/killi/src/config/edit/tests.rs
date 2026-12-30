@@ -133,6 +133,47 @@ fn setting_the_ui_theme_replaces_the_line_adds_the_table_and_keeps_the_rest() {
 }
 
 #[test]
+fn changing_skydive_input_preserves_other_settings_and_prompt_text() {
+    use crate::config::{SkydiveInput, set_skydive_input};
+
+    let root = crate::test_temp::TempDir::new("killi-skydive-input");
+    let path = root.join("config.toml");
+    let prompt = "[prompt]\nsystem = '''\n[ui]\nskydive_input = 'text'\n'''\n";
+    for ui in [
+        "",
+        "[ui]\ntheme = 'dark'\nskydive_input_locale = 'zh-CN'\n",
+        "ui.theme = 'dark'\n",
+        "ui = { theme = 'dark' }\n",
+    ] {
+        std::fs::write(&path, format!("{ui}{prompt}")).unwrap();
+        for input in [SkydiveInput::Audio, SkydiveInput::Text] {
+            set_skydive_input(&path, input).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let config: super::Config = toml::from_str(&text).unwrap();
+            assert_eq!(config.ui.skydive_input, input, "{text}");
+            assert!(text.contains(prompt), "{text}");
+            assert_eq!(
+                config.ui.theme.as_deref(),
+                (!ui.is_empty()).then_some("dark")
+            );
+            if ui.contains("skydive_input_locale") {
+                assert!(text.contains("skydive_input_locale = 'zh-CN'"), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn setting_skydive_input_leaves_invalid_config_untouched() {
+    let root = crate::test_temp::TempDir::new("killi-skydive-invalid");
+    let path = root.join("config.toml");
+    let text = "[ui]\nfullscreen = 'yes'\n";
+    std::fs::write(&path, text).unwrap();
+    assert!(super::set_skydive_input(&path, super::SkydiveInput::Audio).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+#[test]
 fn setting_search_replaces_the_table_and_keeps_the_rest() {
     let root = crate::test_temp::TempDir::new("killi-search");
     let path = root.join("config.toml");

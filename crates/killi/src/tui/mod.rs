@@ -158,7 +158,10 @@ pub struct Start {
 
 fn follow_model(app: &mut App, agent: &Agent, config: &Config) {
     let backup = agent.backup_display().or_else(|| agent.backup_alias());
-    if app.status.model != agent.model_display() || app.status.backup.as_deref() != backup {
+    if app.status.model_alias != agent.model_alias()
+        || app.status.model != agent.model_display()
+        || app.status.backup.as_deref() != backup
+    {
         app.show_model(agent, config);
     }
 }

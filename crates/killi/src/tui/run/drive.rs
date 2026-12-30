@@ -183,6 +183,7 @@ async fn drive_turn(
         .goal()
         .is_none_or(|goal| goal.status == crate::goal::GoalStatus::Working);
     if goal_active
+        && app.skydive.is_none()
         && wants_recap(
             app.auto_recap,
             completed,

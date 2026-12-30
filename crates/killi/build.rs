@@ -10,6 +10,7 @@ fn main() {
     println!("cargo::rerun-if-changed=native/input.m");
     println!("cargo::rerun-if-changed=native/skydive.m");
     println!("cargo::rerun-if-changed=native/panel.m");
+    println!("cargo::rerun-if-changed=native/panel_audio.h");
     println!("cargo::rerun-if-changed=native/Info.plist");
     if env::var("CARGO_CFG_TARGET_OS").unwrap() != "macos" {
         return;

@@ -216,10 +216,10 @@ impl Agent {
         let mut steps: u32 = 0;
         let mut wrapping = false;
         loop {
-            if self.pending_steer() {
+            if self.before_request().await? {
+                screen = None;
                 skydive_only = false;
             }
-            self.before_request().await?;
             if !wrapping && let Some(cap) = cap.filter(|cap| steps >= *cap) {
                 wrapping = true;
                 self.ask_to_wrap_up(cap)?;
@@ -316,6 +316,7 @@ impl Agent {
                     && let Some((notice, note)) = unfinished(
                         &reply.text,
                         typed
+                            && self.controls.skydive.get().is_none()
                             && !called
                             && !told_unstarted
                             && reviews == 0
@@ -437,7 +438,10 @@ impl Agent {
             told_unfinished = 0;
             goal_check_due = true;
             let ran_from = self.messages.len();
-            if skydive_only && calls.iter().any(|(_, call)| call.name != "skydive") {
+            if skydive_only
+                && !self.pending_steer()
+                && calls.iter().any(|(_, call)| call.name != "skydive")
+            {
                 for (id, _) in calls {
                     self.push(json!({"role":"tool", "tool_call_id":id, "content":"Not run: after seeing a window, only skydive is allowed until the user sends a message."}))?;
                 }
@@ -516,7 +520,7 @@ impl Agent {
         })
     }
 
-    pub(super) async fn before_request(&mut self) -> Result<()> {
+    pub(super) async fn before_request(&mut self) -> Result<bool> {
         if self.compaction_due() {
             let (context, suffix, _, _) = self.compaction_pressure().unwrap_or_default();
             if let Err(error) = self.compact(None).await {
@@ -615,6 +619,6 @@ impl Agent {
                 "The session goal passed its deadline and is blocked; extend it with /goal deadline or clear it."
             );
         }
-        Ok(())
+        Ok(steered_any)
     }
 }

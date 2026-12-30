@@ -148,6 +148,10 @@ impl App {
             }
             KeyCode::Esc => {
                 let asking = self.asking.take().expect("a question is open");
+                if asking.secret {
+                    self.editor.clear();
+                    self.drop_suggestion();
+                }
                 if asking.internal {
                     self.search = None;
                     self.image = None;

@@ -83,6 +83,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
     );
     notify::set_enabled(session.config().agent.notify.unwrap_or(true));
     app.auto_recap = session.config().ui.recap.unwrap_or(DEFAULT_RECAP);
+    app.skydive_input = session.config().ui.skydive_input;
     let terminal = TerminalGuard::enter(fullscreen)?;
     app.fullscreen = fullscreen;
     if !fullscreen {
@@ -165,6 +166,19 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                     &prompt,
                     &sent,
                     &images,
+                )
+                .await?;
+            }
+            Input::Skydive(text) => {
+                prompt_turn(
+                    &mut app,
+                    &mut agent,
+                    &mut snapshots,
+                    &mut keys,
+                    &mut rx,
+                    &text,
+                    &text,
+                    &[],
                 )
                 .await?;
             }
@@ -525,6 +539,7 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
         app.live_sync(&agent);
         app.draw()?;
     }
+    app.end_skydive();
     app.finish_screen()?;
     let stopped = agent.stop_tasks();
     agent.session.mark_exit();

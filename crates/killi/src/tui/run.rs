@@ -66,17 +66,18 @@ where
             biased;
             Some(event) = rx.recv() => app.on_agent(event),
 
+            heard = skydive::next_heard(&mut app.skydive) => {
+                if app.on_heard_busy(heard) {
+                    break done.take().map_or(Ended::Interrupted, Ended::Done);
+                }
+            }
             result = &mut future, if done.is_none() => done = Some(result),
             Some(Ok(event)) = keys.next() => {
                 if interrupt_for_goal(app, &event) {
                     break done.take().map_or(Ended::Interrupted, Ended::Done);
                 }
-                if app.on_key_busy(event).await {
-                    break done.take().map_or(Ended::Interrupted, Ended::Done);
-                }
-            }
-            heard = skydive::next_heard(&mut app.skydive) => {
-                if app.on_heard_busy(heard) {
+                let controlling = app.skydive.as_ref().is_some_and(|panel| panel.acted);
+                if app.on_key_busy(event).await || (controlling && app.skydive.is_none()) {
                     break done.take().map_or(Ended::Interrupted, Ended::Done);
                 }
             }

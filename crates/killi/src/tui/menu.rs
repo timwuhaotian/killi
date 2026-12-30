@@ -56,18 +56,27 @@ pub fn suggest(
             fill: Fill::Command,
         });
     }
-    let typed = before.strip_prefix('/')?;
-    let (space, space_char) = typed.char_indices().find(|(_, c)| c.is_whitespace())?;
-    let (name, argument) = (&typed[..space], &typed[space + space_char.len_utf8()..]);
-    if argument.contains(char::is_whitespace) {
-        return None;
-    }
-    let mut choices = arguments(name);
+    let (name, args) = before.strip_prefix('/')?.split_once(char::is_whitespace)?;
+    let argument = &before[word..];
+    let prefix = args.strip_suffix(argument)?;
+    let mut choices = if prefix.is_empty() {
+        arguments(name)
+    } else {
+        Vec::new()
+    };
     if entries.iter().any(|entry| entry.name == name) {
-        choices.extend(subcommands(name).iter().map(|(value, description)| Item {
-            value: (*value).to_string(),
-            description: (*description).to_string(),
-        }));
+        for &(value, description) in subcommands(name) {
+            let Some(value) = value.strip_prefix(prefix) else {
+                continue;
+            };
+            if value == argument {
+                return None;
+            }
+            choices.push(Item {
+                value: value.into(),
+                description: description.into(),
+            });
+        }
     }
     let mut items = fuzzy_filter(&choices, argument, |item| &item.value);
     if items.len() == 1 && items[0].value == argument {
@@ -75,7 +84,7 @@ pub fn suggest(
     }
     (!items.is_empty()).then_some(Suggestions {
         items,
-        start: 1 + space + space_char.len_utf8(),
+        start: word,
         fill: Fill::Argument,
     })
 }
@@ -84,6 +93,10 @@ fn subcommands(name: &str) -> &'static [(&'static str, &'static str)] {
     match name {
         #[cfg(target_os = "macos")]
         "skydive" => &[
+            ("text", "Open for typing without the microphone"),
+            ("audio", "Open for dictation, e.g. audio en-US"),
+            ("default text", "Make typing the default"),
+            ("default audio", "Make dictation the default"),
             ("en-US", "Listen in English"),
             ("zh-CN", "Listen in Mandarin Chinese"),
         ],

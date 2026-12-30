@@ -96,7 +96,7 @@ async fn only_the_next_request_sees_the_screen_and_other_images_stay() {
         batch.take_screen(&skydive(), &mut output);
         assert!(output.image.is_none());
         agent
-            .finish_call(&i.to_string(), &skydive(), output, Duration::ZERO, None)
+            .finish_stored_call(&i.to_string(), &skydive(), output, Duration::ZERO, &batch)
             .unwrap();
         let history = agent.messages.clone();
         let reply = agent.request(batch.screen).await.unwrap();
@@ -117,6 +117,144 @@ async fn only_the_next_request_sees_the_screen_and_other_images_stay() {
     }
     assert!(bodies[..3].iter().all(|body| body.contains(pasted)));
     assert!(log.contains(pasted));
+}
+
+fn vision(alias: &str, url: &str) -> Client {
+    let mut client = test_client_at(alias, url);
+    client.model.model = alias.into();
+    client.model.capabilities.image_in = true;
+    client
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn skydive_failures_never_switch_models_or_send_a_screen_to_the_backup() {
+    let denied = "HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\nnope";
+    let (main, sent) = recording_stub(vec![denied.into(); 4]).await;
+    let (backup, received) = recording_stub(vec![ok(&sse("Backup.", "stop"))]).await;
+    let mut agent = idle_agent("skydive-backup", Controls::default(), Rc::new(|_| {}));
+    agent.switch_model(vision("chosen", &main)).unwrap();
+    agent.set_backup(vision("backup", &backup));
+    agent
+        .push(json!({"role":"user", "content":"look"}))
+        .unwrap();
+
+    let screen = "data:image/png;base64,BBBB";
+    for (grant, image) in [
+        (Some(1), Some(screen)),
+        (Some(1), None),
+        (None, Some(screen)),
+    ] {
+        agent.controls.skydive.set(grant);
+        let error = agent.request(image.map(String::from)).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<ProviderError>().unwrap().status,
+            Some(401)
+        );
+        assert_eq!(agent.model_alias(), "chosen");
+        assert_eq!(agent.backup_alias(), Some("backup"));
+        assert!(received.lock().unwrap().is_empty());
+    }
+    assert_eq!(agent.request(None).await.unwrap().text, "Backup.");
+    assert_eq!(agent.model_alias(), "backup");
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 4);
+    assert!(sent[0].contains(screen));
+    let received = received.lock().unwrap();
+    assert_eq!(received.len(), 1);
+    assert!(!received[0].contains(screen));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_provider_echoing_a_screen_cannot_put_it_in_retries_or_the_next_prompt() {
+    let screen = "data:image/png;base64,BBBB";
+    let (main, sent) = recording_stub(vec![
+        format!("HTTP/1.1 422 Unprocessable Entity\r\nconnection: close\r\n\r\n{screen}"),
+        format!("HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\n{screen}"),
+        ok(&sse("Finished.", "stop")),
+    ])
+    .await;
+    let mut agent = idle_agent("skydive-echo", Controls::default(), Rc::new(|_| {}));
+    agent.switch_model(vision("chosen", &main)).unwrap();
+    agent
+        .push(json!({"role":"system", "content":"sys"}))
+        .unwrap();
+    agent
+        .push(json!({"role":"user", "content":"look"}))
+        .unwrap();
+    agent.controls.skydive.set(Some(1));
+    let error = agent.request(Some(screen.into())).await.unwrap_err();
+    let provider = error.downcast_ref::<ProviderError>().unwrap();
+    assert_eq!(provider.status, Some(401));
+    assert_eq!(provider.attempts, 2);
+    agent.recover_failed(&error.to_string()).unwrap();
+    agent.run("continue", &[]).await.unwrap();
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[0].contains(screen));
+    assert!(!sent[2].contains(screen));
+    let log = std::fs::read_to_string(&agent.session.log_path).unwrap();
+    assert!(!log.contains(screen));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_panel_follows_model_changes_and_pauses_automatic_plans_and_reviews() {
+    let mut replies = vec![ok(&sse("Finished.", "stop")); 3];
+    replies.push(ok(&sse(&"An ordinary answer. ".repeat(12), "stop")));
+    let (main, sent) = recording_stub(replies).await;
+    let (advisor, asked) = recording_stub(vec![
+        ok(&sse("Check the work.", "stop")),
+        ok(&sse("DONE", "stop")),
+    ])
+    .await;
+    let mut agent = idle_agent("skydive-model", Controls::default(), Rc::new(|_| {}));
+    agent
+        .push(json!({"role":"system", "content":"sys"}))
+        .unwrap();
+    Rc::make_mut(&mut agent.settings).orchestrator = true;
+    agent.set_advisor(vision("advisor", &advisor));
+    agent.switch_model(vision("first", &main)).unwrap();
+    agent.controls.skydive.set(Some(1));
+    agent.run("look", &[]).await.unwrap();
+    assert!(asked.lock().unwrap().is_empty());
+    agent.switch_model(vision("second", &main)).unwrap();
+    agent.run("look again", &[]).await.unwrap();
+    let screen = "data:image/png;base64,BBBB";
+    agent.request(Some(screen.into())).await.unwrap();
+    assert!(asked.lock().unwrap().is_empty());
+
+    agent.controls.skydive.set(None);
+    agent.run("ordinary turn", &[]).await.unwrap();
+    let sent = sent.lock().unwrap();
+    let models: Vec<_> = sent
+        .iter()
+        .map(|body| serde_json::from_str::<Value>(body).unwrap()["model"].clone())
+        .collect();
+    assert_eq!(models, ["first", "second", "second", "second"]);
+    assert!(sent[2].contains(screen));
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked
+            .iter()
+            .all(|body| body.contains("ordinary turn") && !body.contains(screen))
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_short_skydive_explanation_is_not_a_request_to_force_an_action() {
+    let reason = "I can't submit a personal attestation for you.";
+    let (url, sent) =
+        recording_stub(vec![ok(&sse(reason, "stop")), ok(&sse("Again.", "stop"))]).await;
+    let mut agent = idle_agent("skydive-explanation", Controls::default(), Rc::new(|_| {}));
+    agent.switch_model(vision("chosen", &url)).unwrap();
+    agent
+        .push(json!({"role":"system", "content":"sys"}))
+        .unwrap();
+    agent.controls.skydive.set(Some(1));
+    let (reply, _) = agent.run("submit this form", &[]).await.unwrap();
+    assert_eq!(reply, reason);
+    assert_eq!(agent.stats.tool_calls, 0);
+    assert_eq!(sent.lock().unwrap().len(), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -155,6 +293,29 @@ async fn the_open_panel_grants_skydive_and_each_change_is_told_once() {
             output.is_error && output.text.contains(reason),
             "{}",
             output.text
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_repeated_action_only_stalls_when_the_screen_repeats() {
+    let call = skydive();
+    for changing in [true, false] {
+        let mut agent = idle_agent("skydive-repeat", Controls::default(), Rc::new(|_| {}));
+        for i in 1..=dispatch::REPEAT_STOP {
+            let mut batch = dispatch::Batch::default();
+            let mut output = tools::Output::ok("Window captured.");
+            output.image = Some(format!("frame:{}", if changing { i } else { 1 }));
+            batch.take_screen(&call, &mut output);
+            let stopped = agent
+                .finish_stored_call(&i.to_string(), &call, output, Duration::ZERO, &batch)
+                .unwrap();
+            assert_eq!(stopped, !changing && i == dispatch::REPEAT_STOP);
+        }
+        assert!(
+            !std::fs::read_to_string(&agent.session.log_path)
+                .unwrap()
+                .contains("frame:")
         );
     }
 }

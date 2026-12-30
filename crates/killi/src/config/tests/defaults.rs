@@ -1,6 +1,6 @@
 use crate::config::{
     DEFAULT_COMPACT_AT, DEFAULT_MAX_STEPS, DEFAULT_NOTIFY_AFTER_SECONDS, DEFAULT_RECAP,
-    DEFAULT_SUBAGENT_TIMEOUT_MINUTES, DEFAULT_SWARM_PARALLEL,
+    DEFAULT_SUBAGENT_TIMEOUT_MINUTES, DEFAULT_SWARM_PARALLEL, SkydiveInput,
 };
 
 #[test]
@@ -42,6 +42,20 @@ fn a_config_without_the_settings_takes_the_defaults() {
         template.agent.subagent_timeout,
         Some(DEFAULT_SUBAGENT_TIMEOUT_MINUTES)
     );
+}
+
+#[test]
+fn skydive_input_defaults_to_text_and_rejects_unknown_modes() {
+    for (text, expected) in [
+        ("", SkydiveInput::Text),
+        ("[ui]\nfullscreen = true", SkydiveInput::Text),
+        ("[ui]\nskydive_input = 'text'", SkydiveInput::Text),
+        ("[ui]\nskydive_input = 'audio'", SkydiveInput::Audio),
+    ] {
+        let config: crate::config::Config = toml::from_str(text).unwrap();
+        assert_eq!(config.ui.skydive_input, expected, "{text}");
+    }
+    assert!(toml::from_str::<crate::config::Config>("[ui]\nskydive_input = 'voice'").is_err());
 }
 
 #[test]

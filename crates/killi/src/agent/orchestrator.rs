@@ -43,7 +43,11 @@ impl Drop for ReviewedTurn<'_> {
 
 impl Agent {
     pub(super) fn orchestrator_client(&self) -> Option<&Rc<Client>> {
-        if self.depth > 0 || self.settings.peer_task || !self.settings.orchestrator {
+        if self.depth > 0
+            || self.settings.peer_task
+            || !self.settings.orchestrator
+            || self.controls.skydive.get().is_some()
+        {
             return None;
         }
         self.advisor.as_ref()

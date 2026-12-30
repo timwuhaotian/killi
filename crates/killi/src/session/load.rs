@@ -3,6 +3,8 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::agent::Stats;
+
 pub struct SwarmProgress {
     pub items: Vec<String>,
     pub logs: Vec<String>,
@@ -57,6 +59,7 @@ pub struct Choice {
 #[allow(dead_code)]
 pub struct LoadReport {
     pub loaded: Loaded,
+    pub stats: Stats,
 
     pub skipped: usize,
 
@@ -70,6 +73,7 @@ pub fn load_reported(path: &Path) -> Result<LoadReport> {
 
 pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
     let mut skipped = 0;
+    let mut stats = Stats::default();
     let mut loaded = Loaded {
         messages: Vec::new(),
         tools: HashMap::new(),
@@ -126,6 +130,7 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
                 if let (Some(id), Some(tool)) =
                     (entry["message"]["tool_call_id"].as_str(), entry.get("tool"))
                 {
+                    stats.tool_calls += 1;
                     let end = ToolEnd {
                         is_error: tool["is_error"].as_bool().unwrap_or(false),
                         brief: tool["brief"].as_str().unwrap_or_default().to_string(),
@@ -139,7 +144,19 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
                 }
                 loaded.messages.push(entry["message"].clone());
             }
-            Some("usage") => loaded.context = entry["prompt"].as_u64().unwrap_or(0),
+            Some("usage" | "advisor") => {
+                let tokens = |key: &str| entry[key].as_u64().unwrap_or(0);
+                let prompt = tokens("prompt");
+                if entry["type"] == "usage" {
+                    loaded.context = prompt;
+                    stats.requests += 1;
+                }
+                let usage = &mut stats.usage;
+                usage.prompt = usage.prompt.saturating_add(prompt);
+                usage.cached = usage.cached.saturating_add(tokens("cached"));
+                usage.completion = usage.completion.saturating_add(tokens("completion"));
+                usage.reasoning = usage.reasoning.saturating_add(tokens("reasoning"));
+            }
             Some("bg_start") => {
                 let strings = |key: &str| {
                     entry[key]
@@ -265,6 +282,7 @@ pub(super) fn load_bytes(path: &Path, bytes: &[u8]) -> Result<LoadReport> {
     }
     Ok(LoadReport {
         loaded,
+        stats,
         skipped,
         repaired,
     })

@@ -116,7 +116,9 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
   to pin the default; without it the default asks the terminal, then reads `COLORFGBG`),
   `fullscreen = true` (take the whole screen, with the prompt on the bottom rows;
   without it only Kil does that), `recap = false` (no automatic 100-character recap after a
-  turn that used tools; `/recap` still asks for one).
+  turn that used tools; `/recap` still asks for one), `skydive_input` (macOS 14+: "text" by
+  default, or "audio" for dictation). `/skydive default text` or `/skydive default audio`
+  saves the choice for the next panel without opening it.
 - `[search]`: `provider` ("brave", the default, "tavily", "keenable" or "searxng"), `url` (the SearXNG
   instance) and `api_key` or `api_key_env` for `web_search`. `web_search` tries the
   configured provider first (a transient failure — 429, 5xx, network — is retried once),

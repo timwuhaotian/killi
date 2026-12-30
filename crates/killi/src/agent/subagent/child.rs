@@ -210,6 +210,7 @@ impl Agent {
                 context: inherited_context,
                 ..Stats::default()
             },
+            prior_stats: Stats::default(),
             controls: Controls {
                 background: self.controls.background.clone(),
                 steer: Rc::default(),

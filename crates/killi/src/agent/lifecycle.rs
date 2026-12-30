@@ -78,6 +78,7 @@ impl Agent {
     ) -> Result<Self> {
         let crate::session::LoadReport {
             mut loaded,
+            stats,
             skipped,
             repaired,
         } = report;
@@ -109,6 +110,7 @@ impl Agent {
         agent.accounted_messages = loaded.messages.len();
         agent.messages = Rc::new(loaded.messages);
         agent.stats.context = loaded.context;
+        agent.prior_stats = stats;
 
         agent.compact_floor = loaded.floor;
 
@@ -232,6 +234,7 @@ impl Agent {
             cache_key: session.id.clone(),
             session,
             stats: Stats::default(),
+            prior_stats: Stats::default(),
             controls,
             settings: Rc::new(settings),
             budget: None,
@@ -482,6 +485,13 @@ impl Agent {
 
     pub fn stop_tasks(&self) -> Vec<String> {
         self.ctx.tasks.borrow_mut().stop_all()
+    }
+
+    pub fn session_stats(&self) -> Stats {
+        let mut total = Stats::default();
+        subagent::add_stats(&mut total, &self.prior_stats);
+        subagent::add_stats(&mut total, &self.stats);
+        total
     }
 
     pub fn user_prompts(&self) -> Vec<String> {

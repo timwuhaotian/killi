@@ -162,6 +162,47 @@ fn subcommands_are_discoverable_and_fuzzy_complete_without_blocking_arguments() 
     assert!(suggest("/swarm ", &[], none).is_none());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn skydive_input_choices_do_not_keep_enter_from_sending() {
+    let entries = [entry("skydive", &[], "")];
+    let none = |_: &str| Vec::new();
+    let choices = suggest("/skydive ", &entries, none).unwrap();
+    assert_eq!(
+        values(&choices),
+        [
+            "text",
+            "audio",
+            "default text",
+            "default audio",
+            "en-US",
+            "zh-CN"
+        ]
+    );
+    for arg in values(&choices).into_iter().chain(["audio zh-CN"]) {
+        let before = format!("/skydive {arg}");
+        assert!(suggest(&before, &entries, none).is_none(), "{before}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn skydive_default_completes_only_the_input_after_the_space() {
+    let entries = [entry("skydive", &[], "")];
+    let none = |_: &str| Vec::new();
+    let prefix = "/skydive default ";
+    let choices = suggest(prefix, &entries, none).unwrap();
+    assert_eq!(values(&choices), ["text", "audio"]);
+    assert_eq!(
+        (choices.start, choices.fill),
+        (prefix.len(), Fill::Argument)
+    );
+    let audio = suggest("/skydive default a", &entries, none).unwrap();
+    assert_eq!(values(&audio), ["audio"]);
+    assert!(suggest(prefix, &[], none).is_none());
+    assert!(suggest("/skydive default audio ", &entries, none).is_none());
+}
+
 #[test]
 fn a_later_slash_offers_commands_where_it_stands() {
     let none = |_: &str| Vec::new();

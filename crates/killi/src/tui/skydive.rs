@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::SkydiveInput;
 use std::fs::{File, OpenOptions};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -14,7 +15,7 @@ pub(super) enum Heard {
 }
 
 pub(super) struct Panel {
-    child: Child,
+    _child: Child,
     lines: Lines<BufReader<ChildStdout>>,
     states: mpsc::UnboundedSender<String>,
     sent: String,
@@ -31,18 +32,45 @@ pub(super) async fn next_heard(panel: &mut Option<Panel>) -> Heard {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Command<'a> {
+    Open(SkydiveInput, &'a str),
+    Default(SkydiveInput),
+    Close,
+}
+
+fn command(arg: &str, default: SkydiveInput, open: bool) -> Option<Command<'_>> {
+    use SkydiveInput::{Audio, Text};
+    let mut words = arg.split_whitespace();
+    Some(match (words.next(), words.next(), words.next()) {
+        (None, _, _) if open => Command::Close,
+        (None, _, _) => Command::Open(default, ""),
+        (Some("default"), Some("text"), None) => Command::Default(Text),
+        (Some("default"), Some("audio"), None) => Command::Default(Audio),
+        (Some("text"), None, _) => Command::Open(Text, ""),
+        (Some("audio"), None, _) => Command::Open(Audio, ""),
+        (Some("off"), None, _) => Command::Close,
+        (Some("audio"), Some(locale), None) | (Some(locale), None, _) if valid_language(locale) => {
+            Command::Open(Audio, locale)
+        }
+        _ => return None,
+    })
+}
+
 fn valid_language(language: &str) -> bool {
+    let mut parts = language.split(['-', '_']);
+    let base = parts.next().unwrap_or_default();
     language.len() <= 32
-        && language
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && (2..=3).contains(&base.len())
+        && base.bytes().all(|b| b.is_ascii_alphabetic())
+        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 fn parse(line: &str) -> Option<Heard> {
     let event: Value = serde_json::from_str(line).ok()?;
     let text = event["text"].as_str().unwrap_or_default().trim();
     match event["event"].as_str()? {
-        "ready" => Some(Heard::Ready(text.into())),
+        "ready" if !text.is_empty() => Some(Heard::Ready(text.into())),
         "say" if !text.is_empty() => Some(Heard::Say(text.into())),
         "stop" => Some(Heard::Stop),
         "error" => Some(Heard::Failed(text.into())),
@@ -91,7 +119,7 @@ impl Panel {
             }
         });
         Ok(Self {
-            child,
+            _child: child,
             lines: BufReader::new(stdout).lines(),
             states,
             sent: String::new(),
@@ -122,25 +150,50 @@ impl Panel {
 
 impl App {
     #[cfg(target_os = "macos")]
-    pub(super) fn skydive_command(&mut self, language: &str) {
-        if let Some(panel) = &mut self.skydive
-            && language.is_empty()
-        {
-            self.controls.skydive.set(None);
-            let _ = panel.child.start_kill();
-            return;
-        }
-        if !valid_language(language) {
-            return self.error("Name a language such as zh-CN or en-US: /skydive zh-CN.");
-        }
+    pub(super) fn skydive_command(&mut self, arg: &str) {
+        let (mode, locale) = match command(arg, self.skydive_input, self.skydive.is_some()) {
+            Some(Command::Close) => {
+                self.end_skydive();
+                return self.notice("Skydive closed. App control is off.");
+            }
+            Some(Command::Default(input)) => {
+                let path = crate::config::killi_home().join("config.toml");
+                return self.save_skydive_input(&path, input);
+            }
+            Some(Command::Open(mode, locale)) => (mode, locale),
+            None => return self.error(&format!(
+                "Use /skydive text, /skydive audio [locale] or /skydive default text|audio. Default: {}.",
+                self.skydive_input.as_str()
+            )),
+        };
         if !self.sees_images {
             return self.error("Skydive needs a model that accepts images; pick one with /model.");
         }
-        self.controls.skydive.set(None);
-        self.skydive = None;
+        if self.needs_provider {
+            return self.error("Set up the selected model with /provider before opening Skydive.");
+        }
+        if self.controls.plan.get() {
+            return self.error("Plan mode blocks app control. Turn it off with /plan first.");
+        }
+        let language = if mode == SkydiveInput::Text {
+            "text"
+        } else {
+            locale
+        };
+        if let Some(panel) = &self.skydive {
+            if panel
+                .states
+                .send(format!("{}\n", json!({"input": language})))
+                .is_err()
+            {
+                self.end_skydive();
+                self.error("Skydive disconnected. Reopen it with /skydive.");
+            }
+            return;
+        }
         let host = crate::tools::skydive::host();
         if host == 0 {
-            return self.error("Skydive can't tell which window is your terminal; bring it to the front and run /skydive again.");
+            return self.error("Skydive can't identify the host app. Start killi directly in a Mac terminal and try again.");
         }
         for missing in crate::tools::skydive::missing_access() {
             self.notice(&format!(
@@ -157,10 +210,35 @@ impl App {
             });
         match started {
             Ok(panel) => {
+                self.drop_suggestion();
+                self.recap = None;
                 self.skydive = Some(panel);
-                self.notice("Opening Skydive…");
+                self.notice(&format!(
+                    "Opening Skydive · {} · {}…",
+                    self.status.model_alias,
+                    mode.as_str()
+                ));
             }
             Err(e) => self.error_from("/skydive", &e),
+        }
+    }
+
+    fn save_skydive_input(&mut self, path: &Path, input: SkydiveInput) {
+        match crate::config::set_skydive_input(path, input) {
+            Ok(()) => {
+                self.skydive_input = input;
+                self.notice(&format!("Skydive will open in {} mode.", input.as_str()));
+            }
+            Err(e) => self.error_from("/skydive default", &e),
+        }
+    }
+
+    pub(super) fn check_skydive_model(&mut self) {
+        if self.skydive.is_some() && (!self.sees_images || self.needs_provider) {
+            self.end_skydive();
+            self.notice(
+                "Skydive closed. Select a configured model that accepts images with /model.",
+            );
         }
     }
 
@@ -168,23 +246,37 @@ impl App {
         let Some(mut panel) = self.skydive.take() else {
             return;
         };
-        let asked = self.asking.as_ref().filter(|asking| !asking.internal);
-        let text = match (asked, self.busy) {
-            (Some(asking), _) => first_line(&asking.question.text, 120),
-            (None, Some(_)) => self.running.last().map_or_else(String::new, |running| {
-                let summary = &running.summary;
-                summary
-                    .strip_prefix("skydive ")
-                    .unwrap_or(summary)
-                    .to_string()
-            }),
+        let text = match (&self.asking, self.busy) {
+            (Some(asking), _) if asking.internal || asking.secret || asking.question.plan => {
+                "Answer in the terminal to continue.".into()
+            }
+            (Some(asking), _) => {
+                let question = first_line(&asking.question.text, 120);
+                let choices = asking.question.options.join(" / ");
+                if choices.is_empty() {
+                    question
+                } else {
+                    format!("{question}  {choices}")
+                }
+            }
+            (None, None) if self.picker.is_some() => "Finish choosing in the terminal.".into(),
+            (None, Some(_)) => self
+                .running
+                .last()
+                .and_then(|running| running.summary.strip_prefix("skydive "))
+                .map(|summary| first_line(summary, 120))
+                .unwrap_or_default(),
+            (None, None) if panel.reply.is_empty() => self.status.model_alias.clone(),
             (None, None) => panel.reply.clone(),
         };
-        panel.show(self.busy.is_some() && asked.is_none(), &text);
+        panel.show(
+            self.busy.is_some() && self.asking.is_none(),
+            crate::llm::truncate(&text, 300),
+        );
         self.skydive = Some(panel);
     }
 
-    fn end_skydive(&mut self) -> bool {
+    pub(super) fn end_skydive(&mut self) -> bool {
         self.controls.skydive.set(None);
         self.skydive.take().is_some_and(|panel| panel.acted)
     }
@@ -192,15 +284,19 @@ impl App {
     fn track_panel(&mut self, heard: &Heard) -> bool {
         match heard {
             Heard::Ready(how) => {
-                if let Some(panel) = &self.skydive {
-                    self.controls.skydive.set(Some(panel.host));
-                }
+                let Some(panel) = &self.skydive else {
+                    return false;
+                };
+                let first = self.controls.skydive.replace(Some(panel.host)).is_none();
                 if how == "text" {
-                    self.notice("Skydive is open without voice: type instructions in the panel or in this terminal; Esc twice stops the task, /skydive closes it.");
+                    self.notice("Skydive · Text. Type in the panel and press Return. Mic off.");
                 } else {
-                    self.notice(&format!(
-                        "Skydive is listening ({how}). Say what to do in any app; Esc twice stops the task, /skydive closes it."
-                    ));
+                    self.notice(&format!("Skydive · Audio. Listening ({how})."));
+                }
+                if first {
+                    self.notice(
+                        "Stop or Esc twice interrupts the task. /skydive closes the panel.",
+                    );
                 }
                 false
             }
@@ -224,13 +320,14 @@ impl App {
             return None;
         };
         if self.picker.is_some() || self.asking.is_some() || self.needs_provider {
-            self.notice(&format!(
-                "Skydive heard “{text}”, but the terminal waits for an answer first."
-            ));
+            self.notice("Skydive input not sent. Finish the prompt in the terminal first.");
             return None;
         }
         self.recap = None;
-        Some(Input::Prompt(text, Vec::new()))
+        if let Some(panel) = &mut self.skydive {
+            panel.acted = true;
+        }
+        Some(Input::Skydive(text))
     }
 
     pub(super) fn on_heard_busy(&mut self, heard: Heard) -> bool {
@@ -239,12 +336,23 @@ impl App {
         }
         match heard {
             Heard::Stop => true,
-            Heard::Say(text) if self.asking.as_ref().is_some_and(|asking| !asking.internal) => {
-                self.answer(Some(text));
-                false
-            }
             Heard::Say(text) => {
-                self.steer(text, Vec::new());
+                if let Some(asking) = &self.asking {
+                    if asking.internal || asking.secret || asking.question.plan {
+                        self.notice("Skydive input not sent. Answer in the terminal first.");
+                        return false;
+                    }
+                    self.answer(Some(text));
+                } else {
+                    self.controls
+                        .steer
+                        .borrow_mut()
+                        .push_back((text.clone(), Vec::new()));
+                    self.queued.push(text);
+                }
+                if let Some(panel) = &mut self.skydive {
+                    panel.acted = true;
+                }
                 false
             }
             _ => false,
@@ -254,6 +362,8 @@ impl App {
 
 #[cfg(all(test, unix))]
 mod tests {
+    mod controls;
+
     use super::super::tests::test_app;
     use super::*;
 
@@ -330,7 +440,7 @@ mod tests {
         app.editor.insert("draft");
         assert!(matches!(
             app.on_heard_idle(Heard::Say("/exit now".into())),
-            Some(Input::Prompt(text, images)) if text == "/exit now" && images.is_empty()
+            Some(Input::Skydive(text)) if text == "/exit now"
         ));
         assert!(app.on_heard_idle(Heard::Stop).is_none());
         app.needs_provider = true;
@@ -362,10 +472,18 @@ mod tests {
 
     #[test]
     fn languages_are_plain_locale_names() {
-        for good in ["", "zh-CN", "en_US", "yue-Hant-HK"] {
+        for good in ["es", "zh-CN", "en_US", "yue-Hant-HK"] {
             assert!(valid_language(good), "{good}");
         }
-        for bad in ["zh CN", "../x", "--help me", &"a".repeat(33)] {
+        for bad in [
+            "",
+            "zh CN",
+            "../x",
+            "--help",
+            "zh--CN",
+            "default",
+            &"a".repeat(33),
+        ] {
             assert!(!valid_language(bad), "{bad}");
         }
     }

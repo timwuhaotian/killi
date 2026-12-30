@@ -111,17 +111,18 @@ impl Agent {
         took: Duration,
         same_as: Option<u64>,
     ) -> Result<bool> {
-        self.record_call(id, call, output, took, same_as, true)
+        self.record_call(id, call, output, took, same_as, None)
     }
 
-    pub(super) fn finish_stored_call(
+    pub(in crate::agent) fn finish_stored_call(
         &mut self,
         id: &str,
         call: &ToolCall,
         output: tools::Output,
         took: Duration,
+        batch: &Batch,
     ) -> Result<bool> {
-        self.record_call(id, call, output, took, None, false)
+        self.record_call(id, call, output, took, None, Some(batch))
     }
 
     pub(super) fn record_call(
@@ -131,7 +132,7 @@ impl Agent {
         mut output: tools::Output,
         took: Duration,
         same_as: Option<u64>,
-        raw: bool,
+        batch: Option<&Batch>,
     ) -> Result<bool> {
         if self
             .partial_swarm
@@ -152,13 +153,16 @@ impl Agent {
             display: output.display.take(),
             output: output.text.clone(),
         });
-        if raw {
+        if batch.is_none() {
             output = neutralized(output);
         }
         if output.text.len() > MAX_RESULT_BYTES {
             output.text = self.shorten(&output.text);
         }
-        let result = same_as.unwrap_or_else(|| hash_text(&output.text));
+        let result = same_as.unwrap_or_else(|| {
+            let screen = batch.and_then(|b| b.screen.as_deref());
+            hash_text(screen.unwrap_or(&output.text))
+        });
         let edited = matches!(
             self.route(&call.name),
             tools::route::Route::Write | tools::route::Route::Edit

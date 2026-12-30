@@ -1,45 +1,52 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use serde::de::IgnoredAny;
+use toml::Spanned;
 
 use super::text::{table_of, table_spans};
-use crate::config::Config;
+use crate::config::{Config, SkydiveInput};
 
 pub fn set_ui_theme(path: &Path, theme: &str) -> Result<()> {
-    let text =
+    set_ui_string(path, "theme", theme)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn set_skydive_input(path: &Path, input: SkydiveInput) -> Result<()> {
+    set_ui_string(path, "skydive_input", input.as_str())
+}
+
+#[derive(serde::Deserialize)]
+struct UiFields {
+    ui: Option<Spanned<BTreeMap<String, Spanned<IgnoredAny>>>>,
+}
+
+fn set_ui_string(path: &Path, key: &str, value: &str) -> Result<()> {
+    let mut text =
         fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
-    let line = format!("theme = {}", toml::Value::String(theme.to_string()));
-    let spans = table_spans(&text);
-    let first = spans
-        .iter()
-        .find(|(name, _)| name == "ui")
-        .map(|(_, span)| span.start);
-    let mut out: Vec<String> = Vec::new();
-    let mut header = None;
-    for (n, text_line) in text.lines().enumerate() {
-        if Some(n) == first {
-            header = Some(out.len());
+    let fields: UiFields = toml::from_str(&text).context("could not parse config")?;
+    let value = toml::Value::String(value.to_string()).to_string();
+    if let Some(ui) = fields.ui {
+        let start = ui.span().start;
+        if let Some(field) = ui.get_ref().get(key) {
+            text.replace_range(field.span(), &value);
+        } else if text[start..].starts_with('{') {
+            let comma = if ui.get_ref().is_empty() { "" } else { ", " };
+            text.insert_str(start + 1, &format!("{key} = {value}{comma}"));
+        } else if text[start..].starts_with('[') {
+            let end = text[start..].find('\n').map_or(text.len(), |at| start + at);
+            text.insert_str(end, &format!("\n{key} = {value}"));
+        } else {
+            text.insert_str(0, &format!("ui.{key} = {value}\n"));
         }
-        let in_ui = table_of(&spans, n) == Some("ui") && text_line.trim().starts_with("theme");
-        let dotted = table_of(&spans, n).is_none() && text_line.trim().starts_with("ui.theme");
-        if in_ui || dotted {
-            continue;
-        }
-        out.push(text_line.to_string());
+    } else {
+        text.push_str(&format!("\n[ui]\n{key} = {value}\n"));
     }
-    let at = match header {
-        Some(at) => at + 1,
-        None => {
-            out.push(String::new());
-            out.push("[ui]".to_string());
-            out.len()
-        }
-    };
-    out.insert(at, line);
-    let new = format!("{}\n", out.join("\n"));
-    toml::from_str::<Config>(&new).context("setting [ui] theme would break the config")?;
-    crate::fs_atomic::write(path, new.as_bytes(), None)
+    toml::from_str::<Config>(&text)
+        .with_context(|| format!("setting [ui] {key} would break the config"))?;
+    crate::fs_atomic::write(path, text.as_bytes(), None)
         .with_context(|| format!("could not write {}", path.display()))
 }
 

@@ -1,7 +1,7 @@
 use super::*;
 
-pub(super) fn entries(session: &Setup) -> Vec<Entry> {
-    let commands = COMMANDS.iter().map(|c| Entry {
+pub(super) fn command_entries() -> impl Iterator<Item = Entry> {
+    COMMANDS.iter().map(|c| Entry {
         name: c.name.to_string(),
         aliases: c.aliases.iter().map(|a| a.to_string()).collect(),
         description: if c.args.is_empty() {
@@ -9,7 +9,10 @@ pub(super) fn entries(session: &Setup) -> Vec<Entry> {
         } else {
             format!("{} — {}", c.args, c.about)
         },
-    });
+    })
+}
+
+pub(super) fn entries(session: &Setup) -> Vec<Entry> {
     let skills = session
         .skills()
         .iter()
@@ -19,7 +22,7 @@ pub(super) fn entries(session: &Setup) -> Vec<Entry> {
             aliases: Vec::new(),
             description: s.description.clone(),
         });
-    commands.chain(skills).collect()
+    command_entries().chain(skills).collect()
 }
 
 pub(super) struct Command {
@@ -136,8 +139,8 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         name: "skydive",
         aliases: &[],
-        args: "[language]",
-        about: "Open or close the voice panel: say what to do and the agent does it in your Mac apps",
+        args: "[text|audio [locale]|default <input>]",
+        about: "Toggle Mac app control with your current model; default saves text or audio without opening the panel",
     },
     Command {
         name: "image",
@@ -362,7 +365,7 @@ impl App {
             ("verbosity", "") if self.busy.is_none() => self.open_verbosity_picker(),
             ("verbosity", name) if !name.is_empty() => self.set_verbosity(name),
             #[cfg(target_os = "macos")]
-            ("skydive", language) => self.skydive_command(language),
+            ("skydive", arg) => self.skydive_command(arg),
             ("later", "") => self.show_later(),
             ("sessions", _) => self.show_sessions(),
             ("later", arg) => match arg
@@ -443,15 +446,16 @@ impl App {
     }
 
     pub(super) fn usage_report(&mut self, agent: &Agent) {
-        let usage = &agent.stats.usage;
+        let stats = agent.session_stats();
+        let usage = &stats.usage;
         let cached = usage.cached * 100 / usage.prompt.max(1);
         self.begin(Kind::Note);
         self.commit(format!(
             "{DIM}This session: {} request{}, {} tool call{}, {} input tokens ({cached}% cached), {} output tokens.{RESET}",
-            agent.stats.requests,
-            if agent.stats.requests == 1 { "" } else { "s" },
-            agent.stats.tool_calls,
-            if agent.stats.tool_calls == 1 { "" } else { "s" },
+            stats.requests,
+            if stats.requests == 1 { "" } else { "s" },
+            stats.tool_calls,
+            if stats.tool_calls == 1 { "" } else { "s" },
             short(usage.prompt),
             short(usage.completion)
         ));
@@ -472,7 +476,7 @@ impl App {
             agent.model_alias(),
             agent.thinking().label(),
             &agent.user_prompts(),
-            &agent.stats,
+            &agent.session_stats(),
             later,
         );
         copy_to_clipboard(&text);

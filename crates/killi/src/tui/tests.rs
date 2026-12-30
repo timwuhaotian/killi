@@ -98,6 +98,7 @@ pub(super) fn test_app() -> App {
         custom: None,
         searxng: None,
         skydive: None,
+        skydive_input: Default::default(),
         updates: Updates::default(),
         next_input: None,
         schedules: Schedule::default(),

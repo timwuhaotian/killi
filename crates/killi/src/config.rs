@@ -34,6 +34,8 @@ pub use custom::{
     ABOUT as CUSTOM_ABOUT, add as add_custom, name as custom_name, served as custom_served,
     suggested_name as custom_suggested_name,
 };
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
+pub use edit::set_skydive_input;
 pub use edit::{
     remove_models, remove_provider_key, set_advisor_model, set_backup_model, set_image, set_mode,
     set_model_effort, set_search, set_swarm, set_swarm_parallel, set_ui_theme, set_verbosity,
@@ -216,6 +218,27 @@ pub struct UiConfig {
     pub fullscreen: Option<bool>,
 
     pub recap: Option<bool>,
+
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub skydive_input: SkydiveInput,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkydiveInput {
+    #[default]
+    Text,
+    Audio,
+}
+
+impl SkydiveInput {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Audio => "audio",
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]

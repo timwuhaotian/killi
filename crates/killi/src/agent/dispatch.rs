@@ -124,7 +124,7 @@ impl Agent {
                 let outputs = self.run_subagents(&calls[i..end]).await;
                 let took = started.elapsed();
                 for ((id, call), output) in calls[i..end].iter().zip(outputs) {
-                    if self.finish_stored_call(id, call, output, took)? {
+                    if self.finish_stored_call(id, call, output, took, &batch)? {
                         batch.stopped(call);
                     }
                 }
@@ -135,7 +135,7 @@ impl Agent {
             if self.route(&call.name) == tools::route::Route::Swarm && self.depth == 0 {
                 let started = Instant::now();
                 let output = self.run_swarm(id, call).await;
-                if self.finish_stored_call(id, call, output, started.elapsed())? {
+                if self.finish_stored_call(id, call, output, started.elapsed(), &batch)? {
                     batch.stopped(call);
                 }
                 i += 1;
@@ -155,7 +155,7 @@ impl Agent {
                     image,
                 ));
             }
-            if self.finish_stored_call(id, call, output, took)? {
+            if self.finish_stored_call(id, call, output, took, &batch)? {
                 batch.stopped(call);
             }
             i += 1;

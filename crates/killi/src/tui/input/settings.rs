@@ -4,6 +4,10 @@ impl App {
     pub(in crate::tui) fn toggle_plan(&mut self) {
         let on = !self.controls.plan.get();
         self.controls.plan.set(on);
+        if on && self.skydive.is_some() {
+            self.end_skydive();
+            self.notice("Skydive closed. Plan mode blocks app control.");
+        }
         self.notice(if on {
             "Plan mode on: the agent researches and plans; writes are blocked until you approve its plan."
         } else {

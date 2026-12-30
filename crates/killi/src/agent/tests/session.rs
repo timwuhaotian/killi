@@ -1006,6 +1006,72 @@ fn a_recorded_recap_loads_back_for_a_resume() {
     );
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn session_totals_survive_compaction_and_repeated_resumes_without_charging_the_run() {
+    let dir = crate::test_temp::TempDir::new("killi-resume-usage");
+    let log = dir.join("session.jsonl");
+    let system = json!({"role": "system", "content": "sys"});
+    let call = json!({"role": "assistant", "tool_calls": [{"id": "a"}]});
+    let result = json!({"role": "tool", "tool_call_id": "a", "content": "ok"});
+    let entries = [
+        json!({"type": "message", "message": system}),
+        json!({"type": "usage", "prompt": 100, "cached": null, "completion": 8, "reasoning": 3}),
+        json!({"type": "message", "message": call}),
+        json!({"type": "message", "message": result, "tool": {"name": "read", "ms": 1}}),
+        json!({"type": "usage", "prompt": 200, "cached": 90, "completion": 7}),
+        json!({"type": "compaction", "messages": [system, call, result]}),
+        json!({"type": "compaction", "messages": [system]}),
+        json!({"type": "advisor", "prompt": 20, "cached": 10, "completion": 5}),
+    ];
+    std::fs::write(
+        &log,
+        entries.iter().map(|e| format!("{e}\n")).collect::<String>(),
+    )
+    .unwrap();
+    let reply = json!({
+        "choices": [{"delta": {"content": "done"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 40, "completion_tokens": 2}
+    });
+    let url = stub_replies(vec![format!("data: {reply}\n\ndata: [DONE]\n\n")]).await;
+    let resume = || {
+        let (session, report) = Session::resume(&log).unwrap();
+        Agent::resume_reported(
+            test_client_at("test", &url),
+            None,
+            &dir,
+            session,
+            report,
+            Vec::new(),
+            Settings::default(),
+            Controls::default(),
+            Rc::new(|_| {}),
+        )
+        .unwrap()
+    };
+    let mut agent = resume();
+    assert_eq!((agent.stats.requests, agent.stats.tool_calls), (0, 0));
+    assert_eq!(agent.stats.context, 0);
+    let totals = agent.session_stats();
+    assert_eq!((totals.requests, totals.tool_calls), (2, 1));
+    assert_eq!((totals.usage.prompt, totals.usage.cached), (320, 100));
+    assert_eq!((totals.usage.completion, totals.usage.reasoning), (20, 3));
+
+    agent.request(None).await.unwrap();
+    assert_eq!((agent.stats.requests, agent.stats.usage.prompt), (1, 40));
+    assert_eq!(agent.stats.first_prompt, Some(40));
+    let check = |stats: Stats| {
+        assert_eq!((stats.requests, stats.tool_calls), (3, 1));
+        assert_eq!((stats.usage.prompt, stats.usage.completion), (360, 22));
+    };
+    check(agent.session_stats());
+    drop(agent);
+    crate::test_temp::await_unlocked(&log);
+    let reopened = resume();
+    assert_eq!((reopened.stats.requests, reopened.stats.context), (0, 40));
+    assert_eq!(reopened.stats.first_prompt, None);
+    check(reopened.session_stats());
+}
+
 #[test]
 fn a_resumed_session_keeps_the_plan_mode_it_ended_in_and_drops_the_queue() {
     let dir = crate::test_temp::TempDir::new("killi-resume-plan");

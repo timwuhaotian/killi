@@ -44,6 +44,7 @@ impl App {
             custom: None,
             searxng: None,
             skydive: None,
+            skydive_input: Default::default(),
             updates: Updates::new(),
             next_input: None,
             schedules: Schedule::default(),
@@ -311,6 +312,11 @@ impl App {
 
     pub(super) fn show_model(&mut self, agent: &Agent, config: &Config) {
         self.sees_images = agent.sees_images();
+        if self.status.model_alias != agent.model_alias()
+            && let Some(panel) = &mut self.skydive
+        {
+            panel.reply.clear();
+        }
         self.status.model = agent.model_display().to_string();
         self.status.model_alias = agent.model_alias().to_string();
         self.status.backup = agent
@@ -322,6 +328,7 @@ impl App {
         self.status.window = agent.context_window();
         self.needs_provider =
             agent.model_alias().is_empty() || config.missing_key(Some(agent.model_alias()));
+        self.check_skydive_model();
         self.refresh_choices(config);
     }
 

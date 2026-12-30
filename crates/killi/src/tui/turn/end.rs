@@ -14,9 +14,6 @@ impl App {
     }
 
     pub(in crate::tui) fn begin_busy(&mut self) {
-        if let Some(panel) = &mut self.skydive {
-            panel.acted = false;
-        }
         self.idle_mark = None;
         self.busy = Some(Instant::now());
         self.spinner = 0;
@@ -37,6 +34,9 @@ impl App {
         self.streamed_bytes = 0;
         self.settle_stream();
         self.busy = None;
+        if let Some(panel) = &mut self.skydive {
+            panel.acted = false;
+        }
     }
 
     pub(in crate::tui) fn finish_turn(
@@ -123,7 +123,11 @@ impl App {
             self.notice("Swarm paused. Use /swarm resume to continue only unfinished members.");
         }
         if let Some(panel) = &mut self.skydive {
-            panel.reply = notice_line.clone();
+            panel.reply = if interrupted {
+                "Stopped.".into()
+            } else {
+                notice_line.clone()
+            };
         }
         if self.send_now {
             self.queued = typed;
@@ -236,6 +240,7 @@ impl App {
     }
 
     pub(in crate::tui) fn reset_conversation(&mut self, snapshots: &mut Snapshots, cwd: &Path) {
+        self.end_skydive();
         self.controls.steer.borrow_mut().clear();
         self.schedules = Schedule::default();
         self.queued.clear();

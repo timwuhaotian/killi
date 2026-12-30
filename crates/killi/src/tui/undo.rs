@@ -62,6 +62,9 @@ impl App {
         self.thinking = None;
         let _ = self.reasoning.finish();
         self.end_busy();
+        if let Some(panel) = &mut self.skydive {
+            panel.reply = "Stopped. Prompt restored in the terminal.".into();
+        }
         let typed = std::mem::take(&mut self.queued);
         let queued = agent
             .take_steered()
