@@ -7,6 +7,34 @@ pub(super) const REASONING_STOPPED: &str = "<system-reminder>Killi stopped this 
 
 pub(super) const REPEAT_STOPPED: &str = "<system-reminder>Killi stopped this turn because you repeated the same tool call. The task is unfinished. If asked to continue, use the earlier results and take a different approach rather than repeating that call.</system-reminder>";
 
+pub(super) fn repeat_call_label(name: &str, arguments: &str) -> String {
+    let label = format!("{name} {arguments}");
+    neutralize_reminder_tags(truncate(&label, 400)).into_owned()
+}
+
+pub(super) fn repeat_stopped(call: &ToolCall) -> String {
+    format!(
+        "{} Repeated call: {} Fingerprint: {:016x}</system-reminder>",
+        REPEAT_STOPPED
+            .strip_suffix("</system-reminder>")
+            .unwrap_or(REPEAT_STOPPED),
+        repeat_call_label(&call.name, &call.arguments),
+        super::dispatch::hash_call(call)
+    )
+}
+
+pub(super) fn is_repeat_stopped(message: &Value) -> bool {
+    message["role"] == "user"
+        && message["content"].as_str().is_some_and(|text| {
+            text == REPEAT_STOPPED
+                || text.starts_with(
+                    REPEAT_STOPPED
+                        .strip_suffix("</system-reminder>")
+                        .unwrap_or(REPEAT_STOPPED),
+                )
+        })
+}
+
 const GOAL_RESUME_PROMPT: &str = "<system-reminder>The user resumed the session goal. Continue its unfinished work now.</system-reminder>";
 
 const LEFT_RUNNING: &str = "Stop with task_stop what nothing needs anymore, such as a server or watcher started for a test or a check. If one should keep running, say so in your reply.";
@@ -440,13 +468,12 @@ impl Agent {
                 skipped_unchecked = true;
             }
             if batch.stop {
-                if !repeat_recovered && let Some(call) = batch.repeated {
+                if !repeat_recovered && let Some(call) = &batch.repeated {
                     repeat_recovered = true;
                     match self.compact_with(None, CompactMode::Repeat).await {
                         Ok(()) => {
-                            self.guard_repeat(&call, false);
-                            let label = format!("{} {}", call.name, call.arguments);
-                            let label = neutralize_reminder_tags(truncate(&label, 400));
+                            self.guard_repeat(call, false);
+                            let label = repeat_call_label(&call.name, &call.arguments);
                             self.push(json!({"role": "user", "content": format!("<system-reminder>Recovered from a tool loop. Do not repeat this exact call: {label}. Use the summary and take a different step or answer. Repeating it will stop this turn.</system-reminder>")}))?;
                             continue;
                         }
@@ -460,7 +487,12 @@ impl Agent {
                         }
                     }
                 }
-                self.push(json!({"role": "user", "content": REPEAT_STOPPED}))?;
+                let stopped = batch
+                    .repeated
+                    .as_ref()
+                    .map(super::turn::repeat_stopped)
+                    .unwrap_or_else(|| REPEAT_STOPPED.to_string());
+                self.push(json!({"role": "user", "content": stopped}))?;
                 return Ok((String::new(), Stop::RepeatBreaker));
             }
         }
