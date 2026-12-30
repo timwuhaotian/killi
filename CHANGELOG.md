@@ -5,6 +5,13 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.19.0 — 2026-12-30
+
+- On macOS 14+, `/skydive` starts in Text without requesting the microphone. Switch to Audio in the panel, or use `/skydive default audio` to start with dictation. `/skydive default text` switches the default back. The panel keeps your draft when switching, and speech failures leave typing available.
+- Skydive follows the current `/model` without automatic advisor or backup calls. Short explanations no longer trigger an extra request just because no tool ran. Changing window contents no longer count as identical results when scrolling.
+- Stop takes priority over a pending model response. Closing the panel, changing sessions or switching to a model without image support revokes control. Pointer input rechecks focus and coverage before acting.
+- `/session` and `/usage` now include recorded requests, tool calls and tokens from before a resume.
+
 ## 0.18.4 — 2026-12-30
 
 - Natural repeat stops now enter tool-loop recovery, and continuing or reopening a session rebuilds the exact call guard instead of restarting the loop. Guarded `task_output` polls are blocked and stop on the first post-recovery repeat.
