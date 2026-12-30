@@ -5,6 +5,10 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.18.4 — 2026-12-30
+
+- Natural repeat stops now enter tool-loop recovery, and continuing or reopening a session rebuilds the exact call guard instead of restarting the loop. Guarded `task_output` polls are blocked and stop on the first post-recovery repeat.
+
 ## 0.18.3 — 2026-12-29
 
 - When the agent keeps requesting a blocked tool call, killi now summarizes progress once and lets it try a different approach. The original call stays blocked. Asking for it again stops the turn, and continuing or reopening the session does not run it again.
