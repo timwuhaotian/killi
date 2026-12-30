@@ -103,7 +103,11 @@ impl App {
             let peers = rows.len();
             rows.extend(self.peer_rows(frame, width));
             shrink_head.extend(peers..rows.len());
-            if self.asking.is_none() {
+            let prune_wait = self
+                .running
+                .iter()
+                .any(|running| running.id == PRUNE_WAIT_ID);
+            if self.asking.is_none() && !prune_wait {
                 space(&mut rows);
                 let retry = self.retry.map(|(attempt, until)| {
                     (attempt, until.saturating_duration_since(Instant::now()))

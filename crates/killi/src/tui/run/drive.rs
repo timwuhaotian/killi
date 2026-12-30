@@ -293,6 +293,53 @@ where
     Ok(undone)
 }
 
+pub(in crate::tui) async fn wait_prune<K, S>(
+    app: &mut App,
+    keys: &mut K,
+    prune: S,
+    cancel: &AtomicBool,
+) -> Result<crate::session::Pruned>
+where
+    K: futures_util::Stream<Item = std::io::Result<TermEvent>> + Unpin,
+    S: Future<Output = Result<Result<crate::session::Pruned>, tokio::task::JoinError>>,
+{
+    tokio::pin!(prune);
+    app.begin_busy();
+    app.running.clear();
+    app.running.push(Running {
+        id: PRUNE_WAIT_ID.into(),
+        icon: "◇",
+        summary: PRUNE_WAIT_LABEL.into(),
+        label: None,
+        started: Instant::now(),
+    });
+    app.draw()?;
+    let mut tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_millis(150),
+        Duration::from_millis(100),
+    );
+    let pruned = loop {
+        tokio::select! {
+            joined = &mut prune => break task_result(joined),
+            Some(Ok(event)) = keys.next() => {
+                if snapshot_key(app, event).await
+                    && !cancel.swap(true, Ordering::Relaxed)
+                    && let Some(running) = app.running.first_mut()
+                {
+                    running.summary = PRUNE_CANCEL_LABEL.into();
+                }
+                app.draw()?;
+            }
+            _ = tick.tick() => {
+                app.spinner += 1;
+                app.draw()?;
+            }
+        }
+    };
+    app.end_busy();
+    pruned
+}
+
 struct GiveUp(Cancel);
 
 impl Drop for GiveUp {

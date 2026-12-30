@@ -497,16 +497,42 @@ pub async fn run(config: Config, start: Start) -> Result<ExitCode> {
                 )),
                 Err(e) => app.error_report(&e),
             },
-            Input::Prune(keep) => match crate::session::prune(keep, &agent.session.log_path) {
-                Ok(pruned) if pruned.sessions == 0 => app.notice("Nothing to prune."),
-                Ok(pruned) => app.notice(&format!(
-                    "Removed {} session{} ({}). Kept the newest {keep} and this one.",
-                    pruned.sessions,
-                    if pruned.sessions == 1 { "" } else { "s" },
-                    megabytes(pruned.bytes)
-                )),
-                Err(e) => app.error(&format!("Can't prune: {e:#}")),
-            },
+            Input::Prune(keep) => {
+                let current = agent.session.log_path.clone();
+                let cancel = Arc::new(AtomicBool::new(false));
+                let prune_cancel = cancel.clone();
+                let pruned = wait_prune(
+                    &mut app,
+                    &mut keys,
+                    tokio::task::spawn_blocking(move || {
+                        crate::session::prune_cancellable(keep, &current, move || {
+                            prune_cancel.load(Ordering::Relaxed)
+                        })
+                    }),
+                    &cancel,
+                )
+                .await;
+                let cancelled = cancel.load(Ordering::Relaxed);
+                match pruned {
+                    Ok(pruned) if cancelled && pruned.sessions == 0 => {
+                        app.notice("Prune canceled; nothing was removed.");
+                    }
+                    Ok(pruned) if cancelled => app.notice(&format!(
+                        "Prune canceled; removed {} session{} ({}).",
+                        pruned.sessions,
+                        if pruned.sessions == 1 { "" } else { "s" },
+                        megabytes(pruned.bytes)
+                    )),
+                    Ok(pruned) if pruned.sessions == 0 => app.notice("Nothing to prune."),
+                    Ok(pruned) => app.notice(&format!(
+                        "Removed {} session{} ({}). Kept the newest {keep} and this one.",
+                        pruned.sessions,
+                        if pruned.sessions == 1 { "" } else { "s" },
+                        megabytes(pruned.bytes)
+                    )),
+                    Err(e) => app.error(&format!("Can't prune: {e:#}")),
+                }
+            }
             Input::Effort(effort) => {
                 let alias = agent.model_alias().to_string();
                 let efforts = session.config().efforts(&alias);

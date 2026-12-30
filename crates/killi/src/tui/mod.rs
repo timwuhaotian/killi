@@ -44,6 +44,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -105,7 +106,8 @@ use rows::{
 };
 use run::{
     command_turn, flush_recap, goal_turn, handle_command, next_incoming, peer_label, prompt_turn,
-    provider_add, provider_custom, provider_custom_add, run_turn, show_events, wake_turn,
+    provider_add, provider_custom, provider_custom_add, run_turn, show_events, wait_prune,
+    wake_turn,
 };
 use schedule::Schedule;
 use select::{InputRows, Selection, Spot};
@@ -135,6 +137,10 @@ const REPLAY_PROMPTS: usize = 8;
 const REPLAY_PROMPT_ROWS: usize = 6;
 
 const QUARTER: [char; 4] = ['◐', '◓', '◑', '◒'];
+
+const PRUNE_WAIT_ID: &str = "prune";
+const PRUNE_WAIT_LABEL: &str = "Pruning sessions… Esc cancels";
+const PRUNE_CANCEL_LABEL: &str = "Canceling prune…";
 
 const BRANCH_TTL: Duration = Duration::from_secs(5);
 

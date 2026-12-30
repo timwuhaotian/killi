@@ -56,6 +56,38 @@ fn prune_keeps_the_newest_and_the_current_session_and_removes_the_rest_with_thei
 use super::*;
 use serde_json::json;
 
+#[test]
+fn prune_cancellation_stops_before_the_next_session() {
+    let root = std::env::temp_dir().join(format!("killi-prune-cancel-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let project = root.join("-p");
+    fs::create_dir_all(&project).unwrap();
+    let logs = [
+        project.join("1-1.jsonl"),
+        project.join("2-2.jsonl"),
+        project.join("3-3.jsonl"),
+    ];
+    for log in &logs {
+        fs::write(log, "x").unwrap();
+    }
+    let old: Vec<PathBuf> = list_all_in(&root)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(old.len(), 3);
+    let checks = std::cell::Cell::new(0);
+    let cancelled = || {
+        checks.set(checks.get() + 1);
+        checks.get() >= 3
+    };
+    let pruned = prune_in_cancellable(&root, 0, Path::new("nowhere"), &cancelled).unwrap();
+    assert_eq!(pruned.sessions, 1);
+    assert_eq!(pruned.bytes, 1);
+    assert!(!old[0].exists());
+    assert!(old[1].exists() && old[2].exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn loaded(messages: Vec<Value>) -> Loaded {
     Loaded {
         messages,

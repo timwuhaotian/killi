@@ -22,7 +22,8 @@ pub use choice::{last_choice, save_choice};
 pub use list::{Listed, list, list_all};
 pub use load::{BgRecord, Choice, LoadReport, Loaded, load_reported};
 pub use open::{cut_off_latest, named};
-pub use prune::prune;
+#[allow(unused_imports)]
+pub use prune::{prune, prune_cancellable};
 pub use replay::{COMPACTED_MARK, Replayed, replay, user_prompts};
 
 use list::{list_all_in, scan_prompts};
@@ -31,7 +32,7 @@ use replay::text_prompts;
 #[cfg(test)]
 use choice::{read_choice, write_choice};
 #[cfg(test)]
-use prune::{deletable, prune_in};
+use prune::{deletable, prune_in, prune_in_cancellable};
 #[cfg(test)]
 use replay::{guess_end, strip_reminders};
 

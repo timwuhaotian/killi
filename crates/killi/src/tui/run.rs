@@ -6,7 +6,7 @@ pub(super) use super::goal::interrupt_for_goal;
 use super::*;
 #[cfg(test)]
 pub(super) use drive::{finish_snapshot, wants_recap};
-pub(super) use drive::{flush_recap, goal_turn, prompt_turn, wait_undo, wake_turn};
+pub(super) use drive::{flush_recap, goal_turn, prompt_turn, wait_prune, wait_undo, wake_turn};
 #[cfg(test)]
 pub(super) use provider::provider_switch_notice;
 pub(super) use provider::{provider_add, provider_custom, provider_custom_add};

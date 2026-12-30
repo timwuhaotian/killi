@@ -2516,6 +2516,90 @@ async fn the_undo_wait_has_a_row_of_its_own_at_any_width() {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn the_prune_wait_has_its_own_spinner_row() {
+    use futures_util::stream;
+    for width in [80, 60] {
+        let mut app = test_app();
+        app.width = width;
+        let mut keys = stream::pending();
+        let cancel = AtomicBool::new(false);
+
+        {
+            let waiting = run::wait_prune(&mut app, &mut keys, std::future::pending(), &cancel);
+            tokio::pin!(waiting);
+            tokio::select! {
+                _ = &mut waiting => panic!("the prune never finishes"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+        assert_eq!(app.running.len(), 1);
+        let (live, _, _) = app.live();
+        let shown: Vec<String> = live.iter().map(|row| unstyled(row)).collect();
+        assert!(
+            shown.iter().any(|row| row.contains("Pruning sessions…")),
+            "{shown:?}"
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|row| row.contains("Pruning sessions…") && row.contains("Esc cancels")),
+            "{shown:?}"
+        );
+        assert!(
+            shown.iter().all(|row| !row.contains("Esc to interrupt")),
+            "{shown:?}"
+        );
+        assert!(
+            shown.iter().all(|row| text::width(row) <= width),
+            "{shown:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_prune_wait_clears_the_spinner() {
+    let mut app = test_app();
+    let mut keys = futures_util::stream::pending();
+    let cancel = AtomicBool::new(false);
+    let task = tokio::task::spawn_blocking(|| {
+        Ok::<crate::session::Pruned, anyhow::Error>(crate::session::Pruned {
+            sessions: 2,
+            bytes: 42,
+        })
+    });
+    let pruned = run::wait_prune(&mut app, &mut keys, task, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(
+        pruned,
+        crate::session::Pruned {
+            sessions: 2,
+            bytes: 42,
+        }
+    );
+    assert!(app.busy.is_none());
+    assert!(app.running.is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn esc_cancels_prune_and_waits_for_the_blocking_task() {
+    use futures_util::stream;
+    let mut app = test_app();
+    let esc = TermEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    let mut keys = stream::iter(vec![Ok(esc)]).chain(stream::pending());
+    let cancel = AtomicBool::new(false);
+
+    {
+        let waiting = run::wait_prune(&mut app, &mut keys, std::future::pending(), &cancel);
+        tokio::pin!(waiting);
+        let early = tokio::time::timeout(Duration::from_millis(50), &mut waiting).await;
+        assert!(early.is_err(), "Esc returned before pruning finished");
+    }
+    assert!(cancel.load(Ordering::Relaxed));
+    assert_eq!(app.running[0].summary, PRUNE_CANCEL_LABEL);
+}
+
 #[test]
 fn a_discarded_attempt_is_marked_and_not_counted_twice() {
     let mut app = test_app();

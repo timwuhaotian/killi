@@ -1,12 +1,37 @@
 use super::*;
 
+#[allow(dead_code)]
 pub fn prune(keep: usize, current: &Path) -> Result<Pruned> {
     let pruned = prune_in(&killi_home().join("sessions"), keep, current);
     crate::snapshot::prune_store();
     pruned
 }
 
+pub fn prune_cancellable(
+    keep: usize,
+    current: &Path,
+    cancelled: impl Fn() -> bool,
+) -> Result<Pruned> {
+    let pruned = prune_in_cancellable(&killi_home().join("sessions"), keep, current, &cancelled)?;
+    if !cancelled() {
+        crate::snapshot::prune_store();
+    }
+    Ok(pruned)
+}
+
 pub(super) fn prune_in(root: &Path, keep: usize, current: &Path) -> Result<Pruned> {
+    prune_in_cancellable(root, keep, current, &|| false)
+}
+
+pub(super) fn prune_in_cancellable(
+    root: &Path,
+    keep: usize,
+    current: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Pruned> {
+    if cancelled() {
+        return Ok(Pruned::default());
+    }
     let mut pruned = Pruned::default();
     let live = live_logs();
     let old: Vec<PathBuf> = list_all_in(root)
@@ -16,6 +41,9 @@ pub(super) fn prune_in(root: &Path, keep: usize, current: &Path) -> Result<Prune
         .skip(keep)
         .collect();
     for log in old {
+        if cancelled() {
+            break;
+        }
         let Some(bytes) = remove_unlocked(&log, current, &live_logs())? else {
             continue;
         };
