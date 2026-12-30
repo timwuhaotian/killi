@@ -5,6 +5,10 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.19.1 — 2026-12-30
+
+- On macOS, `/skydive` now recognizes Kil when its session server stays running through a Kil upgrade. The host terminal remains off limits.
+
 ## 0.19.0 — 2026-12-30
 
 - On macOS 14+, `/skydive` starts in Text without requesting the microphone. Switch to Audio in the panel, or use `/skydive default audio` to start with dictation. `/skydive default text` switches the default back. The panel keeps your draft when switching, and speech failures leave typing available.
