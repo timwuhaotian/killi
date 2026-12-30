@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <libproc.h>
+#import <sys/sysctl.h>
 #import <unistd.h>
 
 extern BOOL KilWindow(pid_t *, CGWindowID *, CGRect *);
@@ -23,16 +24,38 @@ BOOL KilStopped(void) {
     return stopped;
 }
 
+static NSString *launchPath(pid_t pid) {
+    int mib[] = {CTL_KERN, KERN_PROCARGS2, pid};
+    size_t size = ARG_MAX;
+    NSMutableData *record = [NSMutableData dataWithLength:size];
+    NSString *result = nil;
+    if (sysctl(mib, 3, record.mutableBytes, &size, NULL, 0) == 0 && size > sizeof(int) && size < record.length) {
+        const char *path = (const char *)record.bytes + sizeof(int);
+        if (*path == '/' && memchr(path, 0, size - sizeof(int))) result = @(path);
+    }
+    [record resetBytesInRange:NSMakeRange(0, record.length)];
+    return result;
+}
+
 static pid_t appOf(pid_t pid) {
+    NSRunningApplication *direct = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (direct && direct.activationPolicy == NSApplicationActivationPolicyRegular) return pid;
     char path[PROC_PIDPATHINFO_MAXSIZE];
-    if (proc_pidpath(pid, path, sizeof path) <= 0) return 0;
+    BOOL resolved = proc_pidpath(pid, path, sizeof path) > 0;
+    if (!resolved && errno != ENOENT) return 0;
+    NSString *executable = resolved ? @(path) : launchPath(pid);
+    if (!executable) return 0;
+    pid_t match = 0;
     for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
         if (app.activationPolicy != NSApplicationActivationPolicyRegular) continue;
-        NSString *bundle = app.bundleURL.URLByResolvingSymlinksInPath.path;
-        if (app.processIdentifier == pid || (bundle && [@(path) hasPrefix:[bundle stringByAppendingString:@"/"]]))
-            return app.processIdentifier;
+        if (resolved) {
+            NSString *bundle = app.bundleURL.URLByResolvingSymlinksInPath.path;
+            if (!bundle || ![executable hasPrefix:[bundle stringByAppendingString:@"/"]]) continue;
+        } else if (![executable isEqualToString:app.executableURL.path]) continue;
+        if (match) return 0;
+        match = app.processIdentifier;
     }
-    return 0;
+    return match;
 }
 
 pid_t KilHost(void) {
