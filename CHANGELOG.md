@@ -5,7 +5,11 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.19.2 — 2026-12-31
+
 - Windows arm64 is now supported: `killi-windows-arm64.exe` is published on GitHub Releases and `killi update` picks it on Windows arm64.
+- `/prune` now shows an animated removal indicator and supports `Esc` cancellation; cancellation finishes the active removal and stops before the next session.
+
 ## 0.19.1 — 2026-12-30
 
 - On macOS, `/skydive` now recognizes Kil when its session server stays running through a Kil upgrade. The host terminal remains off limits.
