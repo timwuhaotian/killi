@@ -26,6 +26,11 @@ pub(super) struct Batch {
 }
 
 impl Batch {
+    pub(super) fn stopped(&mut self, call: &ToolCall) {
+        self.stop = true;
+        self.repeated.get_or_insert_with(|| call.clone());
+    }
+
     pub(super) fn take_screen(&mut self, call: &ToolCall, output: &mut tools::Output) {
         if call.name == "skydive" {
             self.screen = output.image.take();
@@ -76,8 +81,7 @@ impl Agent {
                 );
                 let started = Instant::now();
                 if self.finish_call(id, call, output, started.elapsed(), Some(same_as))? {
-                    batch.stop = true;
-                    batch.repeated.get_or_insert_with(|| call.clone());
+                    batch.stopped(call);
                 }
                 i += 1;
                 continue;
@@ -101,7 +105,9 @@ impl Agent {
                             image.clone(),
                         ));
                     }
-                    batch.stop |= self.finish_call(id, call, output, took, None)?;
+                    if self.finish_call(id, call, output, took, None)? {
+                        batch.stopped(call);
+                    }
                 }
                 i = end;
                 continue;
@@ -118,7 +124,9 @@ impl Agent {
                 let outputs = self.run_subagents(&calls[i..end]).await;
                 let took = started.elapsed();
                 for ((id, call), output) in calls[i..end].iter().zip(outputs) {
-                    batch.stop |= self.finish_stored_call(id, call, output, took)?;
+                    if self.finish_stored_call(id, call, output, took)? {
+                        batch.stopped(call);
+                    }
                 }
                 i = end;
                 continue;
@@ -127,7 +135,9 @@ impl Agent {
             if self.route(&call.name) == tools::route::Route::Swarm && self.depth == 0 {
                 let started = Instant::now();
                 let output = self.run_swarm(id, call).await;
-                batch.stop |= self.finish_stored_call(id, call, output, started.elapsed())?;
+                if self.finish_stored_call(id, call, output, started.elapsed())? {
+                    batch.stopped(call);
+                }
                 i += 1;
                 continue;
             }
@@ -145,7 +155,9 @@ impl Agent {
                     image,
                 ));
             }
-            batch.stop |= self.finish_stored_call(id, call, output, took)?;
+            if self.finish_stored_call(id, call, output, took)? {
+                batch.stopped(call);
+            }
             i += 1;
         }
         if !images.is_empty() {

@@ -440,6 +440,90 @@ fn changed_results_warn_but_only_unchanged_results_hit_the_repeat_stop() {
 }
 
 #[test]
+fn an_unrelated_call_keeps_a_repeat_guard() {
+    let mut agent = idle_agent(
+        "repeat-guard-retained",
+        Controls::default(),
+        Rc::new(|_| {}),
+    );
+    let poll = ToolCall {
+        extra_content: None,
+        id: "p".into(),
+        name: "task_output".into(),
+        arguments: r#"{"id":1}"#.into(),
+    };
+    agent.guard_repeat(&poll, true);
+    let other = ToolCall {
+        extra_content: None,
+        id: "o".into(),
+        name: "task_output".into(),
+        arguments: r#"{"id":2}"#.into(),
+    };
+    agent
+        .finish_call(
+            "o",
+            &other,
+            tools::Output::ok("other result"),
+            Duration::ZERO,
+            None,
+        )
+        .unwrap();
+    let blocked = agent.repeat_block(&poll).unwrap();
+    assert!(blocked.1.text.starts_with("Not run again"));
+    let (same_as, output) = agent.repeat_block(&poll).unwrap();
+    assert!(
+        !agent
+            .finish_call("p1", &poll, output, Duration::ZERO, Some(same_as))
+            .unwrap()
+    );
+    let (same_as, output) = agent.repeat_block(&poll).unwrap();
+    assert!(
+        agent
+            .finish_call("p2", &poll, output, Duration::ZERO, Some(same_as))
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_resume_uses_the_call_recorded_in_the_stop_message() {
+    let mut agent = idle_agent(
+        "repeat-resume-recorded-call",
+        Controls::default(),
+        Rc::new(|_| {}),
+    );
+    let call = |id: &str, path: &str| ToolCall {
+        extra_content: None,
+        id: id.into(),
+        name: "read".into(),
+        arguments: json!({"path": path}).to_string(),
+    };
+    let prefix = "a".repeat(500);
+    let first = call("a", &format!("{prefix}first"));
+    let second = call("b", &format!("{prefix}second"));
+    agent
+        .push(json!({"role": "assistant", "tool_calls": [
+            {"id": "a", "type": "function", "function": {"name": first.name, "arguments": first.arguments}},
+            {"id": "b", "type": "function", "function": {"name": second.name, "arguments": second.arguments}}
+        ]}))
+        .unwrap();
+    agent
+        .push(json!({"role": "tool", "tool_call_id": "a", "content": "first"}))
+        .unwrap();
+    agent
+        .push(json!({"role": "tool", "tool_call_id": "b", "content": "second"}))
+        .unwrap();
+    agent
+        .push(json!({"role": "user", "content": super::super::turn::repeat_stopped(&second)}))
+        .unwrap();
+    agent
+        .push(json!({"role": "user", "content": "continue"}))
+        .unwrap();
+    assert!(agent.resume_repeat());
+    assert!(agent.repeat_block(&first).is_none());
+    assert!(agent.repeat_block(&second).is_some());
+}
+
+#[test]
 fn a_result_the_tool_already_bounded_reaches_history_whole() {
     let mut agent = idle_agent("result-backstop", Controls::default(), Rc::new(|_| {}));
     let read = call("{\"path\":\"big.txt\"}");

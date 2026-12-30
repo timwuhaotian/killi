@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::background::BgStart;
 
 fn budgeted_agent(name: &str, url: &str) -> Agent {
     let mut agent = idle_agent(name, Controls::default(), Rc::new(|_| {}));
@@ -2647,6 +2648,178 @@ async fn a_repeat_compacts_without_the_loop_and_finishes_by_reading_another_file
             .iter()
             .any(|m| m["tool_call_id"] == "e" && m["content"].as_str().unwrap().contains("blue"))
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_natural_repeat_recovers_before_it_stops() {
+    let poll = |id: &str| call_reply(id, "", "task_output", json!({"id": 1}));
+    let url = stub_replies(vec![
+        poll("a"),
+        poll("b"),
+        poll("c"),
+        poll("d"),
+        poll("e"),
+        poll("f"),
+        poll("g"),
+        poll("h"),
+        sse("The check failed; fix the code.", "stop"),
+        poll("i"),
+    ])
+    .await;
+    let mut agent = budgeted_agent("natural-repeat-recovery", &url);
+    let task = agent.launch(
+        BgStart {
+            label: "check".into(),
+            members: 1,
+            logs: Vec::new(),
+            sent: Vec::new(),
+            items: Vec::new(),
+            steers: Vec::new(),
+            started: true,
+            since: Instant::now(),
+            partial: None,
+        },
+        Box::pin(async { (tools::Output::error("failed check"), Stats::default()) }),
+    );
+    for _ in 0..100 {
+        if agent
+            .controls
+            .background
+            .borrow()
+            .tasks
+            .get(&task)
+            .is_some_and(|task| task.ended())
+        {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(agent.controls.background.borrow().tasks[&task].ended());
+    let (text, stop) = agent.run("review", &[]).await.unwrap();
+    assert_eq!((text.as_str(), stop), ("", Stop::RepeatBreaker));
+    assert_eq!(agent.stats.requests, 10);
+    assert_eq!(agent.stats.tool_calls, 8);
+    let blocked = agent
+        .messages
+        .iter()
+        .find(|message| message["tool_call_id"] == "i")
+        .unwrap();
+    assert!(
+        blocked["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not run again")
+    );
+    assert!(agent.messages.iter().any(|message| {
+        message["content"]
+            .as_str()
+            .is_some_and(|text| text.contains("Recovered from a tool loop"))
+    }));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_natural_repeat_stop_rebuilds_the_guard_on_resume() {
+    let dir = crate::test_temp::TempDir::new("killi-natural-repeat-resume");
+    let path = dir.join("session.jsonl");
+    let mut agent = idle_agent(
+        "natural-repeat-history",
+        Controls::default(),
+        Rc::new(|_| {}),
+    );
+    agent
+        .push(json!({"role": "system", "content": "sys"}))
+        .unwrap();
+    agent
+        .push(json!({"role": "user", "content": "review"}))
+        .unwrap();
+    agent
+        .push(json!({"role": "assistant", "content": "", "tool_calls": [{
+            "id": "a", "type": "function", "function": {
+                "name": "task_output", "arguments": "{\"id\":1}"
+            }
+        }, {
+            "id": "x", "type": "function", "function": {
+                "name": "bash", "arguments": "{\"command\":\"echo check\"}"
+            }
+        }]}))
+        .unwrap();
+    agent
+        .push(json!({"role": "tool", "tool_call_id": "a", "content": "failed check"}))
+        .unwrap();
+    agent
+        .push(json!({"role": "tool", "tool_call_id": "x", "content": "check"}))
+        .unwrap();
+    agent
+        .push(json!({"role": "user", "content": super::super::turn::REPEAT_STOPPED}))
+        .unwrap();
+    agent
+        .push(json!({"role": "user", "content": "continue"}))
+        .unwrap();
+    agent
+        .push(json!({"role": "user", "content": "<system-reminder>Be concise.</system-reminder>"}))
+        .unwrap();
+    std::fs::copy(&agent.session.log_path, &path).unwrap();
+    let (session, report) = Session::resume(&path).unwrap();
+    let url = stub_replies(vec![
+        call_reply("b", "", "task_output", json!({"id": 1})),
+        sse("Done.", "stop"),
+        call_reply("c", "", "task_output", json!({"id": 1})),
+        sse("New result.", "stop"),
+    ])
+    .await;
+    let mut resumed = Agent::resume_reported(
+        test_client_at("primary", &url),
+        None,
+        &dir,
+        session,
+        report,
+        Vec::new(),
+        Settings::default(),
+        Controls::default(),
+        Rc::new(|_| {}),
+    )
+    .unwrap();
+    let (text, stop) = resumed.run("continue", &[]).await.unwrap();
+    assert_eq!((text.as_str(), stop), ("Done.", Stop::Completed));
+    assert_eq!(resumed.stats.tool_calls, 0);
+    assert!(resumed.messages.iter().any(|message| {
+        message["tool_call_id"] == "b"
+            && message["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("Not run again"))
+    }));
+    let (text, stop) = resumed.run("new task", &[]).await.unwrap();
+    assert_eq!((text.as_str(), stop), ("New result.", Stop::Completed));
+    assert_eq!(resumed.stats.tool_calls, 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_batched_repeat_remembers_the_stopping_call() {
+    let mut agent = idle_agent(
+        "batched-natural-repeat",
+        Controls::default(),
+        Rc::new(|_| {}),
+    );
+    std::fs::write(agent.ctx.cwd.join("a.txt"), "same").unwrap();
+    let calls: Vec<_> = (0..REPEAT_STOP)
+        .map(|n| {
+            (
+                format!("c{n}"),
+                ToolCall {
+                    extra_content: None,
+                    id: format!("c{n}"),
+                    name: "read".into(),
+                    arguments: json!({"path": "a.txt"}).to_string(),
+                },
+            )
+        })
+        .collect();
+    agent
+        .push(json!({"role": "assistant", "tool_calls": calls.iter().map(|(id, _)| json!({"id": id})).collect::<Vec<_>>()}))
+        .unwrap();
+    let batch = agent.execute_calls(calls, false).await.unwrap();
+    assert!(batch.stop);
+    assert_eq!(batch.repeated.unwrap().name, "read");
 }
 
 #[tokio::test(flavor = "current_thread")]

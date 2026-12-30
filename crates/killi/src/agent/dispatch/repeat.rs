@@ -22,12 +22,20 @@ impl Agent {
     }
 
     pub(in crate::agent) fn resume_repeat(&mut self) -> bool {
-        let Some((stop, history)) = self.messages.split_last() else {
+        let Some(stop) = self
+            .messages
+            .iter()
+            .rposition(super::super::turn::is_repeat_stopped)
+        else {
             return false;
         };
-        if stop["role"] != "user" || stop["content"] != super::super::turn::REPEAT_STOPPED {
+        if self.messages[stop + 1..]
+            .iter()
+            .any(|message| message["role"] == "assistant")
+        {
             return false;
         }
+        let history = &self.messages[..stop];
         let Some(at) = history.iter().rposition(|m| m["role"] == "assistant") else {
             return false;
         };
@@ -35,7 +43,22 @@ impl Agent {
             return false;
         };
         let results = &history[at + 1..];
-        let Some(blocked) = results
+        let stopped = self.messages[stop]["content"].as_str().unwrap_or_default();
+        let recorded = calls.iter().position(|call| {
+            let function = &call["function"];
+            let (Some(name), Some(arguments)) =
+                (function["name"].as_str(), function["arguments"].as_str())
+            else {
+                return false;
+            };
+            let call = ToolCall {
+                name: name.into(),
+                arguments: arguments.into(),
+                ..ToolCall::default()
+            };
+            super::super::turn::repeat_stopped(&call) == stopped
+        });
+        let blocked = results
             .iter()
             .find(|m| m["role"] == "tool" && m["content"] == GUARDED)
             .or_else(|| {
@@ -45,14 +68,16 @@ impl Agent {
                             .as_str()
                             .is_some_and(|text| text.starts_with(REFUSED))
                 })
+            });
+        let index = recorded
+            .or_else(|| match blocked {
+                Some(blocked) => calls
+                    .iter()
+                    .position(|call| call["id"] == blocked["tool_call_id"]),
+                None => None,
             })
-        else {
-            return false;
-        };
-        let Some(call) = calls
-            .iter()
-            .find(|call| call["id"] == blocked["tool_call_id"])
-        else {
+            .unwrap_or(0);
+        let Some(call) = calls.get(index) else {
             return false;
         };
         let function = &call["function"];
@@ -150,8 +175,7 @@ impl Agent {
             let is_bash = self.route(&call.name) == tools::route::Route::Bash;
             self.repeats.retain(|key, repeat| {
                 let kind = key & REPEAT_KIND_MASK;
-                (repeat.guarded && !edited)
-                    || (kind != REPEAT_READ && (is_bash || kind != REPEAT_BASH))
+                repeat.guarded || (kind != REPEAT_READ && (is_bash || kind != REPEAT_BASH))
             });
             self.near_repeats.forget_reads();
         }
@@ -164,7 +188,16 @@ impl Agent {
         } else {
             self.near_repeats.note(call, &output)
         };
-        let key = repeat_key(call, result);
+        let key = if same_as.is_some()
+            && self
+                .repeats
+                .get(&hash_call(call))
+                .is_some_and(|repeat| repeat.guarded)
+        {
+            hash_call(call)
+        } else {
+            repeat_key(call, result)
+        };
 
         let tail = if same_as.is_some() {
             self.repeats
@@ -227,15 +260,15 @@ impl Agent {
     }
 
     pub(in crate::agent) fn repeat_block(&self, call: &ToolCall) -> Option<(u64, tools::Output)> {
-        if answer_keyed(call) {
-            return None;
-        }
         let repeat = self.repeats.get(&hash_call(call))?;
         if repeat.guarded {
             return Some((
                 repeat.result,
                 tools::Output::ok(GUARDED).brief(format!("not run: repeated {}", call.name)),
             ));
+        }
+        if answer_keyed(call) {
+            return None;
         }
         if repeat.count < REPEAT_BLOCK_AFTER || !repeat.same {
             return None;
