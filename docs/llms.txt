@@ -5,7 +5,7 @@
 ## Setup
 
 - [macOS (Apple silicon or Intel) and Linux (x64 or arm64)](https://github.com/timwuhaotian/killi#install): With Python 3 installed, run `curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh`. The installer verifies the binary and puts it in `~/.local/bin`.
-- [Windows x64](https://github.com/timwuhaotian/killi/blob/main/README.md#install): Follow the manual PowerShell steps to download `killi-windows-x64.exe`, verify its SHA-256 digest and version, and add `$env:LOCALAPPDATA\Programs\killi` to `PATH`. The shell installer does not support Windows.
+- [Windows x64 and arm64](https://github.com/timwuhaotian/killi/blob/main/README.md#install): Follow the manual PowerShell steps to download `killi-windows-x64.exe` or `killi-windows-arm64.exe`, verify its SHA-256 digest and version, and add `$env:LOCALAPPDATA\Programs\killi` to `PATH`. The shell installer does not support Windows.
 - [Build from source](https://github.com/timwuhaotian/killi): With Rust 1.94 or newer, run `cargo install --path crates/killi` from the repository root.
 - Start with `killi login chatgpt` followed by `killi`, or launch `killi` and use `/provider` to configure an API key. `killi update` works on all supported platforms.
 

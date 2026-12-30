@@ -61,6 +61,12 @@ jobs:
             host: x86_64-pc-windows-msvc
             target: x86_64-pc-windows-msvc
             extension: .exe
+          - runner: windows-11-arm
+            id: windows-arm64
+            binary: killi-windows-arm64.exe
+            host: aarch64-pc-windows-msvc
+            target: aarch64-pc-windows-msvc
+            extension: .exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     defaults:

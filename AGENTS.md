@@ -8,8 +8,9 @@ behind it are in `docs/decisions.md`.
 - Check: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
 - Capability tasks: `python3 scripts/eval.py verify` (each task fails as given and passes with
   its solution); `run` and `report` compare tools and need models configured.
-- Release: see `RELEASING.md` (push a `vX.Y.Z` tag; CI builds all five native platforms
-  including Windows x64 (`x86_64-pc-windows-msvc`) and publishes GitHub Release assets with
+- Release: see `RELEASING.md` (push a `vX.Y.Z` tag; CI builds all six native platforms
+  including Windows x64 (`x86_64-pc-windows-msvc`) and Windows arm64
+  (`aarch64-pc-windows-msvc`) and publishes GitHub Release assets with
   SHA-256 digests; no binaries in git).
 - See the TUI without a model: `scripts/frames.py out/` draws every screen at 118, 80 and 60 columns
   on Kil's themes, from a scripted provider and a pty (`--png`, `--inline`, `--colors 256`; needs `pyte`).

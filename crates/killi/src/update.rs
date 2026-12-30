@@ -36,6 +36,8 @@ const BINARY: &str = "killi-linux-x64";
 const BINARY: &str = "killi-linux-arm64";
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 const BINARY: &str = "killi-windows-x64.exe";
+#[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+const BINARY: &str = "killi-windows-arm64.exe";
 #[cfg(not(any(
     all(
         target_os = "macos",
@@ -45,9 +47,14 @@ const BINARY: &str = "killi-windows-x64.exe";
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    all(target_os = "windows", target_arch = "x86_64")
+    all(
+        target_os = "windows",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
 )))]
-compile_error!("updates support only macOS arm64/x86_64, Linux x86_64/aarch64 and Windows x86_64");
+compile_error!(
+    "updates support only macOS arm64/x86_64, Linux x86_64/aarch64 and Windows x86_64/aarch64"
+);
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const SHA_KEY: &str = "sha256-arm64";
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
@@ -58,6 +65,8 @@ const SHA_KEY: &str = "sha256-linux-x64";
 const SHA_KEY: &str = "sha256-linux-arm64";
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 const SHA_KEY: &str = "sha256-windows-x64";
+#[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+const SHA_KEY: &str = "sha256-windows-arm64";
 #[cfg(not(any(
     all(
         target_os = "macos",
@@ -67,7 +76,10 @@ const SHA_KEY: &str = "sha256-windows-x64";
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
-    all(target_os = "windows", target_arch = "x86_64")
+    all(
+        target_os = "windows",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
 )))]
 const SHA_KEY: &str = "sha256-linux-x64";
 
@@ -79,6 +91,7 @@ fn asset_name(os: &str, arch: &str) -> Option<&'static str> {
         ("linux", "x86_64") => Some("killi-linux-x64"),
         ("linux", "aarch64") => Some("killi-linux-arm64"),
         ("windows", "x86_64") => Some("killi-windows-x64.exe"),
+        ("windows", "aarch64") => Some("killi-windows-arm64.exe"),
         _ => None,
     }
 }

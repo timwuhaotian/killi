@@ -5,6 +5,7 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+- Windows arm64 is now supported: `killi-windows-arm64.exe` is published on GitHub Releases and `killi update` picks it on Windows arm64.
 ## 0.19.1 — 2026-12-30
 
 - On macOS, `/skydive` now recognizes Kil when its session server stays running through a Kil upgrade. The host terminal remains off limits.

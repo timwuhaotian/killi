@@ -17,6 +17,7 @@ ARTIFACTS = (
     ("linux-x64", "killi-linux-x64"),
     ("linux-arm64", "killi-linux-arm64"),
     ("windows-x64", "killi-windows-x64.exe"),
+    ("windows-arm64", "killi-windows-arm64.exe"),
 )
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 SOURCE_SHA = re.compile(r"[0-9a-fA-F]{40}")
@@ -35,7 +36,7 @@ def notes(changelog, version):
             return (
                 f"{body}\n\nInstall: `curl -fsSL {REPO_URL}/raw/main/install.sh | sh` "
                 f"(macOS Apple silicon and Intel, Linux x64 and arm64), or `killi update`. "
-                f"Windows x64: download `killi-windows-x64.exe` from the assets below and verify its SHA-256 digest. "
+                f"Windows x64 and arm64: download `killi-windows-x64.exe` or `killi-windows-arm64.exe` from the assets below and verify its SHA-256 digest. "
                 f"Full history: [CHANGELOG.md]({REPO_URL}/blob/main/CHANGELOG.md)\n"
             )
     raise ValueError(f"CHANGELOG.md has no notes under ## {version}")

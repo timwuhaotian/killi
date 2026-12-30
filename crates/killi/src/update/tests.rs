@@ -248,8 +248,12 @@ fn the_binary_name_matches_the_host() {
     assert_eq!(super::SHA_KEY, "sha256-linux-arm64");
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     assert_eq!(super::BINARY, "killi-windows-x64.exe");
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    assert_eq!(super::BINARY, "killi-windows-arm64.exe");
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     assert_eq!(super::SHA_KEY, "sha256-windows-x64");
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    assert_eq!(super::SHA_KEY, "sha256-windows-arm64");
 }
 
 #[test]
@@ -262,6 +266,7 @@ fn platform_asset_names_are_explicit() {
         ("macos", "x86", None),
         ("linux", "arm", None),
         ("windows", "x86_64", Some("killi-windows-x64.exe")),
+        ("windows", "aarch64", Some("killi-windows-arm64.exe")),
         ("windows", "x86", None),
     ] {
         assert_eq!(super::asset_name(os, arch), expected, "{os}/{arch}");
@@ -331,6 +336,7 @@ async fn github_latest_selects_the_host_asset_and_strips_the_tag_prefix() {
         "killi-linux-x64",
         "killi-linux-arm64",
         "killi-windows-x64.exe",
+        "killi-windows-arm64.exe",
     ]
     .into_iter()
     .filter(|name| *name != super::BINARY)

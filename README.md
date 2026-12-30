@@ -1,6 +1,6 @@
 # killi
 
-Fast, tiny, open-source AI coding agent for your terminal. Rust. macOS + Linux + Windows x64.
+Fast, tiny, open-source AI coding agent for your terminal. Rust. macOS + Linux + Windows x64 and arm64.
 
 ## Install
 
@@ -10,7 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh 
 
 Installs a verified native binary to `~/.local/bin`; requires Python 3. macOS (arm64/Intel), Linux (x64/arm64).
 
-On Windows x64, install the native binary manually with PowerShell:
+On Windows x64 or arm64, install the native binary manually with PowerShell (pick `killi-windows-x64.exe` or `killi-windows-arm64.exe`):
 
 ```powershell
 $release = Invoke-RestMethod https://api.github.com/repos/timwuhaotian/killi/releases/latest

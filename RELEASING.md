@@ -15,6 +15,7 @@ for the host platform:
 | Linux x64 | `killi-linux-x64` |
 | Linux arm64 | `killi-linux-arm64` |
 | Windows x64 | `killi-windows-x64.exe` (`killi update` or manual PowerShell install) |
+| Windows arm64 | `killi-windows-arm64.exe` (`killi update` or manual PowerShell install) |
 
 No binaries or `latest.toml` are tracked in `releases/`. Release binaries live only as GitHub
 Release assets, together with GitHub's `sha256:<digest>` metadata. `releases/` is no longer an
@@ -34,11 +35,12 @@ install or update source.
    git push origin main vX.Y.Z
    ```
 
-4. Watch the tag-triggered **Release binaries** workflow. It builds all five native binaries,
-   including the `x86_64-pc-windows-msvc` Windows x64 asset, checks each binary's `--version`
+4. Watch the tag-triggered **Release binaries** workflow. It builds all six native binaries,
+   including the `x86_64-pc-windows-msvc` Windows x64 and `aarch64-pc-windows-msvc` Windows arm64
+   assets, checks each binary's `--version`
    against the source version, and publishes the assets and their SHA-256 digests to GitHub
    Release `vX.Y.Z`. The release is marked latest.
-5. Confirm all five assets and their digests are present, then check a fresh `install.sh`
+5. Confirm all six assets and their digests are present, then check a fresh `install.sh`
    install and `killi update` on macOS/Linux, plus `killi update` or the manual PowerShell
    install on Windows. The releases API's latest-release response can briefly lag behind the
    tag push; retry after propagation rather than publishing binaries in the repo.
