@@ -45,8 +45,8 @@ pub(super) fn template() -> String {
 # max_output_size = 128000
 # capabilities = ["image_in", "thinking", "tool_use"]
 #
-# To use your ChatGPT plan, or an OpenCode Go, Muse Code or Command Code subscription, run
-# `killi login`: it signs in and adds that provider with its models here.
+# To use your ChatGPT plan, or an OpenCode Go, Muse Code, Command Code, Grok or GitHub Copilot
+# subscription, run `killi login`: it signs in and adds that provider with its models here.
 
 # [thinking]
 # enabled = false              # turns reasoning off unless the model is always_thinking;

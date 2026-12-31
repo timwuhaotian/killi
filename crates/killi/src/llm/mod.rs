@@ -319,6 +319,21 @@ impl Client {
         if let Some(name) = &self.model.session_header {
             prepared.headers.push((name.clone(), cache_key.to_string()));
         }
+        if self.model.plan == Some(Plan::Copilot) {
+            let agent = messages
+                .last()
+                .is_some_and(|message| message["role"] != "user");
+            let vision = messages.iter().any(|message| {
+                message["content"].as_array().is_some_and(|parts| {
+                    parts.iter().any(|part| {
+                        matches!(part["type"].as_str(), Some("image_url" | "input_image"))
+                    })
+                })
+            });
+            for (name, value) in crate::login::copilot::headers(agent, vision) {
+                prepared.headers.push((name.to_string(), value.to_string()));
+            }
+        }
         Ok(prepared)
     }
 
@@ -474,6 +489,8 @@ impl Client {
                     crate::login::chatgpt::advice(&failure.message)
                 } else if self.model.plan == Some(Plan::Grok) {
                     crate::login::grok::advice(&failure.message)
+                } else if self.model.plan == Some(Plan::Copilot) {
+                    crate::login::copilot::advice(&failure.message)
                 } else if self.model.protocol == Protocol::CommandCode
                     && failure.kind == ErrorKind::Auth
                 {
@@ -737,6 +754,7 @@ async fn plan_token(
     match plan {
         Plan::ChatGpt => crate::login::chatgpt::access_token(http, rejected).await,
         Plan::Grok => crate::login::grok::access_token(http, rejected).await,
+        Plan::Copilot => crate::login::copilot::access_token(http, rejected).await,
     }
 }
 

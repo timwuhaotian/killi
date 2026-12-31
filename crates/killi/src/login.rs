@@ -1,5 +1,6 @@
 pub mod chatgpt;
 mod commandcode;
+pub mod copilot;
 pub mod grok;
 mod muse_code;
 mod opencode_go;
@@ -30,15 +31,17 @@ enum Service {
     MuseCode,
     CommandCode,
     Grok,
+    Copilot,
 }
 
 impl Service {
-    const ALL: [Service; 5] = [
+    const ALL: [Service; 6] = [
         Service::ChatGpt,
         Service::OpencodeGo,
         Service::MuseCode,
         Service::CommandCode,
         Service::Grok,
+        Service::Copilot,
     ];
 
     fn name(self) -> &'static str {
@@ -48,6 +51,7 @@ impl Service {
             Service::MuseCode => "muse-code",
             Service::CommandCode => "command-code",
             Service::Grok => "grok",
+            Service::Copilot => "copilot",
         }
     }
 
@@ -64,6 +68,9 @@ impl Service {
                 "Command Code: your subscription, signed in with commandcode.ai in the browser"
             }
             Service::Grok => "Grok: your SuperGrok or X Premium plan, signed in in the browser",
+            Service::Copilot => {
+                "GitHub Copilot: your Free, Pro, Pro+, Max, Business or Enterprise plan, signed in in the browser"
+            }
         }
     }
 
@@ -74,6 +81,7 @@ impl Service {
             Service::MuseCode => muse_code::signed_in(),
             Service::CommandCode => commandcode::signed_in(),
             Service::Grok => grok::signed_in(),
+            Service::Copilot => copilot::signed_in(),
         }
     }
 }
@@ -85,6 +93,7 @@ pub async fn login(name: Option<&str>) -> Result<()> {
         Service::MuseCode => muse_code::login(),
         Service::CommandCode => commandcode::login().await,
         Service::Grok => grok::login().await,
+        Service::Copilot => copilot::login().await,
     }
 }
 
@@ -103,6 +112,7 @@ pub async fn logout(name: Option<&str>) -> Result<()> {
         Service::MuseCode => muse_code::logout(),
         Service::CommandCode => commandcode::logout(),
         Service::Grok => grok::logout().await,
+        Service::Copilot => copilot::logout().await,
     }
 }
 
@@ -217,6 +227,7 @@ mod tests {
             Some(Service::OpencodeGo)
         );
         assert_eq!(choose("muse-code", &Service::ALL), Some(Service::MuseCode));
+        assert_eq!(choose("Copilot", &Service::ALL), Some(Service::Copilot));
         assert_eq!(
             choose("Command-Code", &Service::ALL),
             Some(Service::CommandCode)
@@ -239,7 +250,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("chatgpt, opencode-go, muse-code, command-code, grok"),
+            error.contains("chatgpt, opencode-go, muse-code, command-code, grok, copilot"),
             "{error}"
         );
     }

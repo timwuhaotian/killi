@@ -8,7 +8,7 @@ use super::{
     cap_output, classify_stream_error, content_text, image_url, inverted_names, omitted_image,
     session_name, system_text, truncate, wire_id_value, wire_name,
 };
-use crate::config::{ResolvedModel, Thinking};
+use crate::config::{Plan, ResolvedModel, Thinking};
 
 const VERSION: &str = "2023-06-01";
 const FALLBACK_MAX_TOKENS: u64 = 64_000;
@@ -52,11 +52,13 @@ pub(super) fn prepare(
         }
     }
     let mut headers = vec![
-        ("x-api-key".to_string(), model.api_key.clone()),
         ("anthropic-version".to_string(), VERSION.to_string()),
         ("content-type".to_string(), "application/json".to_string()),
     ];
-    if budget && model.thinking != Thinking::Off {
+    if !model.api_key.is_empty() {
+        headers.push(("x-api-key".to_string(), model.api_key.clone()));
+    }
+    if (budget && model.thinking != Thinking::Off) || model.plan == Some(Plan::Copilot) {
         headers.push((
             "anthropic-beta".into(),
             "interleaved-thinking-2025-05-14".into(),

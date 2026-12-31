@@ -104,10 +104,13 @@ impl std::fmt::Debug for ResolvedModel {
     }
 }
 
+pub const COPILOT_BASE_URL: &str = "https://api.githubcopilot.com";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Plan {
     ChatGpt,
     Grok,
+    Copilot,
 }
 
 impl Plan {
@@ -115,6 +118,7 @@ impl Plan {
         match kind {
             "chatgpt" => Some(Plan::ChatGpt),
             "grok" => Some(Plan::Grok),
+            "copilot" => Some(Plan::Copilot),
             _ => None,
         }
     }

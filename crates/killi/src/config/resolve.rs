@@ -68,13 +68,13 @@ impl Config {
         let protocol = match model.protocol.as_deref().unwrap_or(&provider.kind) {
             "openai" => Protocol::OpenAi,
             "anthropic" => Protocol::Anthropic,
-            "openai_responses" | "chatgpt" | "grok" => Protocol::Responses,
+            "openai_responses" | "chatgpt" | "grok" | "copilot" => Protocol::Responses,
             "commandcode" => Protocol::CommandCode,
             other => bail!(
-                "model `{alias}` uses the `{other}` API, which killi doesn't support; use openai, anthropic, openai_responses, commandcode, chatgpt or grok"
+                "model `{alias}` uses the `{other}` API, which killi doesn't support; use openai, anthropic, openai_responses, commandcode, chatgpt, grok or copilot"
             ),
         };
-        if plan.is_some() && protocol != Protocol::Responses {
+        if plan.is_some_and(|plan| plan != Plan::Copilot) && protocol != Protocol::Responses {
             bail!(
                 "model `{alias}` runs on a `{}` plan, which takes only the Responses API; remove its `protocol`",
                 provider.kind
@@ -86,6 +86,7 @@ impl Config {
         ) {
             (_, _) if plan == Some(Plan::Grok) => super::GROK_BASE_URL.to_string(),
             (Some(url), _) => url.clone(),
+            (None, _) if plan == Some(Plan::Copilot) => super::COPILOT_BASE_URL.to_string(),
             (None, Protocol::Anthropic) => "https://api.anthropic.com".to_string(),
             (None, Protocol::CommandCode) => "https://api.commandcode.ai".to_string(),
             (None, _) => "https://api.openai.com/v1".to_string(),
@@ -171,6 +172,12 @@ impl Config {
         let alias = requested.or(self.default_model.as_deref())?;
         let model = self.models.get(alias)?;
         (self.providers.get(&model.provider)?.kind == "chatgpt").then_some(alias)
+    }
+
+    pub fn copilot_model<'a>(&'a self, requested: Option<&'a str>) -> Option<&'a str> {
+        let alias = requested.or(self.default_model.as_deref())?;
+        let model = self.models.get(alias)?;
+        (self.providers.get(&model.provider)?.kind == "copilot").then_some(alias)
     }
 
     fn thinking_for(&self, model: &Model) -> Thinking {

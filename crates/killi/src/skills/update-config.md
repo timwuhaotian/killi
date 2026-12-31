@@ -51,7 +51,9 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
 - `[providers.<name>]`: `type` ("openai" for Chat Completions and compatible APIs,
   "anthropic" for Messages, "openai_responses" for Responses, "chatgpt" for the user's
   ChatGPT plan: no key, `killi login chatgpt` signs in and adds the plan's models; "grok" the
-  same for a Grok subscription with `killi login grok`, always on `https://api.x.ai/v1`), `base_url`
+  same for a Grok subscription with `killi login grok`, always on `https://api.x.ai/v1`;
+  "copilot" the same for a GitHub Copilot subscription with `killi login copilot`, on
+  `https://api.githubcopilot.com` unless the provider sets another endpoint), `base_url`
   (default `https://api.openai.com/v1`, or `https://api.anthropic.com` for anthropic), one of
   `api_key` or `api_key_env` (the name of an environment variable, which wins when both are
   set), `custom_headers = { "X-Name" = "value" }`, `tool_names = { bash = "run_command" }`
@@ -60,10 +62,10 @@ A model is named `<provider>/<model>`, picked with `-m`, `/model` or `default_mo
   the conversation's ID on every request, such as OpenCode Go's `x-opencode-session`), and
   `ca_file` (a PEM certificate trusted on top of the public roots, for an endpoint on a
   private CA such as a self-hosted server on a LAN or VPN; `~/` expands).
-  `killi login` signs in to one of four services: `chatgpt` and `command-code` in the
-  browser (command-code falls back to a pasted key), `opencode-go` with the key from its
-  console (pasted, or `$OPENCODE_API_KEY` when confirmed) and `muse-code` with the muse
-  CLI's key (`LLM|…`); each writes the provider and its models. In the TUI `/provider`
+  `killi login` signs in to one of six services: `chatgpt`, `command-code`, `grok` and
+  `copilot` in the browser (command-code falls back to a pasted key), `opencode-go` with the
+  key from its console (pasted, or `$OPENCODE_API_KEY` when confirmed) and `muse-code` with the
+  muse CLI's key (`LLM|…`); each writes the provider and its models. In the TUI `/provider`
   does the same for 11 presets — `muse-code`, `opencode-go`, `command-code` and the API-key
   eight (`anthropic`, `kimi`, `mimo`, `minimax`, `qwen`, `stepfun`, `unisound`, `zai`) —
   always from a pasted key, so command-code's `/provider` never opens the browser and

@@ -50,7 +50,9 @@ pub use import::import_command;
 pub use kimi::{ABOUT as KIMI_ABOUT, add as add_kimi, ours as kimi_ours};
 pub use mimo::{ABOUT as MIMO_ABOUT, add as add_mimo, ours as mimo_ours};
 pub use minimax::{ABOUT as MINIMAX_ABOUT, add as add_minimax, ours as minimax_ours};
-pub use model::{Model, Plan, Protocol, ResolvedModel, Thinking, ThinkingConfig};
+pub use model::{
+    COPILOT_BASE_URL, Model, Plan, Protocol, ResolvedModel, Thinking, ThinkingConfig,
+};
 pub(crate) use models::kept_models;
 pub use models::{Added, Additions, NewModel, add_models};
 pub use muse::{ABOUT as MUSE_ABOUT, add as add_muse, ours as muse_ours};

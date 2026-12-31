@@ -84,13 +84,17 @@ pub(super) fn prepare(
         max_completion_tokens: max_output.filter(|_| completion_style),
         reasoning_effort,
     };
+    let mut headers = vec![("content-type".into(), "application/json".into())];
+    if !model.api_key.is_empty() {
+        headers.push((
+            "authorization".into(),
+            format!("Bearer {}", model.api_key),
+        ));
+    }
     Ok(Prepared {
         url: format!("{}/chat/completions", model.base_url),
         body: serde_json::to_vec(&request)?,
-        headers: vec![
-            ("authorization".into(), format!("Bearer {}", model.api_key)),
-            ("content-type".into(), "application/json".into()),
-        ],
+        headers,
     })
 }
 

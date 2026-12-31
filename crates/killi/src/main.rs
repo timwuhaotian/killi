@@ -56,7 +56,7 @@ Usage:
   killi -p <prompt> [-m <model>] [-c] [--json] Run one task, print the answer and exit
   killi init                                   Write a starting ~/.killi/config.toml, or add [prompt] to yours
   killi import [tool] [--force]                Copy providers, models and MCP servers from another agent
-  killi login [<service>]                      Sign in to chatgpt, opencode-go, muse-code, command-code or grok, adding its models
+  killi login [<service>]                      Sign in to chatgpt, opencode-go, muse-code, command-code, grok or copilot, adding its models
   killi logout [<service>]                     Sign out of one
   killi update                                 Install the latest published version
   killi models sync [<provider>]               Refresh OpenCode Go and Z.ai model lists
@@ -153,6 +153,7 @@ async fn dispatch(args: Vec<String>) -> Result<ExitCode> {
                 config::start_if_missing()?;
                 login::chatgpt::offer(options.model.as_deref()).await?;
                 login::commandcode_offer(options.model.as_deref()).await?;
+                login::copilot::offer(options.model.as_deref()).await?;
             }
             quit_on_signals();
             let config = config::Config::load()?;

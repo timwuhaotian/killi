@@ -224,6 +224,55 @@ fn a_grok_plan_needs_no_key_and_its_token_goes_only_to_xai() {
     assert!(chat.resolve(Some("grok/grok-4.7")).is_err());
 }
 
+#[test]
+fn a_copilot_model_needs_no_key_and_speaks_each_protocol() {
+    let source = "[providers.copilot]\ntype = \"copilot\"\n\n\
+                  [models.\"copilot/claude\"]\nprovider = \"copilot\"\nmodel = \"claude-sonnet-5\"\nprotocol = \"anthropic\"\n\
+                  [models.\"copilot/gpt\"]\nprovider = \"copilot\"\nmodel = \"gpt-5.4\"\nprotocol = \"openai_responses\"\n\
+                  [models.\"copilot/chat\"]\nprovider = \"copilot\"\nmodel = \"gpt-4o\"\nprotocol = \"openai\"\n";
+    let config: super::Config = toml::from_str(source).unwrap();
+    let claude = config.resolve(Some("copilot/claude")).unwrap();
+    assert_eq!(claude.protocol, super::Protocol::Anthropic);
+    assert_eq!(claude.plan, Some(super::Plan::Copilot));
+    assert!(claude.api_key.is_empty());
+    assert_eq!(claude.base_url, super::COPILOT_BASE_URL);
+    assert_eq!(
+        config.resolve(Some("copilot/gpt")).unwrap().protocol,
+        super::Protocol::Responses
+    );
+    assert_eq!(
+        config.resolve(Some("copilot/chat")).unwrap().protocol,
+        super::Protocol::OpenAi
+    );
+    assert!(!config.missing_key(Some("copilot/claude")));
+    assert_eq!(config.first_keyed(), None, "a plan is not a keyed provider");
+    assert_eq!(
+        config.copilot_model(Some("copilot/claude")),
+        Some("copilot/claude")
+    );
+
+    let enterprise: super::Config = toml::from_str(
+        "[providers.copilot]\ntype = \"copilot\"\nbase_url = \"https://api.business.githubcopilot.com\"\n\n\
+         [models.\"copilot/gpt\"]\nprovider = \"copilot\"\nmodel = \"gpt-5.4\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        enterprise.resolve(Some("copilot/gpt")).unwrap().base_url,
+        "https://api.business.githubcopilot.com"
+    );
+
+    let default: super::Config = toml::from_str(
+        "[providers.copilot]\ntype = \"copilot\"\n\n[models.\"copilot/gpt\"]\nprovider = \"copilot\"\nmodel = \"gpt-5.4\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        default.resolve(Some("copilot/gpt")).unwrap().protocol,
+        super::Protocol::Responses
+    );
+    let template: super::Config = toml::from_str(&super::template()).unwrap();
+    assert_eq!(template.copilot_model(None), None);
+}
+
 fn plan_model(id: &str) -> super::NewModel {
     super::NewModel {
         id: id.into(),

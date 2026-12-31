@@ -1534,6 +1534,74 @@ async fn a_rate_limit_mid_stream_sets_the_shared_cooldown() {
 }
 
 #[test]
+fn a_copilot_plan_request_carries_editor_identity_and_no_empty_key() {
+    let cases = [
+        (Protocol::OpenAi, "/chat/completions"),
+        (Protocol::Responses, "/responses"),
+        (Protocol::Anthropic, "/v1/messages"),
+    ];
+    for (protocol, path) in cases {
+        let mut model = test_model("https://api.githubcopilot.com");
+        model.api_key = String::new();
+        model.protocol = protocol;
+        model.plan = Some(crate::config::Plan::Copilot);
+        let client = Client::new(model).unwrap();
+        let prepared = client
+            .prepare(&[serde_json::json!({"role": "user", "content": "hi"})], &[], "k")
+            .unwrap();
+        let header = |name: &str| {
+            prepared
+                .headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(prepared.url, format!("https://api.githubcopilot.com{path}"));
+        assert_eq!(header("authorization"), None, "the token is added per attempt");
+        assert_eq!(header("x-api-key"), None, "no empty key is sent");
+        assert_eq!(header("editor-version"), Some("vscode/1.107.0"));
+        assert_eq!(header("editor-plugin-version"), Some("copilot-chat/0.35.0"));
+        assert_eq!(header("copilot-integration-id"), Some("vscode-chat"));
+        assert_eq!(header("x-github-api-version"), Some("2026-08-01"));
+        assert_eq!(header("openai-intent"), Some("conversation-edits"));
+        assert_eq!(header("x-initiator"), Some("user"));
+        assert_eq!(header("copilot-vision-request"), None);
+        if protocol == Protocol::Anthropic {
+            assert_eq!(
+                header("anthropic-beta"),
+                Some("interleaved-thinking-2025-05-14")
+            );
+        }
+    }
+
+    let mut model = test_model("https://api.githubcopilot.com");
+    model.api_key = String::new();
+    model.protocol = Protocol::Responses;
+    model.plan = Some(crate::config::Plan::Copilot);
+    let client = Client::new(model).unwrap();
+    let prepared = client
+        .prepare(
+            &[
+                serde_json::json!({"role": "user", "content": [{"type": "text", "text": "look"}, {"type": "image_url", "image_url": {"url": "data:x"}}]}),
+                serde_json::json!({"role": "assistant", "content": "", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read", "arguments": "{}"}}]}),
+                serde_json::json!({"role": "tool", "tool_call_id": "a", "content": "ok"}),
+            ],
+            &[],
+            "k",
+        )
+        .unwrap();
+    let header = |name: &str| {
+        prepared
+            .headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    };
+    assert_eq!(header("x-initiator"), Some("agent"));
+    assert_eq!(header("copilot-vision-request"), Some("true"));
+}
+
+#[test]
 fn wire_ids_fit_the_strict_shape_and_never_merge_two_ids() {
     assert_eq!(history::wire_id("toolu_01AbC-9"), "toolu_01AbC-9");
     let a = format!("{}+a", "x".repeat(80));

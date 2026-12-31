@@ -5,6 +5,8 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+- GitHub Copilot subscriptions work in killi: `killi login copilot` uses GitHub's device sign-in, exchanges the GitHub token for a short-lived Copilot API token, and adds a `copilot` provider with the models your plan serves. It supports models on the Responses, Chat Completions and Anthropic Messages endpoints.
+
 ## 0.19.2 — 2026-12-31
 
 - Windows arm64 is now supported: `killi-windows-arm64.exe` is published on GitHub Releases and `killi update` picks it on Windows arm64.
