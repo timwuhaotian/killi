@@ -1,4 +1,5 @@
 #import "panel_audio.h"
+#import "panel_glass.h"
 #import <AppKit/AppKit.h>
 #import <dlfcn.h>
 #import <mach-o/dyld.h>
@@ -125,13 +126,7 @@ API_AVAILABLE(macos(14.0))
     _panel.backgroundColor = NSColor.clearColor;
     _panel.title = @"killi Skydive";
 
-    NSVisualEffectView *back = [[NSVisualEffectView alloc] initWithFrame:frame];
-    back.material = NSVisualEffectMaterialHUDWindow;
-    back.state = NSVisualEffectStateActive;
-    back.wantsLayer = YES;
-    back.layer.cornerRadius = 22;
-    back.layer.masksToBounds = YES;
-    _panel.contentView = back;
+    NSView *back = PanelBackdropView(_panel, frame);
 
     _selector = [PanelInput segmentedControlWithLabels:@[@"Text", @"Audio"]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(switchInput)];
