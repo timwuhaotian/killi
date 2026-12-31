@@ -5,6 +5,8 @@ and verify its asset digest; the versions below match `Cargo.toml`.
 
 ## Unreleased
 
+## 0.20.0 — 2026-12-31
+
 - The Skydive panel is a Liquid Glass surface on macOS 26 and later (a rounded, masked HUD on earlier macOS), with a tinted backdrop that keeps its text readable over light apps in Dark Mode and transparent rounded corners.
 
 ## 0.19.3 — 2026-12-31
