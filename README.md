@@ -5,6 +5,13 @@ Fast, tiny, open-source AI coding agent for your terminal. Rust. macOS + Linux +
 ## Install
 
 ```sh
+brew tap timwuhaotian/killi
+brew install killi
+```
+
+Or install a verified binary directly with `install.sh`:
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/timwuhaotian/killi/main/install.sh | sh
 ```
 
